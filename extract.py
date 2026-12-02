@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Extract the files the build needs from your own Ace Combat 2 disc dump.
 
-Usage:  tools/extract.py /path/to/"Ace Combat 2 (USA).bin"
+Usage:  tools/extract.py [--region TAG] /path/to/"Ace Combat 2 (USA).bin"
+
+The region tag (usa, jpn, eur, fra, ger) follows from the boot file SYSTEM.CNF
+names; Japan's Rev 1 keeps the first release's name and needs --region jpn1.
 
 Writes disc/<region>/ with the boot executable, SYSTEM.CNF and the archive,
 then writes the two programs held in the archive (entries 0 and 1, both PS-X
@@ -22,12 +25,24 @@ import psxexe
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Boot executable name -> short region tag used for paths and config.
+# Japan's Rev 1 keeps the name SLPS_008.30: extract it with --region jpn1.
 REGIONS = {
     "SLUS_004.04": "usa",
-    "SLPS_008.30": "jp",
-    "SLPS_910.08": "jp-rev1",
-    "SCES_006.99": "eu",
+    "SLPS_008.30": "jpn",
+    "SCES_006.99": "eur",
+    "SCES_009.01": "fra",
+    "SCES_009.02": "ger",
 }
+
+
+def boot_name(cnf):
+    """The boot file SYSTEM.CNF names (`BOOT = cdrom:SLUS_004.04;1`), or None."""
+    for line in cnf.decode("ascii", "replace").splitlines():
+        key, _, value = line.partition("=")
+        if key.strip().upper() == "BOOT":
+            name = value.strip().split("\\")[-1].split(":")[-1]
+            return name.split(";")[0] or None
+    return None
 
 
 def sha1(path):
@@ -50,8 +65,12 @@ def main():
         sys.exit(f"not an Ace Combat 2 disc (volume id {info['volume_id']!r})")
 
     files = {p.lstrip("/"): (l, s) for p, l, s in disc.files() if not p.endswith("/")}
-    boot = next((n for n in files if n in REGIONS), None)
-    region = args.region or (REGIONS[boot] if boot else None)
+    boot = None
+    if "SYSTEM.CNF" in files:
+        boot = boot_name(disc.read(*files["SYSTEM.CNF"]))
+    if boot not in files:
+        boot = next((n for n in files if n in REGIONS), None)
+    region = args.region or REGIONS.get(boot)
     if not region:
         sys.exit(f"could not identify region; disc holds {sorted(files)}")
 

@@ -2,7 +2,7 @@
 """Reader for ACE2.DAT, the game's single bulk archive.
 
 Layout (little endian), as the resident module's loader reads it
-(func_801CDB08, func_801CF604 and func_801CF53C):
+(filetab_read, func_801CF604 and func_801CF53C):
 
     u32 version        always 1
     u32 count          number of entries

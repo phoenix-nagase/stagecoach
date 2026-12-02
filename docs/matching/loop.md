@@ -393,7 +393,7 @@ duplicated.
   (`func_800771B4`).
 - A goto-closed loop (`top:`/`cont:`) keeps the 0xFFFFFF/0xFF000000 masks out
   of the preheader (`func_80092CFC`); a switch on a call result in a
-  goto-closed loop (`func_80067DBC`, see [frontend.md](frontend.md#switch-on-call)).
+  goto-closed loop (`filetab_read`, see [frontend.md](frontend.md#switch-on-call)).
 - Loop-depth weights without hoisting: put the body in `do { top: ... } while
   (0);` and close it from outside, `if (k == 0) goto top;`. The jump into the
   wrapper makes loop.c print "Loop at N ignored due to multiple entry points",
@@ -590,7 +590,7 @@ and becomes the base of the address giv (`addiu s0,v0,4` then `lw 0(s0)`);
 written outside, the offset is folded into the giv. Reading the record pointer
 inside the inner loop as its first statement moved its load into the
 preheader after the `blez` guard and gave retail's size, where the same read
-before the loop was one word short (`func_80161CB8`).
+before the loop was one word short (`filetab_read`).
 
 A `move` of the loop bound in the preheader (`blez a3` on the guard load,
 then `move a1,a3` and `slt v0,s3,a1` in the loop) is `if (G > 0) { n = G; i
@@ -618,7 +618,7 @@ invariants of that loop inline (`(cy - 0xE) << 16` in the store, not a
 local set before the loop) made them movables that used up the hoisting
 budget, so the `/ 10` constant stayed in the loop as in retail.
 
-**Examples.** `func_80032290` (dat00/19078), `func_80036E14` (dat00/1DF40), `func_80161CB8` (dat01/1CA4).
+**Examples.** `func_80032290` (dat00/19078), `func_80036E14` (dat00/1DF40), `filetab_read` (dat01/1CA4).
 
 ## <a id="array-in-register"></a>An int-array index forces the symbol into a register
 

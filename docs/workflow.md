@@ -610,7 +610,7 @@ dat00, 25 in dat01, counting `_96_remove` with its nop padding) are not listed
 in the table below. When this was last counted there were 18 hand-written
 besides the BIOS stubs in main, 47 in dat00 and 12 in dat01, plus 2, 3 and 2
 data islands. The compiled ones parked are `setIntr` in each program, dat01's
-`dma_execute`, and main's `func_801CDB08`, a C candidate not yet matched. What
+`dma_execute`, and main's `filetab_read`, a C candidate not yet matched. What
 marks the rest as written in assembly: registers only `$t0`-`$t9`/`$k0` with
 no frame, trapping `add`/`addi` (GCC emits `addu`/`addiu`), `multu` for
 signed products, coprocessor moves, `jalr`/`jr` through a register loaded

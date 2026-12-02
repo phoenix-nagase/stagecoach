@@ -50,10 +50,10 @@ as an `addiu`; `(idx << 1) + base + 0x1D0` folds the offsets into the loads
 (`func_8007F328`). `base[-51] = x` with `base` a symbol address folds to an
 absolute store; `pp = base - 51; pp[0] = x;` keeps retail's `sw v0,-204(s3)`.
 
-Two globals loaded before the first add: write `tA = (int)D_800B7F58; tB = (int)D_800B8654;` as ints and then `*(int *)(i + tA)`; the index-first `addu` and the paired loads follow (`func_80067DBC`).
+Two globals loaded before the first add: write `tA = (int)filetab_count; tB = (int)filetab_entries;` as ints and then `*(int *)(i + tA)`; the index-first `addu` and the paired loads follow (`filetab_read`).
 
 **Examples.** `func_8009C1E8` (dat00/70DCC), `func_8009B8BC` (dat00/70DCC), `func_80029780` (dat00/3F24, still assembly),
-`func_800266B4` (dat00/3F24), `func_8008682C` (dat00/6B530), `func_80161CB8` (dat01/1CA4), `func_80070C38` (dat00/588E8),
+`func_800266B4` (dat00/3F24), `func_8008682C` (dat00/6B530), `filetab_read` (dat01/1CA4), `func_80070C38` (dat00/588E8),
 `func_800659DC` (dat00/4D834), `func_80035428` (dat00/1CEC8), `func_80076FE0` (dat00/5BD60), `func_8005AC88` (dat00/41B2C),
 `func_8005CABC` (dat00/441E4), `func_8004AF00` (dat00/3296C), `func_8007F548` (dat00/62720), `func_80036190` (dat00/1DF40),
 `func_8009AF30` (dat00/70DCC).
@@ -216,7 +216,7 @@ magnitude after its sign was saved: `sgn = num; num = abs(num);`, with `sgn`
 tested later. A separate variable for the magnitude leaves the parameter in
 `a2` (`func_80036F04`).
 
-**Examples.** `func_8005B5C4` (dat00/41B2C), `func_80068CA8` (dat00/4FDA8), `func_8005A39C` (dat00/41B2C),
+**Examples.** `func_8005B5C4` (dat00/41B2C), `cdvol_fade` (dat00/4FDA8), `func_8005A39C` (dat00/41B2C),
 `func_8005AE78` (dat00/41B2C), `func_8005B3B4` (dat00/41B2C), `func_8005B670` (dat00/41B2C), `func_80059DE4` (dat00/41B2C),
 `func_8004AF00` (dat00/3296C), `func_80069CC4` (dat00/51B54), `func_8004FDC4` (dat00/35F98), `func_80055324` (dat00/38640),
 `func_8004E680` (dat00/35F98), `func_80042D9C` (dat00/2A064).
@@ -242,7 +242,7 @@ tested later. A separate variable for the magnitude leaves the parameter in
 - Assigning into a `short` local (`w2 = w + w / 4`) gives the sign-extending
   shape; declaring the other operands `short` too does not. A clamp that keeps
   two copies of a value in registers can come from `short` locals
-  (`func_801CEBF4`).
+  (`cdvol_mute`).
 - `sll v0,v0,16; sra v0,v0,12` before a halfword store of a `short` local
   times 16 is `G = r[0] * 16;`: the front end narrows `G = r[0] << 4` to a
   halfword shift (`sll v0,v0,4`, no extension), but not the multiply
@@ -385,12 +385,12 @@ The number and types of parameters decide argument setup.
 
 **Why.** Not something to fight with register tricks. Ordinary sources:
 - The argument is passed on as the *second* argument of the first call, and
-  the first argument is a constant: `r[0] = func_8006804C(1, arg);` is `move
+  the first argument is a constant: `r[0] = filetab_entry(1, arg);` is `move
   a1,a0` then `jal` with `li a0,1` in the delay slot (`func_80069B54`, the same C
   as its boot-module twin `func_801CFC00`).
 - A `switch` on a field of the pointer argument: the switch value is loaded into
   `a0`, so the pointer moves to `a1` first. Written as an if-chain the same
-  function is 8 bytes shorter and keeps the pointer in `a0` (`func_800688B0`).
+  function is 8 bytes shorter and keeps the pointer in `a0` (`cdld_request_count`).
 - The parameter reassigned while a copy carries the original
   ([global-alloc.md](global-alloc.md#param-in-place)).
 
@@ -405,7 +405,7 @@ retail's order. An early local pointer to a stack pair (`q = v;` right after
 the stores, `f(q, q + 4, ..)` at the call) made the address computed early and
 moved three loads one register up (`func_80042D9C`).
 
-**Examples.** `func_80069B54` (dat00/51B54), `func_800688B0` (dat00/4FDA8), `func_80042D9C` (dat00/2A064).
+**Examples.** `func_80069B54` (dat00/51B54), `cdld_request_count` (dat00/4FDA8), `func_80042D9C` (dat00/2A064).
 
 ## <a id="switch"></a>Switch lowering
 
@@ -447,7 +447,7 @@ value it gives plain `beq` tests.
 - Two or three constant-case if-chains whose taken branch goes to the 0 case,
   then the 1 case, are `switch`es (`func_8005751C`, two two-case switches;
   `func_800708E8`, `default` last with case 0 ending `goto dflt`). A two-case
-  `switch` fixed a layout that an `if` chain did not (`func_80162640`). A
+  `switch` fixed a layout that an `if` chain did not (`cdld_request_count`). A
   two-case `switch (p->st[0]) { case 0: ... break; case 1: ... break; }`
   followed by one `return 0;` gives `beqz; beq 1` and the shared return
   (`func_80052D58`, `func_80053B18`). `if (n != 1) { if (n == 0) A } else B`
@@ -467,7 +467,7 @@ value it gives plain `beq` tests.
   gets GCC's balanced compare tree from the case values alone.
 
 **Examples.** `func_80074C2C` (dat00/5BD60), `func_8005751C` (dat00/38640), `func_800708E8` (dat00/588E8),
-`func_80162640` (dat01/1CA4), `func_80052D58` (dat00/38640), `func_80053B18` (dat00/38640), `unpack_packet`.
+`cdld_request_count` (dat01/1CA4), `func_80052D58` (dat00/38640), `func_80053B18` (dat00/38640), `unpack_packet`.
 
 ## <a id="switch-on-call"></a>The switch selector and where it is loaded
 
@@ -476,13 +476,13 @@ next to the other entry loads; `switch (p->st[0])` or `st = p->st[0]` loads it
 at the switch, a word longer (`func_800555D0`). A switch on a call result
 (`top: ret = CdSearchFile(..); switch (ret) { case -1: puts(); goto cont; case
 0: ...exit(0); }`) gives `move v1,v0; li v0,-1; beq`, where a `do` loop hoisted
-`-1` into a saved register (`func_80067DBC`). `switch (CdSearchFile(..)) {
+`-1` into a saved register (`filetab_read`). `switch (CdSearchFile(..)) {
 case -1: ...; case 0: ...; default: ... }` gave the `beq -1; beqz; j` dispatch
 and let loop.c reduce the conditionally incremented index. A flag declared
 without an initialiser can still show `li s0,1`: that is the switch's compare
 constant (`func_800570E8`).
 
-**Examples.** `func_800555D0` (dat00/38640), `func_80067DBC` (dat00/4FDA8), `func_800570E8` (dat00/38640).
+**Examples.** `func_800555D0` (dat00/38640), `filetab_read` (dat00/4FDA8), `func_800570E8` (dat00/38640).
 
 ## <a id="control-flow"></a>Conditions and branch layout
 
@@ -658,7 +658,7 @@ copy has its own locals and its own returns.
 - A quicksort's swaps and comparison were `static inline swap(v, i, j)` and
   `cmp(a, b)`: the arguments are evaluated before the inlined body
   (`func_801632D0`). A repeated clamp-and-scale block in three places is one
-  `static inline` helper called three times (`func_80162A38`).
+  `static inline` helper called three times (`cdvol_fade`).
 - An inline allocator gives a copy pseudo: `static inline char *GetPrim(int n) {
   char *p = D_X; D_X = p + n; return p; }` gave retail's extra `move` where an
   open-coded `p = D_X; D_X += n;` did not (`func_8009374C`).
@@ -678,7 +678,7 @@ copy has its own locals and its own returns.
   merges the final `or`, one word short.
 
 **Examples.** `func_80058CE4` (dat00/38640), `func_8004BBE8` (dat00/3296C), `func_8004B200` (dat00/3296C), `func_8002F0E0` (dat00/13970),
-`func_8005EA68` (dat00/46A68), `func_801632D0` (dat01/2FDC), `func_80162A38` (dat01/1CA4), `func_8009374C` (dat00/70DCC),
+`func_8005EA68` (dat00/46A68), `func_801632D0` (dat01/2FDC), `cdvol_fade` (dat01/1CA4), `func_8009374C` (dat00/70DCC),
 `GetTPage`, `SetDrawTPage`.
 
 ## <a id="library-forms"></a>Small library and runtime forms

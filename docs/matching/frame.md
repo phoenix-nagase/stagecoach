@@ -71,12 +71,15 @@ use, `char buf[8]` sized to the real buffer absorbed a dead sign-extension
 
 **Seen.** A frame bigger than anything the function touches.
 
-**Why.** This compiler still allocates an unused local array, and an unused
-scalar in a leaf function.
+**Why.** This compiler still allocates an unused local array (and a struct
+or `volatile` local). An unused plain scalar takes neither a slot nor a
+register: 49 such locals tagged `FAKE(pad)` were deleted with the build still
+byte-identical, among them the two leaf functions in 7C00.c whose 8-byte frame
+comes out by itself.
 
 **Change it.** Declare the local that makes the frame, tagged `FAKE(pad)`
 ([../tags.md](../tags.md)): 16 bytes in
-`func_801CB6D0`, a whole 8-byte frame in two leaf functions in 7C00.c; `int
+`func_801CB6D0`; `int
 pad[2]` after the last array (`func_800545A4`); `int pad[4]` with
 `func_80078EF4`'s options struct; one oversize `int d[26]` with constant-vector
 copies; a stack local wider than the code uses (one record only ever had two

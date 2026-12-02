@@ -215,7 +215,7 @@ every local. A fresh single-set variable per use is a local and takes
 - A pointer written twice (`r = D_800B7A00` again after the byte stores) took
   `t0` from `z` until it was split into two pointers (`func_8005C718`). A value
   stored through a later global gets its own fresh local (`z`) when the other
-  locals sit in the wrong register (`func_80067DBC`).
+  locals sit in the wrong register (`filetab_read`).
 - Where a variable is declared decides this: a pointer or count declared at
   function level and used in both arms of an `if`, or in several switch
   cases, lives across all of them and gets a register from global-alloc;

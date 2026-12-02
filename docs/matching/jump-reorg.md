@@ -98,7 +98,7 @@ target's first instruction is reorg's fill from the target.
   s1,s2,7` in the `rand` slot means `span = n << 7` precedes it
   (`func_800535A0`).
 - Computing a value before the test that guards its use lets it fill the slot
-  (`func_801CDD98`). `t = 0xA0 >> D_800B8398; cc = f; if (cc) f = cc - 1; else
+  (`filetab_entry`). `t = 0xA0 >> D_800B8398; cc = f; if (cc) f = cc - 1; else
   f = t;` gives the `srav` in the `beqz` slot and the `li` in the previous
   branch's slot, with the two stores kept apart (the expression inside the
   else arm is merged into one store). A branch with an `sll` in its slot, `lw; j; nop`
@@ -244,6 +244,16 @@ swapped two saved registers back.
 each arm (a macro, or the statements repeated) and let cross-jumping merge
 them; a shared tail after the `if`, a flag, or a `goto` to one copy is not the
 same (a `goto` shares all of it and comes out smaller).
+- A `goto` into the body of a later `if` (or into another `case`, or to a
+  label in front of the final `return`) can usually be replaced by the target
+  statements written again in the jumping arm, ending in the same `break` or
+  `return`: cross-jumping merged them back byte for byte in seven functions
+  (`func_8005406C`, `func_80055A14`, `func_8005689C`, `func_8007203C`,
+  `func_800708E8`, `func_80070C38`, `func_8005D940`). Not when the tail holds
+  a long macro body (`func_8006A290`, not merged).
+- `if (a == 0) { if (g != 0) goto L; ...; } if (g != 0) { L: ... }` is the same
+  as `if (a == 0 && g == 0) { ... } if (g != 0) { ... }` for a global `g`:
+  -fthread-jumps threads the second test (`func_8007BBA0`).
 - Calls: `if (c) f(A, x, y); else f(B, x, y);` gave retail's `and; la a0,B;
   beqz; nop; la a0,A`, where a ternary or an `if`/`else` on a variable has jump1
   put the address before the condition (`func_80025F98`); `if (...) f(0x26,
@@ -313,7 +323,7 @@ same (a `goto` shares all of it and comes out smaller).
   into each arm of the preceding `if`/`else` (cross-jumped back into one tail)
   keeps `return 0` in its own block (`func_8004D300`).
 
-**Examples.** `func_800675F4` (dat00/4E5E0), `func_80161CB8` (dat01/1CA4), `func_80025F98` (dat00/3F24),
+**Examples.** `func_800675F4` (dat00/4E5E0), `filetab_read` (dat01/1CA4), `func_80025F98` (dat00/3F24),
 `func_8009A858` (dat00/70DCC), `func_80073458` (dat00/5AF00), `func_800570E8` (dat00/38640), `func_8006C2F8` (dat00/536B0).
 
 ## <a id="keep-apart"></a>Keeping two identical tails apart

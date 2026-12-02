@@ -259,7 +259,7 @@ Retail's `jal; addu s0,s0,v0` (an entry pointer computed last) needed the
 pointer in its own single-set variable, and the earlier value sharing `s0`
 written before the calls so that it crosses them and takes a saved register.
 
-Two calls that differ only in an argument (`if (i == 0) b = f(&x); else b = f(&y);`) are cross-jumped into one `jal` after sched1, so the copy `move s3,v0` ends its arm's block and the code after the join is a block of its own: retail's `jal; move s3,v0; lw ...` with the load chain below the copy. One call with a conditional argument (`f(i ? &y : &x)`) puts the copy and the following loads in one block, and the load chain is scheduled above the copy, which then rides into a later delay slot (`func_801CDB08`).
+Two calls that differ only in an argument (`if (i == 0) b = f(&x); else b = f(&y);`) are cross-jumped into one `jal` after sched1, so the copy `move s3,v0` ends its arm's block and the code after the join is a block of its own: retail's `jal; move s3,v0; lw ...` with the load chain below the copy. One call with a conditional argument (`f(i ? &y : &x)`) puts the copy and the following loads in one block, and the load chain is scheduled above the copy, which then rides into a later delay slot (`filetab_read`).
 
 Which call is tested: when retail saves `$v0` in the delay slot of the second of two consecutive calls (`move s0, v0`), the value tested later is the first call's (`func_8005773C`).
 

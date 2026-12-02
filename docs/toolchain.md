@@ -188,7 +188,7 @@ and treats it as `$gp`-relative for load-delay purposes only.
 The same patch also spells out `la` of a small-data symbol as `lui` and
 `addiu`. ASPSX 2.34 never takes an address through `$gp`, but GNU as given a
 non-zero `-G` turns `la` of a small symbol into one `$gp`-relative `addiu`;
-`func_801CDE58` was the first function to show it.
+The boot module's `cdld_sync_cb` was the first function to show it.
 `tools/get_toolchain.sh` pins maspsx to the commit the patch was written for and
 applies it. It changes nothing in units built at `-G0`.
 It applies the patch only to a fresh checkout: after the patch changes,

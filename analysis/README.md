@@ -11,6 +11,11 @@ files and paths of the layout they were written for.
   boundary, and with `--plan` the stretches of jump tables a C file can own
   and the boundary after each. `--bss` adds `.bss` statics, `--data` the
   assumption that initialised data is local to its users' unit.
+- `between.py` — for each file marked *between* in `config/usa/dat00.yaml`:
+  the positions its boundaries can take and what rules each out (`.bss`
+  included; `--data` for initialised data), and the calls between it and its
+  neighbours. `gpmode.py` lists the small variables reached both with `$gp`
+  and with a plain `lui` load or store, by unit (`--all` for every one).
 - `romap.py` — the read-only data in address order: tables, strings and
   constants with the functions that use each.
 - `solve.py`, `chunks.py` — combine the per-unit constraints (statics in
@@ -23,6 +28,12 @@ files and paths of the layout they were written for.
 - `entries.py` — not about units: the data entries of `ACE2.DAT` as packs
   (parts, TIM packs and where their images go in VRAM) and a count of
   `jr $ra` words, the evidence for `docs/disc.md`, "The data entries".
+
+- `regions.py` — the other releases against the USA build (`docs/regions.md`):
+  file hashes, program headers and crt0 values, relocation-masked function
+  shapes aligned per program (`funcs`, `table`), and the `ACE2.DAT` entries
+  that differ. Needs `make` (for the USA ELFs) and each release extracted
+  with `tools/extract.py --region <tag>`. Tests: `tools/tests/test_regions.py`.
 
 Kept and maintained, for naming the SDK (`docs/workflow.md`, "Naming a
 function"):

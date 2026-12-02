@@ -177,7 +177,7 @@ declaration:
   delay slot. A poll flag set by a callback is volatile, and so is its clear
   before the call (`func_8007B95C`). A store to a `volatile` global is a
   scheduling barrier, which can fix a delay slot. Volatile `++x;` re-reads
-  (`D_80182A78` in `func_8016221C`).
+  (`cdld_frames` in `cdld_vsync`).
 
 *Earlier belief:* `D_800B82A0` and `D_800B8100` were volatile because retail
 re-reads them after a store to another `$gp` word and in each loop iteration

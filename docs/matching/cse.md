@@ -366,4 +366,4 @@ block-local `int m = 0x480;` with `x * m`. When combine deletes the insn that
 held a REG_DEAD note, it can leave a `(use (reg N))` that costs a frame slot
 ([frame.md](frame.md#use-reg)).
 
-**Examples.** `func_8008EC0C` (dat00/70DCC, parked), `func_80068B98` (dat00/4FDA8), `func_800274A4` (dat00/3F24).
+**Examples.** `func_8008EC0C` (dat00/70DCC, parked), `cdvol_set` (dat00/4FDA8), `func_800274A4` (dat00/3F24).
