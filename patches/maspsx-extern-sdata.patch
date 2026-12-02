@@ -1,0 +1,165 @@
+diff --git a/maspsx/__init__.py b/maspsx/__init__.py
+index 0aade6d..f998dee 100644
+--- a/maspsx/__init__.py
++++ b/maspsx/__init__.py
+@@ -516,6 +516,8 @@ class MaspsxProcessor:
+         self.bss_entries: dict[str, int] = {}
+         self.sbss_entries: dict[str, int] = {}
+         self.sdata_entries: dict[str, int] = {}
++        # Small data defined elsewhere, known only from `.extern sym, size`.
++        self.extern_sdata: dict[str, int] = {}
+ 
+         self.comm_symbols: set[str] = set()
+ 
+@@ -561,6 +563,18 @@ class MaspsxProcessor:
+ 
+             if line.startswith(".extern"):
+                 in_sdata = False
++                # e.g.	.extern	D_801DEC3C, 4
++                # The assembler places an extern this small in small data and
++                # reaches it through $gp in one instruction, so a load from it
++                # has a delay slot that must be filled like any other.
++                try:
++                    _, var = line.split(maxsplit=1)
++                    symbol, size_str = (x.strip() for x in var.split(","))
++                    size = int(size_str)
++                    if 0 < size <= self.sdata_limit:
++                        self.extern_sdata[symbol] = size
++                except ValueError:
++                    pass
+                 continue
+ 
+             if line.startswith(".comm") or line.startswith(".lcomm"):
+@@ -624,6 +638,7 @@ class MaspsxProcessor:
+         self.bss_entries = {}
+         self.sbss_entries = {}
+         self.sdata_entries = {}
++        self.extern_sdata = {}
+ 
+         self.preprocess_lines()
+ 
+@@ -707,6 +722,12 @@ class MaspsxProcessor:
+ 
+         return ""  # warn user?
+ 
++    def _is_external(self, symbol: str) -> bool:
++        # A symbol the linker places: common, or defined in another file.
++        # Before 2.70 the assembler reaches one through $gp only at offset 0;
++        # `symbol+N` takes the lui/%lo pair.
++        return symbol in self.comm_symbols or symbol in self.extern_sdata
++
+     def _uses_gp(self, line: str) -> bool:
+         if self.sdata_limit == 0 or not self.gp_allow:
+             return False
+@@ -716,7 +737,7 @@ class MaspsxProcessor:
+             op, *rest = line.split("\t")
+             if op in load_mnemonics or op in store_mnemonics:
+                 (
+-                    _,
++                    r_source,
+                     _,
+                     operand,
+                     _,
+@@ -725,13 +746,20 @@ class MaspsxProcessor:
+ 
+                 if operand.count("+") == 1:
+                     symbol, _ = operand.split("+")
+-                    gp_allowed = self.gp_allow_offset or symbol not in self.comm_symbols
++                    gp_allowed = self.gp_allow_offset or not self._is_external(symbol)
+                 else:
+                     symbol = operand
+                     gp_allowed = True
+ 
++                if r_source and symbol in self.extern_sdata:
++                    # `lbu $4,sym($2)`: an indexed access of an extern small
++                    # symbol is expanded to lui/addu/%lo and never reads $gp.
++                    return False
++
+                 if gp_allowed and (
+-                    symbol in self.sbss_entries or symbol in self.sdata_entries
++                    symbol in self.sbss_entries
++                    or symbol in self.sdata_entries
++                    or symbol in self.extern_sdata
+                 ):
+                     return True
+ 
+@@ -1035,7 +1063,7 @@ class MaspsxProcessor:
+                 elif operand.count("+") == 1:
+                     symbol, offset = operand.split("+")
+                     gp_rel = f"%gp_rel({symbol}+{offset})($gp)"
+-                    gp_allowed = self.gp_allow_offset or symbol not in self.comm_symbols
++                    gp_allowed = self.gp_allow_offset or not self._is_external(symbol)
+                 else:
+                     symbol = operand
+                     gp_rel = f"%gp_rel({symbol})($gp)"
+@@ -1045,6 +1073,10 @@ class MaspsxProcessor:
+                     symbol in self.sdata_entries or symbol in self.sbss_entries
+                 ):
+                     res.append(f"{op}\t{r_dest},{gp_rel}")
++                elif self.gp_allow and not gp_allowed and symbol in self.extern_sdata:
++                    # GNU as given -G would reach `symbol+N` through $gp.
++                    res.append(f"lui\t{r_dest},%hi({operand})")
++                    res.append(f"{op}\t{r_dest},%lo({operand})({r_dest})")
+                 else:
+                     res.append(line)
+ 
+@@ -1125,7 +1157,7 @@ class MaspsxProcessor:
+                 elif operand.count("+") == 1:
+                     symbol, offset = operand.split("+")
+                     gp_rel = f"%gp_rel({symbol}+{offset})($gp)"
+-                    gp_allowed = self.gp_allow_offset or symbol not in self.comm_symbols
++                    gp_allowed = self.gp_allow_offset or not self._is_external(symbol)
+                 else:
+                     symbol = operand
+                     gp_rel = f"%gp_rel({symbol})($gp)"
+@@ -1138,6 +1170,26 @@ class MaspsxProcessor:
+                     symbol in self.sdata_entries or symbol in self.sbss_entries
+                 ):
+                     res.append(f"{op}\t{r_dest},{gp_rel}")
++                elif op == "la" and not self.gp_allow_la and (
++                    symbol in self.sdata_entries
++                    or symbol in self.sbss_entries
++                    or symbol in self.extern_sdata
++                ):
++                    # This ASPSX never reaches an address through $gp, but GNU
++                    # as given -G would expand `la` of a small symbol to one
++                    # $gp-relative addiu. Spell out the lui/addiu pair.
++                    res.append(f"lui\t{r_dest},%hi({operand})")
++                    res.append(f"addiu\t{r_dest},{r_dest},%lo({operand})")
++                elif self.gp_allow and not gp_allowed and symbol in self.extern_sdata:
++                    # As for loads: `symbol+N` goes through $at, not $gp.
++                    res.extend(
++                        [
++                            ".set\tnoat",
++                            f"lui\t$at,%hi({operand})",
++                            f"{op}\t{r_dest},%lo({operand})($at)",
++                            ".set\tat",
++                        ]
++                    )
+                 else:
+                     res.append(line)
+             elif is_addend and r_source:
+@@ -1155,6 +1207,23 @@ class MaspsxProcessor:
+                             "# EXPAND_AT END",
+                         ]
+                     )
++                elif op != "la" and self.sdata_limit > 0 and (
++                    operand.split("+")[0] in self.sdata_entries
++                    or operand.split("+")[0] in self.sbss_entries
++                    or operand.split("+")[0] in self.extern_sdata
++                ):
++                    # ASPSX indexes small data with lui/%lo as it does any
++                    # other symbol, where GNU as given -G would add $gp.
++                    # Loads are already expanded this way above.
++                    res.extend(
++                        [
++                            ".set\tnoat",
++                            f"lui\t$at,%hi({operand})",
++                            f"addu\t$at,$at,{r_source}",
++                            f"{op}\t{r_dest},%lo({operand})($at)",
++                            ".set\tat",
++                        ]
++                    )
+                 else:
+                     res.append(line)
+             elif r_source and (int(operand, 0) > 32767 or int(operand, 0) < -32768):

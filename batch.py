@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""List the next functions to convert, as a batch for one worker.
+
+    tools/batch.py dat00 --units 51B54,70DCC --max-size 0x140 -n 25
+
+Prints one line per function, smallest first:
+
+    <program>/<unit> <function> <addr> <size> -G<n> calls=<n>
+
+which is what tools/showfn.sh and tools/trycc.py take. Left out:
+
+- functions already in C (only INCLUDE_ASM stubs are listed);
+- functions in drafts/parked.txt, tried and set aside (or data, kept as
+  assembly);
+- hand-written assembly: BIOS call stubs (`jr $t2`), functions that call
+  the BIOS inline (`jalr $t2`) and functions that jump through a pointer kept
+  in writable memory (splat names such a pointer `jtbl_`, but it is not a
+  switch: the SDK's kernel patches); and stubs holding words that do not
+  decode as instructions (data islands); and what splat marks `Handwritten
+  function` in its .s file or the "Hand-written, stays assembly" table of
+  docs/workflow.md lists (a count of those goes to stderr);
+- functions using a jump table whose unit does not own the read-only slice
+  the table is in: a C file can only own it once the unit is known to be one
+  object (docs/workflow.md, "Converting a switch"). --all lists them too,
+  marked `needs-jtbl`. Where the split config gives the unit that slice
+  (`[offset, .rodata, <unit>]` covering every table of the function), the
+  function is listed, marked `switch`: its C is a `switch`, and its strings are
+  literals. A function that only reads strings or constants is listed,
+  marked `rodata-by-name`: its C reaches them as `extern` symbols while the
+  slice is still assembly (docs/workflow.md, "Strings and other read-only
+  data");
+- functions the cheap-model loop already tried without a match
+  (drafts/tried.tsv, written by tools/integrate.py). --tried lists those
+  instead, for the next tier, and --not-by MODEL leaves out the ones a model
+  whose name contains MODEL has tried.
+"""
+import argparse
+import glob
+import os
+import re
+import sys
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# Read-only data of each program: [load address, start of code).
+RODATA = {
+    "main": (0x801C8000, 0x801CB60C),
+    "dat00": (0x80018000, 0x8001BF24),
+    "dat01": (0x80160000, 0x80160CBC),
+}
+
+
+def gp_units():
+    """C files the Makefile builds with a non-zero -G, as program/unit.
+
+    Either named one by one on a `...: SDATA_G := 8` line, or, for a program
+    with a `<PROGRAM>_G0 := units` line, every unit of it not named there.
+    """
+    units = set()
+    text = open(os.path.join(REPO, "Makefile")).read().replace("\\\n", " ")
+    for line in text.splitlines():
+        if "SDATA_G :=" in line and not line.startswith("#"):
+            for o in re.findall(r"src/(?:(\w+)/)?(\w+)\.c\.o", line):
+                units.add(f"{o[0] or 'main'}/{o[1]}")
+        m = re.match(r"(\w+)_G0\s*:=\s*(.*)", line)
+        if m:
+            program, g0 = m.group(1).lower(), set(m.group(2).split())
+            for path in glob.glob(os.path.join(REPO, "src", program, "*.c")):
+                unit = os.path.basename(path)[:-2]
+                if unit not in g0:
+                    units.add(f"{program}/{unit}")
+    return units
+
+
+def owned_slices(program):
+    """unit -> [(lo, hi)]: the read-only data the split config marks as each
+    C file's own (`[offset, .rodata, <unit>]`), as addresses. A slice runs to
+    the next subsegment."""
+    lo, hi = RODATA[program]
+    text = open(os.path.join(REPO, "config", "usa", f"{program}.yaml")).read()
+    subs = [(int(o, 16), kind, name) for o, kind, name in re.findall(
+        r"^\s*- \[0x([0-9A-Fa-f]+),\s*([.\w]+)(?:,\s*(\w+))?\]", text, re.M)]
+    out = {}
+    for (off, kind, name), nxt in zip(subs, subs[1:] + [(hi - lo, None, None)]):
+        if kind == ".rodata" and name:
+            out.setdefault(name, []).append((lo + off, min(lo + nxt[0], hi)))
+    return out
+
+
+def parked():
+    """(program, function) of each drafts/parked.txt line. By program: a real
+    name (printf) is a function in all three."""
+    path = os.path.join(REPO, "drafts", "parked.txt")
+    if not os.path.exists(path):
+        return set()
+    return {(l.split()[0], l.split()[2]) for l in open(path)
+            if l.strip() and not l.startswith("#")}
+
+
+def workflow_doc(tools=os.path.dirname(os.path.abspath(__file__)), repo=None):
+    """docs/workflow.md beside the tools when they are a repository of their
+    own (a submodule at tools/), else the one in the game repository's docs/;
+    None if neither exists."""
+    for d in (tools, repo or REPO):
+        p = os.path.join(d, "docs", "workflow.md")
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def handwritten():
+    """(program, function) of each row of the "Hand-written, stays assembly"
+    table in docs/workflow.md: the programs in its first column ("all" is
+    every one), the backticked names in its second (not those in brackets)."""
+    path = workflow_doc()
+    if path is None:
+        return set()
+    text = open(path).read()
+    sec = text.split("### Hand-written, stays assembly", 1)[-1].split("\n#", 1)[0]
+    out = set()
+    for line in sec.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not line.startswith("|") or len(cells) < 3 or set(cells[0]) <= set("-"):
+            continue
+        progs = sorted(RODATA) if cells[0] == "all" else re.findall(r"\w+", cells[0])
+        names = re.findall(r"`(\w+)`", re.sub(r"\(.*?\)", "", cells[1]))
+        out |= {(p, n) for p in progs if p in RODATA for n in names}
+    return out
+
+
+def tried():
+    """(program, function) -> set of models the loop tried it with, from
+    drafts/tried.tsv."""
+    path = os.path.join(REPO, "drafts", "tried.tsv")
+    out = {}
+    if os.path.exists(path):
+        for l in open(path):
+            c = l.rstrip("\n").split("\t")
+            if len(c) >= 4 and not l.startswith("#"):
+                out.setdefault((c[0], c[2]), set()).add(c[3])
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("program", choices=sorted(RODATA))
+    ap.add_argument("--units", help="comma-separated units (default: all)")
+    ap.add_argument("--exclude-units", default="", help="comma-separated units to skip")
+    ap.add_argument("--min-size", type=lambda s: int(s, 0), default=0)
+    ap.add_argument("--max-size", type=lambda s: int(s, 0), default=1 << 30)
+    ap.add_argument("-n", type=int, default=25, help="how many (default 25)")
+    ap.add_argument("--all", action="store_true",
+                    help="include switch functions whose unit owns no .rodata slice")
+    ap.add_argument("--tried", action="store_true",
+                    help="list the functions the loop tried and failed, not the untried")
+    ap.add_argument("--not-by", metavar="MODEL",
+                    help="with --tried: leave out functions a model matching MODEL tried")
+    ap.add_argument("--skip-marked", action="store_true",
+                    help="also leave out the functions splat marks Handwritten; off by default, "
+                         "since splat also marks compiled functions that use GTE macros "
+                         "(dat00/3F24)")
+    args = ap.parse_args()
+
+    srcdir = os.path.join(REPO, "src") if args.program == "main" \
+        else os.path.join(REPO, "src", args.program)
+    want = set(args.units.split(",")) if args.units else None
+    skip = set(filter(None, args.exclude_units.split(",")))
+    lo, hi = RODATA[args.program]
+    gp = gp_units()
+    slices = owned_slices(args.program)
+    held = parked()
+    seen = tried()
+    by_doc = handwritten()
+    skipped = {"splat": 0, "docs": 0}
+
+    rows = []
+    for path in sorted(glob.glob(os.path.join(srcdir, "*.c"))):
+        unit = os.path.basename(path)[:-2]
+        if (want and unit not in want) or unit in skip:
+            continue
+        G = 8 if f"{args.program}/{unit}" in gp else 0
+        for fn in re.findall(r'INCLUDE_ASM\("[^"]+", (\w+)\)', open(path).read()):
+            key = (args.program, fn)
+            if key in held:
+                continue
+            if args.tried != (key in seen):
+                continue
+            if args.not_by and any(args.not_by in m for m in seen.get(key, ())):
+                continue
+            asm = os.path.join(REPO, "asm", "usa", args.program, "nonmatchings", unit, fn + ".s")
+            if not os.path.exists(asm):
+                continue
+            text = open(asm).read()
+            if "Handwritten function" in text.split("\n", 1)[0] and args.skip_marked:
+                skipped["splat"] += 1
+                continue
+            if key in by_doc:
+                skipped["docs"] += 1
+                continue
+            # Read-only data splat attached to the function (its jump tables
+            # and strings, when the unit owns their slice) comes first.
+            code = text[text.index(".section .text"):] if ".section .text" in text else text
+            m = re.search(r"nonmatching \w+, (0x[0-9A-Fa-f]+)", code)
+            size = int(m.group(1), 16)
+            if not args.min_size <= size <= args.max_size:
+                continue
+            m = re.search(r"/\* [0-9A-F]+ ([0-9A-F]{8}) ", code)
+            addr = int(m.group(1), 16)
+            tables = {int(a, 16) for a in re.findall(r"\bjtbl_([0-9A-F]{8})\b", code)}
+            if tables and not any(lo <= a < hi for a in tables):
+                continue  # jumps through a pointer in writable memory: hand-written
+            jt = bool(tables)
+            own = jt and all(any(s <= a < e for s, e in slices.get(unit, ()))
+                             for a in tables)
+            ro = any(lo <= int(a, 16) < hi for a in re.findall(r"\bD_([0-9A-F]{8})\b", code))
+            if jt and not own and not args.all:
+                continue
+            if re.search(r"\bj(?:al)?r\s+\$t2\b|\bsyscall\b", code):
+                continue  # a BIOS call or syscall stub: hand-written, stays assembly
+            if re.search(r"^\s*/\*.*\*/\s+\.word\b", code, re.M):
+                continue  # does not decode as code: a data island
+            calls = len(re.findall(r"\bjal\b", code))
+            rows.append((size, addr, unit, fn, G, calls,
+                         "switch" if own else "needs-jtbl" if jt
+                         else "rodata-by-name" if ro else ""))
+
+    print(f"skipped {skipped['splat'] + skipped['docs']} hand-written "
+          f"({skipped['splat']} marked by splat, {skipped['docs']} only in docs/workflow.md)",
+          file=sys.stderr)
+    rows.sort()
+    for size, addr, unit, fn, G, calls, ro in rows[:args.n]:
+        print(f"{args.program}/{unit} {fn} 0x{addr:08X} 0x{size:X} -G{G} calls={calls}"
+              + ("  " + ro if ro else ""))
+    if not rows:
+        sys.exit("nothing left in that range")
+
+
+if __name__ == "__main__":
+    import _venv
+    _venv.reexec()
+    main()

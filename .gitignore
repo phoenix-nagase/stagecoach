@@ -1,0 +1,13 @@
+# Built or checked out by get_toolchain.sh: the compiler binaries are build
+# output, and the toolchain sources are pinned upstream checkouts.
+/toolchain
+/src-old-gcc
+/maspsx
+/decomp-permuter
+
+# m2c, cloned by hand for autodraft.py.
+/m2c
+
+__pycache__/
+*.pyc
+.DS_Store

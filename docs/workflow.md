@@ -1,0 +1,814 @@
+# Decompiling a function
+
+The build is byte-identical at all times and stays that way by construction:
+every function not yet written in C is included as its original assembly. A
+green build therefore proves nothing on its own. Progress is measured by
+counting how many assembly stubs remain.
+
+```sh
+make progress
+```
+
+## The loop
+
+`make split` produces one C file per code segment in which every function is a
+stub pulling in its own assembly. Converting a function means replacing its
+stub with C and rebuilding.
+
+```
+src/3610.c   INCLUDE_ASM(... SetPolyFT3)  ->  void SetPolyFT3(POLY_FT3 *p) { ... }
+```
+
+A full rebuild is slower than you want in a tight loop, so write the candidate
+in isolation first and diff just that function:
+
+```sh
+tools/trycc.py candidate.c 0x801D2A74 20
+```
+
+It takes the function's address and size (`tools/showfn.sh --size <func>`
+prints them, with the unit) and reports a per-word diff.
+
+For the two `ACE2.DAT` programs add `-p dat00` or `-p dat01`, and the unit's
+threshold (`-G 8` for every game unit of dat00). `tools/showfn.sh func_8005A394`
+(`-p dat00` when the name is in more than one program) prints a function
+compactly, from the split assembly or, for one already in C, from the built
+program; its first line is `# 0x<addr> 0x<size> <program>/<unit>` (the function's own
+text, also when it has a jump table).
+`tools/ccasm.sh candidate.c 8` prints what a candidate compiles to, and
+`tools/asmdiff.py candidate.c <addr> <size> 8 dat00` an aligned diff against
+retail whose last line carries the same word count as `trycc.py` (`--diff`
+keeps only the differing lines and two around each). Both
+`trycc.py` and `asmdiff.py` drop the `.extern` lines of the unit's entries in
+`config/usa/plain_externs.txt`, finding the unit from the address
+(`docs/toolchain.md`). Both also run the host-compiler check of the Makefile's
+`SYNTAX_CHECK`: an undeclared variable or a wrong pointer type stops them, an
+implicit function declaration only prints a warning (cc1 compiles it, but
+`make` rejects it, so declare the callee before integrating). When cc1 or
+another step crashes they print its signal or exit status and the last lines
+of its stderr; `tools/ccasm.sh` hides header warnings from `include/` unless
+`--warnings`, and `tools/ccdump.py order` wraps at 160 columns (`--wide`). The tools' own tests run with
+`./.venv/bin/python -m unittest discover -s tools/tests -p "test_*.py"`.
+
+## Relocated words
+
+`j` and `jal` encode an absolute target and a global's address is split over a
+`lui`/`%lo` pair, so in a standalone object those fields hold only the addend.
+`trycc.py` resolves each relocation the way the linker would: the symbol's
+address (the program's linked ELF in `build/usa/`, its symbol files, or the
+address a `func_`/`D_` name carries) plus the addend, as R_MIPS_26, a HI16/LO16
+pair or GPREL16 against the program's `$gp`. A word that resolves to retail's
+counts as matching; one that does not is a differing word, printed with the
+symbol, the addend and what retail has there:
+
+```
+   +24  ac0e838f  0000838f  <-- differs, wrong address: D_800B7F30 = 0x800B7F30, retail has 0x800B7F34 (D_800B7F34)
+```
+
+So `D_800AB520[i]` against `D_800AB520[i - 47]`, or the end symbol of a table
+for its start, now fails in `trycc.py` rather than in `make`. What it still
+cannot check: references to the candidate's own `.rodata` (jump tables,
+strings) or to a `static`, whose place only the link decides. Those stay
+masked and the verdict says so: "MATCH except N relocated word(s) left
+unchecked (no address for .rodata)". It reads the linked ELF, so run `make`
+first after changing what is linked; a stale ELF gives stale addresses.
+
+Two more things it checks because C cannot produce them: retail bytes between
+the function's end and the next function (the nop padding after hand-written
+library code) are part of the comparison, so such a function reports "size
+differs ... padding"; and inline assembly in the function body is noted
+("note: the candidate contains inline assembly").
+
+A match in `trycc.py` can still break the image through what the candidate
+declares: it is compiled against its own declarations, the unit against the
+headers'. If a callee's definition returns `unsigned char` or `unsigned short`
+and the candidate declared it `int`, the integrated call gains a
+zero-extension; a variable declared with another type indexes differently.
+Make the candidate's declarations the ones the unit has.
+
+## Proving the C is load-bearing
+
+A function can appear to match while the build is quietly still using the
+assembly — a stub left in place, a name that does not line up. Before believing
+a match, change the C so it is deliberately wrong and confirm the build breaks
+where you expect:
+
+```sh
+make diff
+```
+
+A one-character change should move a small, predictable set of bytes. Revert
+and confirm the match returns. Both conversions so far were checked this way.
+
+## Converting a switch
+
+A function with a `switch` also produces a jump table, and the table has to
+land in the unit's slice of read-only data where the original one was. Before
+converting one:
+
+1. Mark the range holding the unit's jump tables as the C file's own
+   read-only data in the split configuration (`[offset, .rodata, <file>]`).
+   splat then attaches each table to its function's assembly, and the linker
+   places the file's read-only section there.
+2. Rebuild with the functions still as assembly. A byte-identical result
+   proves the placement before any C depends on it.
+3. Hand the drafter the read-only data file as an extra input, or it stops at
+   the indirect jump:
+   `tools/m2c/m2c.py ... func.s asm/usa/main/data/rodata_3610.rodata.s`
+
+The compiler emits the table in `.rdata`; maspsx turns that into `.rodata`, so
+it merges with the attached tables in source order.
+
+To prove the table is the compiler's, route one more case value to an existing
+body. Exactly one table word should change, in the read-only region, not the
+code. Where every value in the range has a body, swap two adjacent case
+labels instead: the bodies stay where they are and exactly those two table
+words change.
+
+`tools/batch.py` reads the split configuration: a function with a jump table
+is listed, marked `jtbl`, when its unit owns the slice the table is in, and
+only under `--all`, marked `needs-jtbl`, when it does not. Splat also labels
+`jtbl_` any word a `jr` goes through; where that word is in writable memory
+the function is hand-written (the SDK's kernel patches) and is not listed.
+
+`tools/batch.py` lists a switch function, marked `switch`, once its unit has
+such a line; the rest are `needs-jtbl` under `--all`.
+
+How to read a switch's table and range check, and two shapes from dat00's
+switches, are in [matching/frontend.md](matching/frontend.md#switch) and
+[matching/jump-reorg.md](matching/jump-reorg.md#int-return).
+
+## Two jump tables, two units
+
+A C file can own only one contiguous slice of read-only data: splat accepts
+two `.rodata` subsegments for one file but attaches the data of the last only,
+and the linker script then places the file's whole `.rodata` at the first.
+The compiler also aligns each jump table to 8 bytes from the start of its
+object's slice. So a 4-byte zero word just before a table is that padding, and
+two tables whose padding only works out from different starting points belong
+to different translation units. That, the same strings appearing twice, and
+the small-data variables falling into two disjoint sets, split the loader
+into `5AF4.c` and `6E80.c`. The alignment alone split `8F60.c`: its second
+table was 0x23C from the slice's start, so the function it belongs to went to
+`97B8.c`, whose slice starts at that function's own strings.
+
+Where a unit's strings must stay assembly data (they belong to functions
+not yet in C, or to several), a slice that starts at the table itself does
+no harm: the alignment is then measured from the table. It only works while
+the table's address is the same modulo 8 as the object's true start.
+
+The converse is what a C file needs to own tables: a *stretch* of tables
+with only padding between them, each a multiple of 8 from the first. That
+can be several objects' tables if they line up, and the build is the same
+either way, so the units are cut per stretch. Where the boundary between two
+stretches is known only to a range, the functions in the range get a file of
+their own rather than a guessed side (`docs/dat00.md`, "Units";
+`tools/analysis/units.py --plan` lists the stretches).
+
+## Loops and frames
+
+Moved to the matching notes: loop forms and hoisting in
+[matching/loop.md](matching/loop.md), frame size and slots in
+[matching/frame.md](matching/frame.md), branch layout in
+[matching/frontend.md](matching/frontend.md#control-flow). Start from the
+symptom index in [matching/README.md](matching/README.md).
+
+## Large functions
+
+Moved to [matching/large-functions.md](matching/large-functions.md).
+
+## Spills and strength reduction
+
+Moved to [matching/frame.md](matching/frame.md#spills) and
+[matching/loop.md](matching/loop.md#let-it-reduce).
+
+## An argument copied to another register at entry
+
+Moved to [matching/frontend.md](matching/frontend.md#entry-move).
+
+## Struct members and alias
+
+Moved to [matching/alias.md](matching/alias.md).
+
+## Where a variable is declared
+
+Moved to [matching/local-alloc.md](matching/local-alloc.md#one-per-role).
+
+## Loop bounds and temporaries
+
+Moved to [matching/loop.md](matching/loop.md#bounds).
+
+## Strings and other read-only data
+
+While a unit's read-only data is split out as assembly, C reaches it by name
+(`extern char D_801CA930[];`). That is enough to match a function, but a
+string written in C as a literal would be emitted a second time. Once every
+function that uses a slice is in C, the slice can become the C file's own, as
+for a switch: mark it `[offset, .rodata, <file>]` and write the strings as
+literals.
+
+The compiler emits a literal into `.rdata` when the first function that uses it
+is compiled, aligned to four bytes, and reuses it for later uses, so literals
+come out in the order of the functions that first use them. A file-scope
+`const char name[] = "..."` is emitted where it is defined; use that for data
+still reached by name from a function that is assembly. 7C00.c's slice is the
+first done this way: its save title is such a definition and the card paths
+and save file name are literals.
+
+A local array initialised from a string, `char name[21] = "..."`, compiles to
+a literal plus a block copy, `lwl`/`lwr` pairs and a final byte. The same
+copy from a named object is how to match it before the slice is the file's
+own, as with the frame-buffer rectangle in 3610.c.
+
+## Unused locals
+
+Moved to [matching/frame.md](matching/frame.md#unused-locals). Tag each one
+`FAKE(pad)`, and every other form that only steers the compiler with its own
+tag: [tags.md](tags.md).
+
+## Splitting a unit
+
+Units are split in the configuration, and each split needs the C moved to
+match. Splat creates a file for the new unit with a stub for every function in
+its range, including those already converted in the old file, which still holds
+their definitions.
+
+```sh
+make split && tools/rehome.py && make
+```
+
+`tools/rehome.py` moves every function into the file of the unit containing its
+address, carrying its comment and any declarations directly above it, drops
+stale stubs, including `INCLUDE_RODATA` stubs for data that now belongs to
+another unit, and gives the new file the old one's includes, macros and
+declarations.
+It does all three programs (or the ones named), and where a split leaves a
+function used from another file than the one defining it, with no prototype
+because the definition used to be above the use, it adds the prototype to
+`include/<program>/functions.h`. It handles merges too: splat does not regenerate a file that already exists, so a
+unit that absorbs another is missing stubs for what it absorbed, and rehome
+adds them in address order and deletes the emptied file. It is idempotent.
+
+A split made on a branch meets a main whose old file has gone on gaining
+functions. Merge with the old file as main has it (the new files come from
+the branch) and run `tools/rehome.py`: a function now defined in both places
+keeps one definition, main's if they differ, and a function converted on main
+since replaces its stub in the new file.
+
+For a C file that already exists, splat only emits assembly for the functions
+that file stubs. So when a boundary change creates a function inside an
+existing unit — the empty function at `0x801CB60C` appeared when code was found
+to start there rather than four bytes later — pin it in `symbol_addrs.txt`, add
+its `INCLUDE_ASM` stub to the file yourself in address order, and split again.
+
+Every converted function must have its address in `symbol_addrs.txt`. Splat
+stops disassembling a function once it is in C, so it can no longer use it to
+find where the function before it ends, and a function that never reaches
+`jr $ra` — the BIOS call stubs tail-jump through `$t2` — runs on into its
+converted neighbour and defines it twice. When converting a `func_` function,
+pin it.
+
+## Rebuild after a fast edit
+
+Make compares timestamps at one-second granularity, so an edit and a rebuild
+landing in the same second can leave a stale object in place and report a
+mismatch that is not real. When reverting a negative test, the pause has to come
+between the last build and the revert, not after the revert. If a result looks wrong immediately after an edit,
+confirm with `make clean && make` before believing it.
+
+## When a draft comes out short
+
+Moved to [matching/local-alloc.md](matching/local-alloc.md#short-draft).
+
+## Switch lowering
+
+Switch lowering, signed and unsigned selectors and the shapes that looked
+impossible are in [matching/frontend.md](matching/frontend.md#switch).
+
+## Which globals are volatile
+
+Moved to [matching/data.md](matching/data.md#volatile).
+
+## A nop in a branch delay slot
+
+Moved to [matching/jump-reorg.md](matching/jump-reorg.md#int-return) (what an
+empty slot means) and
+[matching/assembler.md](matching/assembler.md#delay-slots).
+
+## When only the branch sense is wrong
+
+Moved to [matching/frontend.md](matching/frontend.md#control-flow).
+
+## Declarations for callees still in assembly
+
+A converted function usually calls something that has not been converted, which
+needs a declaration. Two traps here, both of which cost a broken build:
+
+**The period compiler segfaults instead of reporting errors.** An undeclared
+variable, a call with no prototype in scope, or a declaration that conflicts
+with a definition: each makes `cc1` 2.7.2 crash, naming a line but not the
+cause. So every C file is first checked by the host's `clang` in syntax-only
+mode, which says what is actually wrong — `use of undeclared identifier
+'D_801DEC60'` rather than a segfault. That runs as part of the build; set
+`SYNTAX_CHECK=` to skip it.
+
+The same holds for a pointer passed where another pointer type or an integer
+is expected: `cc1` segfaults on that warning. The check makes both errors
+(`-Werror=incompatible-pointer-types -Werror=int-conversion`), so the fix,
+a cast or a corrected prototype, is named rather than guessed.
+
+The return type of a callee is part of the caller's code: see
+[matching/frontend.md](matching/frontend.md#prototypes).
+
+It also catches a call to a function defined *later* in the same file, which
+`cc1` accepts silently as an implicit `int` declaration. That has not changed
+any code so far, since the calling convention is the same, but it is the same
+class of error, so such functions get a declaration above their first use.
+
+**A function's own assembly stub mentions its name.** Checking whether a
+declaration exists by looking for the bare name finds the stub and concludes
+one is already there. Look for `extern <type> <name>(` instead.
+
+Also reconcile the declaration when converting a function that something else
+already declared: if the declaration said `void` and the definition returns a
+value, that is a conflict.
+
+Signatures for these callees come from the registers each call site sets, so
+they are provisional until the callee is converted.
+
+The rules from the first dat00 batch (`$gp` and `lui` globals, pass-through
+arguments, `$v0` after a call) are in [matching/data.md](matching/data.md#gp) and
+[matching/frontend.md](matching/frontend.md#prototypes).
+
+## Naming a function
+
+Names live in the program's symbol file (`config/<region>/symbol_addrs.txt`,
+`symbol_addrs.dat00.txt`, `symbol_addrs.dat01.txt`), one per line with an
+address and a type. splat applies them on the next split, to every call site
+and to the assembly file names, so a name is never edited by hand in one
+place only. Rename with the tool:
+
+```
+tools/rename.py dat00 func_8009DEC4 printf
+tools/rename.py --table names.txt          # `program old new` per line, # comments
+make split && make                         # or pass --split
+```
+
+It rewrites the symbol line (or adds one, in its own section above the
+`twins.py` block), every whole-word use in `src/`, `include/`, `docs/`,
+`README.md` and any local drafts and their lists, and carries the name to the function's twins in the
+other programs (identical code, or the calls agreeing and the sizes equal;
+`--no-twins` to skip). An address name is unique to its program and is
+rewritten everywhere; a real name can be a function in all three programs,
+so renaming one is limited to that program's files and the tool lists what
+it left in shared files. The build must stay byte-identical: names do not
+reach the image, so a rename that changes bytes means something else moved.
+
+When to name: only when the evidence is certain. For the SDK that is the
+BIOS stub's vector and number, a debug string that prints the function's own
+name, or a PsyQ signature matched once (below). Game functions are named as
+they are understood, with the evidence in a comment. A wrong name is worse
+than none: it propagates to every call site and reads as fact.
+
+**Built-in names.** cc1 2.7.2 runs without `-fno-builtin`, so `memcpy`,
+`memcmp`, `strcpy`, `strcmp`, `strlen`, `abs`, `labs`, `fabs`, `sqrt`,
+`sin`, `cos`, `alloca`, `ffs` and the noreturn `exit` and `abort` are
+known to it: a call by one of those names can be expanded or folded where a
+call to `func_X` is not. `tools/rename.py` refuses them unless given
+`--allow-builtin`, and each one was tested here by building: `strlen`,
+`strcmp`, `exit` and `memcpy` (main, dat01) keep the image byte-identical;
+GCC warns "conflicting types for built-in function" where the prototype
+differs, and then treats it as an ordinary function. `memset` is not a
+built-in in this compiler. dat00's game code calls `memcpy` as the built-in
+(retail expands those copies inline), so libc's `memcpy` in dat00
+(`0x800A2FF0`) keeps its address name: a second, conflicting declaration of
+`memcpy` would turn the built-in off for the game code. Note for later
+conversions: a call by a built-in name with constant arguments
+(`strlen("abc")`) can compile to no call at all, which is what the original
+compiler did too.
+
+Tools take a function's address from the symbol file or the assembly, never
+from its name (`rename.lookup`), and key anything per function by program as
+well as name.
+
+### SDK names from signatures
+
+The SDK is PsyQ 3.7 (`docs/executable.md`, "The SDK release"). Its functions are named from byte signatures of
+the library objects, which are not in the repository:
+
+```
+git clone --depth 1 https://github.com/lab313ru/psx_psyq_signatures \
+    ~/.cache/psx_psyq_signatures          # or set $PSYQ_SIGS
+tools/analysis/psyqsig.py --versions main          # objects matched once, per release
+tools/analysis/psyqsig.py main dat00 dat01 > sig.txt
+tools/rename.py --table sig.txt --no-twins --split
+```
+
+`psyqsig.py` names a function only from an object that matches once, with at
+least two fixed words that are not `nop` or `jr $ra`, at a label that is a
+function start in the linked ELF, where the function is no longer than the
+label's stretch of the object (else splat merged it with the code after it),
+and where no other match gives a different name or the same name to another
+function (a static each object has its own copy of, as libetc's `memclr`).
+The rest it prints as comments. A name that disagrees with one given by hand
+is reported: the signature's spelling is PsyQ's own, so it wins.
+
+A signature label inside a merged function is a boundary splat did not
+find: pin the address in the symbol file and add an `INCLUDE_ASM` line for
+it after the merged function's, then split (splat writes assembly only for
+the functions a C file lists). That is how `CdStatus` (dat01),
+`SetInitPadFlag` (main) and the tails after the `StopCARD2` stubs were
+separated.
+
+`tools/analysis/biosnames.py` names the BIOS call stubs
+(`li $t2, 0xA0/B0/C0; jr $t2; li $t1, N`) from a table of (vector, number),
+for a game whose library version has no signatures.
+
+### Tracking
+
+`make progress` prints a `named` line per program: the functions whose symbol
+is not an address name. The Status table in `README.md` carries the same
+count; `tools/progress.py --readme` rewrites it. A conversion does not rename. It
+proposes a name for a game function it has understood with a
+`// name: <proposed_name>` comment above the definition, with the evidence,
+and a naming pass collects those (`grep -rn '// name:' src/`), checks each and
+applies them as one `tools/rename.py --table` change while no other branch is
+open, since a rename touches every caller.
+
+### Left unnamed in the SDK
+
+What neither the signatures nor the stubs name keeps its address name.
+`tools/analysis/psyqsig.py <program> --raw` shows every hit at an address.
+main has 17 such functions in its SDK range (`0x801D0E20`-`0x801DCB38`),
+dat00 19 (`0x8009D5DC`-`0x800AA874`), dat01 12 (`0x8016421C`-`0x8016F938`):
+
+| Program | Address | Best guess | Why not named |
+|---|---|---|---|
+| main, dat00, dat01 | `0x801DB778`, `0x800A83C0`, `0x8016E290`; `0x801DB970`, `0x800A85B8`, `0x8016E488`; `0x801DBC18`, `0x800A8860`, `0x8016E730` | `memclr` | a static of each of libetc's `INTR`, `INTR_VB` and `INTR_DMA` objects: three functions, one name |
+| main | `0x801D6080` | `memset` (libgpu's own copy) | main also has libc's `memset`, which has the name |
+| main, dat00, dat01 | `0x801DA304`, `0x800A73DC`, `0x8016C290` | `memcpy` (libcd's ISO9660 object's own copy) | a second `memcpy`, besides libc's |
+| dat00 | `0x800A2FF0` | `memcpy` (libc) | the game code uses the built-in `memcpy` (see above) |
+| main, dat00, dat01 | `0x801DBC44`, `0x800A888C`, `0x8016E75C` | `SetVideoMode` | libetc `VMODE.OBJ` matched once, but with no fixed word that is not generic |
+| main, dat00, dat01 | `0x801DBC5C`, `0x800A88A4`, `0x8016E774` | `GetVideoMode` | as `SetVideoMode`; the same bytes are libgs's `GsGetWorkBase` |
+| main, dat00, dat01 | `0x801DBC6C`, `0x800A95F8`, `0x8016E784` | `SpuInit` | libsnd's `SsUtReverbOff` matches the same bytes once too |
+| main, dat00 | `0x801DCA5C`, `0x800A9944` | `SpuRead` or `SpuWrite` | both objects match the same bytes |
+| main | `0x801DCB14` | `SpuSetTransferCallback` | matched, but only one fixed word that is not generic |
+| dat00 | `0x800A3DD4` | `SetGeomScreen` | libgte `REG13.OBJ`, one fixed word that is not generic |
+| dat01 | `0x8016456C` | `StopPAD` (libapi `PAD.OBJ`) | libsnd's `SsInit` and `SsInitHot` match the same 0x30 bytes once each |
+| dat01 | `0x8016CE38` | `StSetMask` | libcd `C_010.OBJ`, no fixed word that is not generic |
+| all | `0x801D2244`, `0x8009F178` and the other small functions after BIOS stubs and around the card and pad objects (`0x801D2324`, `0x801D23C0`, `0x801D78BC`, `0x801D78C4`, `0x801D79DC`, `0x801DB7A4`; `0x8009DD90`, `0x8009F258`, `0x8009F2F4`, `0x800A3264`, `0x800A326C`, `0x800A3480`, `0x800A4AB4`, `0x800A83EC`; `0x80164900`, `0x80165944`, `0x8016E2BC`) | hand-written kernel patches, padding and library statics | no signature hit at all |
+
+## Finding batches
+
+Many functions are near-duplicates, so converting them one at a time wastes
+most of the effort. `tools/families.py` groups them by instruction shape:
+
+```sh
+tools/families.py                 # families worth converting, largest first
+tools/families.py --show <addr>   # the differing immediates within a family
+```
+
+`exact` families are identical once jump and branch targets are masked — the
+same function compiled more than once, so one body serves all of them. `shape`
+families are identical once immediates are masked too, so they differ only in
+constants and can be written from one template.
+
+Agreement across a family is also far better evidence about compiler flags than
+any single function, so this is worth doing early rather than as an
+optimisation.
+
+Not every family should be converted. The largest one in this module is 39
+BIOS call stubs, which are hand-written library assembly and must stay as
+assembly.
+
+## Twins in the other programs
+
+The boot module and the two programs in ACE2.DAT share their SDK and part of
+the game's code, so a function converted in one often exists in another,
+identical apart from addresses. `tools/twins.py` finds those twins and carries
+the C across:
+
+```sh
+tools/twins.py dat01                 # counts; --source picks the other side (main)
+tools/twins.py dat01 --list          # each function, its twin and tier
+tools/twins.py dat01 --runs          # runs of twins of functions in C
+tools/twins.py dat01 --map           # source address -> target address
+tools/twins.py dat01 --write-names   # names and pins into symbol_addrs.dat01.txt
+tools/twins.py dat01 --transplant src/dat01/5CDC.c
+```
+
+It compares instructions with relocated fields masked: `j`/`jal` targets
+outside the function, `lui`/`%lo` pairs and `$gp` offsets whose address falls
+inside the program. A `strict` twin is identical after that, so the same C
+with the same `-G` matches; a `gp` twin differs only in reaching a global
+through `$gp` or `lui`, so the same C with another `-G`; `near` is a
+similarity score and only a lead. Pairing the masked fields of matched
+instructions gives the address map. The map is checked by calls: a call from
+a twin should land on the callee's twin (dat01: every one does).
+
+To carry C into a program: give it a C unit over a run of twins (`--runs`)
+in the split config, with the source unit's `-G` in the Makefile, and split.
+The unit builds from stubs and must rebuild byte-identical before any C goes
+in. Then `--write-names` (it pins every twin of a function in C, which a
+converted function needs), `--transplant` each file, and `make`. Transplant
+replaces each stub whose strict twin is C, renaming `func_`/`D_` names (and
+addresses in the comment) through that pair's own instructions, and carries
+over the declarations, file-scope typedefs and includes it needs. It is
+re-runnable: it only touches stubs, so run it again as the source gains C.
+
+- The programs' units do not include the boot module's `variables.h`. Their
+  address ranges overlap it, so its declarations could collide.
+- Where the target has `include/<program>/` headers (dat00 and dat01 do),
+  transplant writes no declaration into the C file. A global or prototype the
+  moved code needs and the headers lack is inserted into `variables.h` or
+  `functions.h` at its address's place; a missing typedef goes at the end of
+  `structs.h`. Where `functions.h` already has a prototype for a function
+  being transplanted (often a guess made from its callers), the definition's
+  own signature replaces it, keeping any `__attribute__`. For each prototype
+  whose parameters or return type changed, transplant lists the uses (file:line)
+  in the program's C files; those arguments may need a cast, and the syntax
+  check on the next `make` names any that do. A callee whose header prototype
+  differs from the source's declaration keeps its caller as assembly, unless
+  transplanting that callee in the same run replaces the prototype first (the
+  run repeats while it makes progress). A target without headers still gets
+  its declarations written into the C file.
+- A function whose compiled source (`build/<region>/src/<unit>.s`) has
+  read-only data of its own is kept as assembly unless the target unit owns a
+  `.rodata` slice. dat01's two `$gp` units have their jump tables at the same
+  offsets from their slices' starts as the boot module, which placed them.
+- A twin from a file of another `-G` is carried over only if it reaches no
+  data (calls and arithmetic only), since the threshold changes nothing else.
+- A function using a string literal is kept as assembly, whatever the compiled
+  source shows: a literal used by several functions is emitted with the first.
+- A file-scope definition emitted before a file's first function (7C00.c's
+  save title) is attributed to that function, which is then kept for
+  read-only data it does not have; check the assembly and carry it by hand
+  (dat01's `func_80163D5C`).
+- A function whose callees map to functions the target file declares or
+  defines with another prototype is kept (dat00's `func_80063A08`, since
+  converted by giving the wrappers `func_80062F04` and `func_8005EEAC` the
+  `(void)` their callers use).
+- Run `make split` after `--write-names` and before `--transplant`; transplant
+  takes names from the symbol file, so the C matches what the next split
+  calls the functions.
+- A global the target header already declares keeps the header's type, with
+  two exceptions: a qualifier the source has and the header lacks (`volatile`:
+  without it the moved code drops reloads; never the reverse, since the
+  header's own `volatile` is there for code already matching with it), and a
+  header type that was a guess (nothing else in the
+  program uses it, or it is the `unsigned char X[]` placeholder). Both are
+  reported, since other users of a newly volatile global may compile
+  differently; `make` says whether they do.
+- Macros the source file defines for itself (`itob` in `src/A014.c`) are
+  copied after the includes of a file that uses them.
+- Once a file is in, each transplanted function's header prototype becomes its
+  definition's, and so does a callee's that the program defines elsewhere.
+  Where some call passes another number of arguments (a pass-through), the
+  prototype is left as `()` with a comment saying so, instead of breaking the
+  callers. A callee defined earlier in the same file cannot be: its definition
+  is in scope for the call, so that caller stays assembly.
+- Arguments of another pointer (or integer) type than a changed prototype's
+  parameter are cast, in the target and in the callers; clang names them, and
+  such a cast changes no code.
+- A changed return type is reported with the callers. One whose callers use
+  the result unmasked against a narrower definition (`SetIntrMask`: defined
+  `unsigned short`, used as `int` in dat01's 5CDC) needs a declaration of its
+  own in that unit; transplant cannot tell, so that is left to `make`.
+- A function linked twice can reach different variables in each copy
+  (`CD_set_test_parmnum`'s two twins in dat01 write different words). That is why
+  renaming goes through the pair, not the global map, which drops ties.
+
+## SDK functions under their PsyQ names
+
+With the library functions named, write each the way Sony's source has it:
+the public prototype, the library's macros, its statics. Most of what had
+resisted blind attempts matched this way, then carried to the other two
+programs with `tools/twins.py --transplant`.
+
+The forms that matched (parameter types from the prototype, macros as one
+expression, static helpers, volatile hardware registers, the divide check and
+the rest) are filed by pass in [matching/](matching/README.md); the SDK
+functions still parked are in [matching/unsolved.md](matching/unsolved.md#sdk).
+One process note stays here:
+
+- **Transplant limits.** `twins.py --transplant` does not carry `static
+  __inline__` helpers, macros or typedefs from the source file (copy them by
+  hand with the symbols mapped), refuses a function whose struct field names
+  equal data names, casts `(char *)intvar` where the target header says
+  `int` (fix the header type), can duplicate an inline struct declaration in
+  a header it already added, and adds a header prototype (dat01
+  `SetIntrMask`) that a unit-local declaration then conflicts with: check
+  `git diff include` after each transplant. `--source dat00` transplants
+  between the two `.DAT` programs when main's prototypes differ.
+
+### Hand-written, stays assembly
+
+Every SDK function still in assembly is a BIOS call stub, a compiled
+function not yet matched, or one of these. The BIOS stubs
+(`li $t2, 0xA0/B0/C0; jr $t2; li $t1, N`; 41 in main, 41 in
+dat00, 25 in dat01, counting `_96_remove` with its nop padding) are not listed
+in the table below. When this was last counted there were 18 hand-written
+besides the BIOS stubs in main, 47 in dat00 and 12 in dat01, plus 2, 3 and 2
+data islands. The compiled ones parked are `setIntr` in each program, dat01's
+`dma_execute`, and main's `func_801CDB08`, a C candidate not yet matched. What
+marks the rest as written in assembly: registers only `$t0`-`$t9`/`$k0` with
+no frame, trapping `add`/`addi` (GCC emits `addu`/`addiu`), `multu` for
+signed products, coprocessor moves, `jalr`/`jr` through a register loaded
+from a table, data words inside the code, and nop padding after the return.
+
+| Program | Function | Why |
+|---|---|---|
+| all | `EnterCriticalSection`, `ExitCriticalSection` | `syscall` with `$a0` = 1, 2 |
+| all | `setjmp`, `longjmp` (libc2) | save and restore `$s0`-`$s7`, `$sp`, `$fp`, `$ra` by hand |
+| all | `EnablePAD`, `DesablePAD` | jump through a kernel-table pointer saved by `_patch_pad` (`jr $t1`) |
+| all | `_patch_pad` | kernel patch installer: `$ra` in a variable, inline BIOS call (`jalr $t2`, number in the delay slot) |
+| main, dat00 | `_patch_card`, `_patch_card2`, `_ExitCard` | the same kind of kernel patch installer for libcard |
+| main, dat00 | `_patch_gte` | copies the GTE exception patch into the kernel |
+| dat00, dat01 | `_SendPAD`, `_send_pad` | pad-patch entry and installer: `jalr $t1`, `$ra` at 0x14 of a hand-made frame, inline BIOS call |
+| main, dat00 | `func_801D2244`, `func_8009F178` | trampoline: `jr` to the code after it, which ends `jr` through `jtbl_801DEC8C` |
+| main, dat00 | `func_801D2324`, `func_8009F258` | `jalr` to its own address, then a `$t0` delay loop |
+| main, dat00 | `func_801D23C0`, `func_8009F2F4` | `$t6` busy-wait, nop padding |
+| main, dat00 | `func_801D78BC`, `func_800A3264`; `func_801DB7A4`, `func_800A83EC`, `func_8016E2BC` | two data words (a `jal` encoding and a constant), not code |
+| main, dat00 | `func_801D78C4`, `func_800A326C` | GTE exception patch body: `cop2` moves, nop padding |
+| main, dat00 | `func_801D79DC`, `func_800A4AB4` | exception handler: `$k0` with `mfc0 $13` |
+| dat00, dat01 | `func_8009DD90`, `func_80164900` | pad patch body copied into the kernel by `_send_pad`, with nop padding and an interior label |
+| main, dat00 | `SetGeomOffset` | libgte: `ctc2`, nop padding |
+| dat00 | `SquareRoot0`, `InvSquareRoot` | libgte: `mtc2`/`mfc2` to the leading-zero counter, `$t` registers, table walk |
+| dat00 | `VectorNormalS`, `VectorNormal`, `VectorNormalSS`, `func_800A3480` | libgte: the three share the core at `0x800A3480` (`sqr`, trapping `add`), entered by `b`/`jal` with `$ra` in `$a3` |
+| dat00 | `MatrixNormal`, `MulMatrix0`, `MulMatrix`, `MulMatrix2`, `SetMulRotMatrix`, `ApplyMatrixLV`, `ApplyRotMatrix` | libgte: `ctc2`/`mvmva` sequences on `$t` registers, nop padding |
+| dat00 | `SetRotMatrix`, `SetLightMatrix`, `SetColorMatrix`, `SetTransMatrix`, `func_800A3DD4` (`SetGeomScreen`) | libgte: loads and `ctc2` only |
+| dat00 | `RotTransPers`, `RotTrans`, `NormalClip` | libgte: `lwc2`/`rtps`/`nclip`/`swc2` |
+| dat00 | `TransposeMatrix` | libgte: `$t1`-`$t3` only, the result in `$v0` set in the second instruction |
+| dat00 | `RotMatrix`, `RotMatrixYXZ`, `RotMatrixX`, `RotMatrixY`, `RotMatrixZ` | libgte: see below |
+| dat01 | `DecDCTvlc` | libpress: trapping `add`/`addi` throughout, `bgez $zero` as a branch, all `$t` registers, five nops of padding |
+| dat01 | `func_80165944` | libpress: starts with a data word that the code reads and writes through its own address (`DecDCTvlc` reads it too), `addi` |
+
+`RotMatrix` and its kin were checked against the possibility of compiled C
+with `gte_` macros: they use no GTE instruction at all, only `multu` (an
+unsigned multiply for signed sine and cosine products, which GCC never
+emits for `int`), every value in `$t0`-`$t9` without a frame, the matrix
+loads paired by hand between the multiplies, the result pointer copied to
+`$v0` in the second instruction, and two nops of padding after `jr $ra`. They are libgte's
+assembly.
+
+## Unambiguous idioms
+
+`tools/idioms.py` converts functions whose assembly admits only one reading — a
+bare global read, a bare global write, a store of a constant:
+
+```sh
+tools/idioms.py            # list what it would convert
+tools/idioms.py --apply    # write it, then run `make`
+```
+
+It deliberately refuses anything with control flow, arithmetic or a call.
+Guessing there produces plausible C that does not match, which is worse than no
+C at all. The yield is small — a handful of functions — but it is free and the
+build still proves each one.
+
+## The drafting context
+
+What the drafter knows about the rest of the module decides how useful its
+output is. Three generated headers feed it, through `tools/ctx.c`:
+
+- `include/variables.h` — globals, typed by `tools/dataref.py` from the width
+  of every access across the module, and whether an index is added first.
+  Symbols the code dereferences are left out, because a width says nothing
+  about a pointer's target.
+- `include/functions.h` — a signature for every function, from
+  `tools/funcsig.py`: the argument registers a function reads before writing,
+  those its call sites set, and whether it leaves a value in the result
+  register. **Included only by the context**, never by the sources, so a
+  recovered signature that is wrong misleads a draft rather than breaking the
+  build.
+- `include/structs.h` — recovered structures. Types used in signatures have to
+  live in a header, or the context cannot resolve them and every draft fails
+  with a parse error.
+
+This is worth keeping current. Filling it took unknown-type markers across
+twenty drafts from 35 to zero, and a function that had resisted three attempts
+matched immediately afterwards, because the context revealed its callee took
+five arguments with two passed through rather than the three that were visible
+at the call site.
+
+## Drafting from the assembly
+
+`make toolchain` checks out a decompiler that turns a function's assembly back
+into C. It recovers the logic quickly — far faster than reading the
+disassembly — but it does not reproduce the compiler's register allocation or
+scheduling, so a draft is a starting point rather than an answer.
+
+```sh
+tools/autodraft.py --min 128 --max 400 --limit 30   # report
+tools/autodraft.py --min 128 --max 400 --apply      # write the matches
+```
+
+It drafts each function, compiles the draft and compares the bytes, and keeps
+only what reproduces them. Expect that to be almost nothing: across 30
+mid-sized functions, none matched verbatim. Its real use is the closeness
+report, which tells you which drafts are a few words away and therefore worth
+finishing by hand.
+
+A draft that fails is not always the tool's fault. An indirect tail call
+through a function pointer is not something the compiler emits, so a function
+shaped like that is probably hand-written assembly and should stay that way.
+
+The practical loop is: draft to learn what the function does, then write the C
+yourself and iterate against `trycc.py`. Two or three attempts is normal; if a
+function will not converge, leave it and come back, because the structure that
+reproduces a given register allocation is often not the most natural way to
+write the code.
+
+## Choosing what to convert next
+
+Useful properties in a first candidate, roughly in order:
+
+- **Small.** Twenty to fifty bytes is enough to be interesting.
+- **A leaf.** No calls means no dependency on another function's signature.
+- **No embedded data.** A jump table or inline constants in the function's
+  range mean the segment boundaries need attention first.
+
+These can be found by filtering the generated assembly. Families of
+near-identical functions are worth seeking out: once one matches, its siblings
+usually follow immediately, and agreement across a family is much better
+evidence about compiler flags than any single function.
+
+## A second reading: Ghidra and other projects' library code
+
+Two free sources help before a model is asked to write or retry a function.
+
+`tools/ghidra.py <program>` imports the linked ELF into Ghidra headless, with
+every function and global by name and `$gp` set, and writes its decompilation
+of each function to `build/ghidra/<program>/<name>.c` (about a minute for
+dat00); `tools/ghidra.py dat00 func_X` prints one. m2c stays the starting
+point for a matching draft, since its C follows the assembly. Ghidra follows
+values through the whole function, so read it for what a large function does:
+how many arguments it uses, whether it returns a value, where a loop ends,
+which stack words form one array. `--check-protos` lists the functions whose
+header prototype says `void` where Ghidra sees a value returned, or has fewer
+parameters than Ghidra sees used. Each line is a lead to check in the
+assembly: a callee declared `void` that returns a value changes how its
+callers compile.
+
+The PsyQ library functions have been decompiled by other PlayStation
+projects. A sparse clone of `Xeeynamo/sotn-decomp` (folders
+`src/main/psxsdk` and `include/psxsdk`), kept outside the repository, has
+matching C for libapi, libc, libcard, libcd, libetc, libgpu, libgs, libgte,
+libsnd and libspu, from an earlier PsyQ than ours (its `intr.c` is revision
+1.73, ours 1.74; its `sys.c` 1.83, ours 1.129). Read it to see how a library
+function was written; it is AGPL-3.0, so do not copy its text into this
+repository. Its `setIntr` is the same C as our parked draft, so the draft's C is not
+the problem; and the compiler version is not either: GCC 2.6.3 emits the same
+code as 2.7.2 for the four library drafts parked at the time (`setIntr`,
+`StGetNext`, `timeout`, `dma_execute`), and compiles the rest of the library units
+differently from retail (`docs/toolchain.md`). `tools/trycc.py --gcc
+2.6.3-psx` repeats the check.
+
+## When only the registers differ: the permuter
+
+A draft whose structure and frame are right but whose variables sit in the
+wrong registers, or whose instructions come in a slightly different order,
+is a search problem: some equivalent way of writing the C gives the
+compiler's allocator and scheduler the input retail's source gave them.
+`tools/permute.py` runs [decomp-permuter](https://github.com/simonlindholm/decomp-permuter)
+on such a draft. It rewrites the function at random (declaration order,
+temporaries, operand order, loop forms), compiles each version with the
+unit's flags and scores its assembly against the function's split assembly;
+0 is a match.
+
+```
+tools/permute.py dat00 func_80052498 --time 1800     # the function's draft, 30 minutes
+tools/permute.py dat00 func_80052498 --prepare       # only build build/permute/dat00/<func>/
+```
+
+Always give it `--time` and run it in the foreground: its worker processes
+survive a parent that stalls, and leftover ones have exhausted this machine's
+memory. Check `ps` after a run. Try the compiler dumps first
+(`tools/ccdump.py`, [matching/README.md](matching/README.md)): they name the
+number that decides a register, where the permuter only searches.
+
+It costs processor time only, about 25 versions a second on eight cores for
+a 0x8C0-byte function, so it runs before a model is asked to look again.
+What it prints is a lead more often than a result. Its rewrites are
+artificial (`new_var = &p->f4C` hoisted above a block), and the useful
+reading is which value's lifetime or position the compiler reacted to; write
+that the way a programmer would have and check with `tools/trycc.py`. It
+does not help a draft with a wrong type, a wrong structure or a missing
+block: fix those first, and use it when what differs is registers, a swap
+or scheduling. The first run here took `func_80052498` from a score of 290
+to 160 in 90 seconds.
+
+A draft whose own declarations conflict with headers that changed after it
+was set aside does not compile, and the permuter then has nothing to start
+from (`base score: ?` with the error); 11 of the first sweep's 47 drafts were
+like that. Compile the drafts before a sweep.
+
+The permuter cannot start a draft that uses GTE opcodes in inline assembly
+(`func_800935F0`: its compile script's assembler rejects `rtpt`).
+
+## Matching notes
+
+Everything learned about why a draft differs from retail, by the compiler pass
+that decides it, is in [matching/README.md](matching/README.md): the method,
+the dump tools, a symptom index and a cheap-first checklist. Blockers no
+source form has reversed are in [matching/unsolved.md](matching/unsolved.md).

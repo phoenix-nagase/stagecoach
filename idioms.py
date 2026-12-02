@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Convert functions whose assembly matches an unambiguous C idiom.
+
+This handles only the shapes where the C is not a judgement call: a bare global
+read, a bare global write, a store of a constant. Anything with control flow,
+arithmetic or a call is left alone, because guessing there produces plausible C
+that does not match and is worse than no C at all.
+
+    tools/idioms.py            # list what it would convert
+    tools/idioms.py --apply    # write it, then run `make` to verify
+
+Every conversion is still proved by the build: if the bytes move, it was wrong.
+"""
+import argparse
+import glob
+import os
+import re
+import sys
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+BOLD, DIM, GREEN, YELLOW, RESET = (
+    "\033[1m", "\033[2m", "\033[32m", "\033[33m", "\033[0m")
+
+# Units excluded from automatic conversion.
+#   5B08 is the $gp unit: a non-zero small-data threshold makes the compiler
+#   defer function bodies to the end of the file, so a converted function there
+#   must be isolated in its own subsegment first.
+SKIP_UNITS = {"5B08"}
+
+# The C type implied by each load or store width.
+LOAD_TYPE = {"lw": "int", "lbu": "unsigned char", "lhu": "unsigned short",
+             "lb": "signed char", "lh": "short"}
+STORE_TYPE = {"sw": "int", "sb": "unsigned char", "sh": "unsigned short"}
+
+
+def idiom(ins):
+    """Return (c_body, return_type, params, [(symbol, type)]) or None."""
+    # return GLOBAL;
+    m = (len(ins) == 4
+         and re.fullmatch(r"lui \$v0, %hi\((\w+)\)", ins[0])
+         and re.fullmatch(r"(lw|lbu|lhu|lb|lh) \$v0, %lo\((\w+)\)\(\$v0\)", ins[1])
+         and ins[2] == "jr $ra" and ins[3] == "nop")
+    if m:
+        sym = re.fullmatch(r"lui \$v0, %hi\((\w+)\)", ins[0]).group(1)
+        op = re.fullmatch(r"(\w+) .*", ins[1]).group(1)
+        t = LOAD_TYPE[op]
+        return f"    return {sym};", t, "void", [(sym, t)]
+
+    # GLOBAL = argument;
+    if (len(ins) == 4
+            and re.fullmatch(r"lui \$at, %hi\((\w+)\)", ins[0])
+            and re.fullmatch(r"(sw|sb|sh) \$a0, %lo\((\w+)\)\(\$at\)", ins[1])
+            and ins[2] == "jr $ra" and ins[3] == "nop"):
+        sym = re.fullmatch(r"lui \$at, %hi\((\w+)\)", ins[0]).group(1)
+        op = re.fullmatch(r"(\w+) .*", ins[1]).group(1)
+        t = STORE_TYPE[op]
+        return f"    {sym} = value;", "void", f"{t} value", [(sym, t)]
+
+    # GLOBAL = 0;
+    if (len(ins) == 4
+            and re.fullmatch(r"lui \$at, %hi\((\w+)\)", ins[0])
+            and re.fullmatch(r"(sw|sb|sh) \$zero, %lo\((\w+)\)\(\$at\)", ins[1])
+            and ins[2] == "jr $ra" and ins[3] == "nop"):
+        sym = re.fullmatch(r"lui \$at, %hi\((\w+)\)", ins[0]).group(1)
+        op = re.fullmatch(r"(\w+) .*", ins[1]).group(1)
+        t = STORE_TYPE[op]
+        return f"    {sym} = 0;", "void", "void", [(sym, t)]
+
+    # GLOBAL = <constant>;
+    if (len(ins) == 5
+            and re.fullmatch(r"addiu \$v0, \$zero, (0x[0-9A-F]+|\d+)", ins[0])
+            and re.fullmatch(r"lui \$at, %hi\((\w+)\)", ins[1])
+            and re.fullmatch(r"(sw|sb|sh) \$v0, %lo\((\w+)\)\(\$at\)", ins[2])
+            and ins[3] == "jr $ra" and ins[4] == "nop"):
+        value = re.fullmatch(r"addiu \$v0, \$zero, (\S+)", ins[0]).group(1)
+        sym = re.fullmatch(r"lui \$at, %hi\((\w+)\)", ins[1]).group(1)
+        op = re.fullmatch(r"(\w+) .*", ins[2]).group(1)
+        t = STORE_TYPE[op]
+        return f"    {sym} = {value};", "void", "void", [(sym, t)]
+
+    return None
+
+
+def converted_names():
+    out = set()
+    for path in glob.glob(os.path.join(REPO, "src", "*.c")):
+        text = open(path).read()
+        stubs = set(re.findall(r'INCLUDE_ASM\("[^"]+",\s*(\w+)\)', text))
+        for name in re.findall(r"^\w[\w \*]*?(\w+)\(", text, re.M):
+            if name not in stubs:
+                out.add(name)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--region", default="usa")
+    args = ap.parse_args()
+
+    done = converted_names()
+    hits = []
+    pattern = os.path.join(REPO, "asm", args.region, "**", "nonmatchings", "**", "*.s")
+    for path in glob.glob(pattern, recursive=True):
+        text = open(path).read()
+        m = re.search(r"^nonmatching (\S+), 0x([0-9A-Fa-f]+)", text, re.M)
+        if not m:
+            continue
+        name = m.group(1)
+        unit = os.path.basename(os.path.dirname(path))
+        if name in done or unit in SKIP_UNITS:
+            continue
+        ins = [re.sub(r"\s+", " ", x).strip()
+               for x in re.findall(r"\*/\s+(\S.*)", text)]
+        got = idiom(ins)
+        if got:
+            hits.append((name, unit, int(m.group(2), 16)) + got)
+
+    if not hits:
+        print("nothing matches an unambiguous idiom")
+        return 0
+
+    print(f"{BOLD}{len(hits)} function(s) match an unambiguous idiom"
+          f"{RESET}  ({sum(h[2] for h in hits)} bytes)")
+    for name, unit, size, body, ret, params, syms in hits:
+        print(f"  {name:<20} [{unit}] {size:>4}b  "
+              f"{DIM}{ret} {name}({params}) {{ {body.strip()} }}{RESET}")
+
+    if not args.apply:
+        print(f"\n{YELLOW}dry run; pass --apply to write, then `make` to "
+              f"verify{RESET}")
+        return 0
+
+    # Declare any global that is not already declared.
+    var_path = os.path.join(REPO, "include", "variables.h")
+    variables = open(var_path).read()
+    added = []
+    for *_, syms in hits:
+        for sym, t in syms:
+            if not re.search(rf"\b{sym}\b", variables):
+                variables = variables.replace(
+                    "\n#endif /* VARIABLES_H */",
+                    f"\nextern {t} {sym};\n\n#endif /* VARIABLES_H */")
+                added.append(sym)
+    if added:
+        open(var_path, "w").write(variables)
+
+    by_unit = {}
+    for name, unit, size, body, ret, params, syms in hits:
+        by_unit.setdefault(unit, []).append((name, body, ret, params))
+    written = 0
+    for unit, items in by_unit.items():
+        src = os.path.join(REPO, "src", f"{unit}.c")
+        text = open(src).read()
+        if "variables.h" not in text:
+            text = text.replace('#include "common.h"',
+                                '#include "common.h"\n#include "variables.h"', 1)
+        for name, body, ret, params in items:
+            stub = f'INCLUDE_ASM("asm/{args.region}/main/nonmatchings/{unit}", {name});'
+            if stub not in text:
+                print(f"  {YELLOW}no stub for {name}{RESET}")
+                continue
+            text = text.replace(stub, f"{ret} {name}({params}) {{\n{body}\n}}")
+            written += 1
+        open(src, "w").write(text)
+
+    print(f"\n{GREEN}wrote {written} function(s)"
+          f"{RESET}, declared {len(added)} new global(s)")
+    print("run `make` to verify the bytes did not move")
+    return 0
+
+
+if __name__ == "__main__":
+    import _venv
+    _venv.reexec()
+    sys.exit(main())

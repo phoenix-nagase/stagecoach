@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Wrap a linked flat binary in a PS-X EXE header to produce a bootable image.
+
+Usage: mkexe.py <payload.bin> <out.exe> --entry 0x801CB614 --addr 0x801C8000
+                --sp 0x801FFFF0 --region SLUS
+"""
+import argparse
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import psxexe
+
+
+def auto_int(x):
+    return int(x, 0)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("payload")
+    ap.add_argument("out")
+    ap.add_argument("--entry", type=auto_int, required=True)
+    ap.add_argument("--addr", type=auto_int, required=True)
+    ap.add_argument("--sp", type=auto_int, default=0x801FFFF0)
+    ap.add_argument("--gp", type=auto_int, default=0)
+    ap.add_argument("--region", default="SLUS")
+    args = ap.parse_args()
+
+    with open(args.payload, "rb") as f:
+        payload = f.read()
+
+    # The text size Sony's linker records is the padded image size.
+    if len(payload) % 0x800:
+        payload += b"\x00" * (0x800 - len(payload) % 0x800)
+
+    header = psxexe.build(
+        {
+            "pc": args.entry,
+            "gp": args.gp,
+            "text_addr": args.addr,
+            "text_size": len(payload),
+            "sp_addr": args.sp,
+        },
+        psxexe.REGION_STRINGS[args.region],
+    )
+    with open(args.out, "wb") as f:
+        f.write(header)
+        f.write(payload)
+    print(f"{args.out}: {len(header) + len(payload)} bytes "
+          f"(header 0x800 + image 0x{len(payload):X})")
+
+
+if __name__ == "__main__":
+    import _venv
+    _venv.reexec()
+    main()

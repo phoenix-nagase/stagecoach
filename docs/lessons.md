@@ -1,0 +1,288 @@
+# Lessons for the next game
+
+What this project had to discover, stated so that the next decompilation in
+the series can start from it. Details and evidence are in the documents named.
+
+## Setup
+
+- Identify the toolchain from the binary before writing C: the SDK's version
+  stamps in the data, the compiler's prologue and delay-slot habits. Here it
+  was GCC 2.7.2 with Sony's assembler, which maspsx emulates
+  (`docs/toolchain.md`).
+- Build the period compiler from source rather than trusting a prebuilt one;
+  it is a few minutes and removes a variable.
+- Get a byte-identical build from pure assembly first, then convert. Every
+  commit stays green and progress is measured, not asserted.
+- Check C with a modern compiler before the period one. GCC 2.7.2 segfaults on
+  undeclared names and missing prototypes instead of reporting them.
+- Decide the licence when the repository is made. Ace Combat 2 had none
+  until its tools were mostly written, which meant nobody else could reuse
+  them. They are MIT now
+  (`tools/LICENSE`), kept in the game's repository: split the tools into
+  their own repository when the second game starts and shows which parts
+  are general, not before. Check a reference project's licence before
+  reading it into drafts (sotn-decomp's AGPL-3.0 means read, never copy).
+
+## Layout
+
+- Find where code really starts: an empty `jr ra; nop` function can hide as
+  the delay slot of something else (`docs/executable.md`).
+- The linker laid sections out per object in link order — read-only data
+  first here — so each unit's slice of read-only data and bss can be found by
+  which code references it.
+- Only one unit was built with a small-data threshold. Applying `-G` globally
+  breaks the data; set it per file, and undo GCC 2.7.2's deferral of function
+  bodies under `-G` (`tools/ungpopt.py`).
+- Take an archive's units from the code that reads it, not from what looks
+  plausible. Here sizes are in words and offsets in 2048-byte sectors; read as
+  bytes and 512-byte units the table still looked consistent, covered a
+  quarter of the file, and cut two programs into seven false "overlays". A
+  table that ends exactly at the end of its file is the check
+  (`docs/disc.md`).
+- Before assuming overlays, look for whole programs: a PS-X EXE header at an
+  entry's start, and a loader that ends in `Exec`. Each such program has its
+  own crt0, `$gp` and copy of the SDK, and links on its own.
+- Pin every converted function's address, or the splitter lets a BIOS stub
+  without a `jr ra` run into it.
+- When several programs link the same SDK, match their functions with
+  relocated fields masked before converting much: one conversion then counts
+  in every program. Here 103 functions of entry 1 came over from the boot
+  module's C unchanged but for names, and rebuilt byte-identical first time
+  (`tools/twins.py`, `docs/workflow.md`).
+- Derive the address correspondence from matched instruction pairs, check it
+  by calls landing on the callee's twin, and rename per pair: a library
+  function linked twice can touch different globals in each copy.
+- Keep each program's declarations to itself. The programs' address ranges
+  overlap, so a shared variables header collides.
+- Jump tables place object boundaries better than anything else in the
+  binary: each is aligned to 8 from its object's start, and under `-G` they
+  follow the object's other read-only data. But they only say *between
+  which functions* a boundary lies. Functions that touch no string, static
+  or table cannot be assigned, and here that is a third of the game: expect
+  ranges, and give a range a file of its own rather than a side
+  (`docs/dat00.md`, `tools/analysis/units.py`).
+- What a C file needs in order to own jump tables is weaker than being one
+  object: a contiguous run of tables aligned from its first. Cut for that
+  and every `switch` is convertible long before the objects are known.
+- Initialised data follows its users' order almost everywhere, and common
+  variables are in no order related to the link: `.data` helps find units,
+  commons do not.
+- Have every tool read the unit list from one place (which units are `-G8`,
+  which own read-only data). A list of files kept by hand in the Makefile
+  and parsed by two tools would have needed editing at every split.
+- A twin unit's read-only data lines up too: the jump tables of entry 1's
+  loader sit at the same offsets from their slices' starts as in the boot
+  module, which is enough to place them.
+
+## The archive's data
+
+- To learn who loads what, start from the loader's request functions, not
+  from the entry numbers: here three call sites of one function cover the
+  whole archive, and one per-scene dispatcher above them gives the entry
+  ranges of every scene at once. The indices are mostly a base plus a field
+  of the game state, so searching for the constants finds little
+  (`docs/dat00.md`, "Loading the archive").
+- Check the program that looks idle before assuming it loads something: the
+  first program links the whole loader, and its request functions have no
+  caller.
+- Count `jr $ra` words to tell code from data. Zero in 224 entries settled
+  that none is an overlay. Fixed-length text fields here are padded with
+  whatever was in the authoring tool's memory, x86 code included, which
+  looks like code to the eye and is not.
+- Decode one image from a pack before reading the code that uses it. The
+  logo, a menu sheet and a texture sheet named three scenes in minutes.
+- A bump allocator with constant sizes makes load addresses computable
+  without an emulator: add up the allocations on the path. Say they are
+  derived, and what would confirm them.
+- Which parts of a pack are transient shows in the loader's caller: the
+  heap is advanced only up to the first part that is uploaded (images to
+  VRAM, sound to the SPU) and the rest is given back.
+
+## Converting
+
+- Most mismatches are statement order, branch sense, signedness, or a value
+  held in a temporary or pointer. `docs/matching/README.md` indexes them by symptom.
+- Register allocation follows the order values are first used, not the order
+  variables are declared. When registers are permuted, permute the order of
+  the statements that load them, not the declarations.
+- An unused local is how an oversized stack frame is reproduced.
+- An argument copied to another register at entry (`move a1,a0`) is ordinary
+  C: the value is the second argument of the first call, or the function
+  switches on a field of its pointer argument. Look for those before trying
+  register tricks.
+- Old GCC (2.7) separates struct-member accesses from scalar ones for alias
+  purposes. A global pointer kept in a register across stores through it, or
+  a load scheduled above such a store, means the code accessed a struct
+  member, not `*(int *)`.
+- An assembler that picks `$gp` only for small data defined in the same file
+  leaves evidence of the original file layout: a variable reached with `lui`
+  in one function and `$gp` in its neighbour was defined between them or in
+  another file.
+- Shared-with-interrupt globals are `volatile`; which ones shows in the output
+  and can be searched for (`tools/volsearch.py`).
+- Strings belong to the unit's read-only data. Reach them by name until every
+  user is C, then make the slice the file's own and write literals.
+- A thunk that forwards its argument registers untouched still takes those
+  arguments; give it the parameters and pass them on.
+
+- Find out which tool fills branch delay slots before blaming the assembler.
+  With GCC 2.7.2 and ASPSX the compiler fills them (`.set noreorder` in its
+  output) and the assembler only pads the rest with `nop`. Functions parked as
+  "differs only in a delay slot" were all C: `abs()` instead of a hand-written
+  negate, a function declared `int` that returns nothing (which keeps `$v0`
+  live and its setter out of the slot), or struct-field stores instead of
+  casts. Make the tool that prints the compiler's assembly show which slots
+  are filled; a listing that hides `.set noreorder` sent five functions to the
+  wrong suspect (`docs/matching/jump-reorg.md`).
+
+## Working
+
+- Park a function after a fixed number of attempts and note what differs. The
+  note is usually what solves it later, often alongside its neighbours.
+- A standalone diff that masks relocations cannot see addends: a table indexed
+  from the wrong symbol "matches" until it is linked. Integrate in small
+  batches so the build points at the culprit.
+- Before converting a program in batches, make every tool take the program
+  as an argument and list the functions that need no unit-owned data (no jump
+  table, no read-only data). In the game program that was 787 of 910 stubs.
+- ASPSX used `$gp` only for small data defined or common in the same file. A
+  variable initialised in one unit and read from others is reached with `lui`
+  there, whatever its size; list such variables so the `.extern` size is
+  dropped (`config/<region>/plain_externs.txt`).
+- Two conversions can run at once in separate worktrees; expect merge
+  conflicts in each unit's declaration block and the symbol list,
+  and in a function both converted.
+- A union merge garbles a multi-line typedef in `structs.h`: take both
+  parents' versions and rebuild the file, not the merged text.
+- Before giving a failure a name ("relocation addend?"), check its real
+  cause: that guess was wrong for all eight functions it was applied to.
+- ASPSX 2.34 reached small data through `$gp` only as a bare symbol: `sym+N`
+  of a common or extern used `lui`, while `.sbss` statics were reached through
+  `$gp` at offsets too. A field access at `lui` next to a `$gp` access is one
+  object, not two variables.
+- Keep the batch picker and the list of parked functions in the repository
+  from the start (`tools/batch.py` reads the list), not in an issue or a
+  scratch script. Issues are for things that can be closed.
+- Every batch on its own branch and PR, with the rebuild hashes in the PR
+  description, since the build needs a disc and cannot run in CI.
+- Give each program one shared header of globals and prototypes from its first
+  converted function. Per-file declaration blocks drift apart in type, and in
+  dat00 had grown to 680 lines before they were merged. The worry that a
+  declaration's form must differ per unit to get `$gp` or `lui` right turned
+  out to be unfounded once the assembler's rules were modelled.
+
+## Naming the SDK
+
+- Name the SDK before converting much of it. A reader or a model that sees
+  `printf(...)` knows the arguments; one that sees `func_801D0F60(...)`
+  guesses, and ten callers here guessed printf's arguments ten ways.
+- Find the SDK release by counting, for every release the signature tables
+  have, the library objects that match exactly once. Here 3.7 gave about 300
+  per program, 4.0 about 200 and 3.6.1 under 100, and 4.0 added nothing 3.7
+  lacked. The source stamps in the image agree: `sys.c 1.129 1996/12/25`
+  (libgpu), `bios.c 1.81 1996/12/16` (libcd), `intr.c 1.74 1996/12/04`
+  (libetc), an SDK from early 1997.
+- Name only from an object that matches once and has real fixed bytes: two
+  empty functions in a row match a libsnd object, and a 0x20-byte wrapper
+  matches 17 places. A static that every object of a library carries
+  (libetc's `memclr`) cannot be given one global name.
+- BIOS call stubs name themselves: `li $t2, 0xA0/B0/C0; jr $t2; li $t1, N`
+  is (vector, N). Script it (`tools/analysis/biosnames.py`); the table
+  carries to any PsyQ game. The library's spelling is not always the
+  header's: the pad and card stubs are `InitPAD2`, `StartCARD2` and so on,
+  with `InitPAD` a C wrapper in another object. Where signatures exist,
+  their spelling wins.
+- Library calls that print their own name in a debug string
+  (`ResetGraph:jtb=...`, `CdInit: Init failed`) are named by the string.
+  Two functions printing `CdRead: ...` means at most one is `CdRead`.
+- GCC 2.7.2 knows `memcpy`, `strlen`, `strcmp`, `abs`, `exit` and others as
+  built-ins (no `-fno-builtin`): test each such name with a build before
+  using it. A prototype that differs from the built-in's turns it off with a
+  warning; game code that relies on the built-in (inline `memcpy`) keeps the
+  library function from taking the name.
+- Tools must not parse addresses out of `func_XXXXXXXX` names, and anything
+  keyed by function name must also be keyed by program: once named, `printf`
+  is a function in every program. Take addresses from the symbol file or the
+  assembly.
+- A signature label inside a function splat produced is a boundary it
+  missed (a BIOS stub running into the next function): pin it and add the
+  `INCLUDE_ASM` line, and the merged function splits.
+- Then convert the SDK as Sony wrote it: the public prototype (`u_char`
+  command bytes, `u_short` texture pages), the library's macros as single
+  expressions, its static helpers as `static __inline__`. Functions that
+  had resisted blind attempts for register order or tail layout matched at
+  once that way (`docs/workflow.md`, "SDK functions under their PsyQ
+  names"), and each landed in all three programs through its twins.
+- When the PsyQ form is right but the order is not, look for `volatile`
+  before reordering statements: Sony declared most library globals
+  volatile (queues, request words, saved environments, transfer state),
+  and retail keeping a load or store in place is the sign. Search subsets
+  of a function's globals; a match often needs three or four at once.
+- Retail reaching several globals from one base register means one
+  aggregate in the source (a struct of a module's statics, the saved
+  `DISPENV`), and a library's `char *` global inside a struct schedules
+  differently from a bare one.
+- A long function that is mostly mechanical (field copies by type, a
+  sparse `switch`) can be written by a script from its assembly and match
+  at once; save the hand work for the shape around it.
+- Where retail's order differs and the code is right, read the compiler's
+  pass dumps (`cc1 -ds -dt -dL -dc`): they name the pass that moved or
+  folded the value, and say whether any source form can survive it
+  (`setIntr`, folded back by the second cse pass).
+
+## Building in a loop on macOS
+
+The make that macOS ships (3.81) compares file times to the second. A tool
+that edits a source and rebuilds several times a second (undoing a group,
+retrying one function) can rewrite a file within the second of the last
+build, and make then links the old object and reports success. Delete the
+objects a change affects before each build; `tools/integrate.py` does.
+
+## The permuter
+
+Set up decomp-permuter (`tools/permute.py`) as soon as the first near-misses
+are parked. It needs only a compile script and the function's assembly, and
+it costs processor time, not model usage. Drafts that differed only in
+register allocation or scheduling were the largest class of parked function
+in Ace Combat 2 (about 65 of 147 in dat00), and each attempt on one by a
+model cost far more than the ones that matched.
+
+Read a permuter match as evidence, not as source. Its first match here
+(`StGetNext`) dropped a `volatile` and added a `do { } while (0)`; the real
+cause was that the draft reached a buffer through a struct pointer where the
+library used a plain `u_short *`, which changes what GCC 2.7 may move across
+the store. Sony's libraries reach hardware and ring buffers through plain
+pointers far more often than through structs: start library drafts that way.
+
+Keep parked drafts compiling. Each integration can change a header that an
+older draft declared differently; after a few weeks 29 of 70 parked drafts
+here no longer compiled, and every retry began by rediscovering that.
+Compile every parked draft after each landing, or in the build.
+
+A draft that matches but fails to integrate is a function left on the table,
+not a parked one. Eight of those 29 stale drafts matched as soon as they
+compiled: each had been set aside for a declaration conflict (a callee's
+argument count, a `void` callee whose value is returned, a global typed
+`int *` that is a counter, a `volatile` nobody needed). Fix the header the
+same day; the conflict is nearly always the header being wrong, since the
+draft is the one that reproduces retail.
+
+Give every callee its real return type from the start. `printf` declared
+`void` (no caller used the value) kept one function parked through two
+attempts, and Ghidra's list of void prototypes on functions that set `$v0`
+(`tools/ghidra.py --check-protos`) is the place to look for more.
+
+Run the permuter on every parked draft that compiles before another attempt
+by hand or by a model. Two ten-minute sweeps cost no model time and gave five
+matches directly
+and leads to more; the matches came in under a minute or not at all, so a
+two-minute limit would have found the same ones.
+
+## Free sources first
+
+Before writing library code, look for another project that
+has already decompiled the same SDK (the PsyQ libraries are in
+`Xeeynamo/sotn-decomp`), and check which compiler it used: the library and
+the game need not have been built with the same one. Ghidra's decompilation
+(`tools/ghidra.py`) is a cheap second reading of a large function, and its
+inferred signatures catch wrong prototypes.

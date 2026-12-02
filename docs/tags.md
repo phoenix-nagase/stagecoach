@@ -1,0 +1,83 @@
+# Tags for forms that steer the compiler
+
+To make the compiler reproduce the original bytes, some matched C functions
+hold forms that exist only to steer it and have no known meaning: an unused
+local that sizes the stack frame, a statement that emits no code, a goto that
+shapes a loop. Other decompilation projects call these "fake matches". They
+are correct as far as the build goes, but they are places to revisit when
+related functions are matched and during the naming pass, so each one carries
+a tag that can be searched.
+
+The tag is the first thing inside a C comment. The text after the colon is a
+short reason: what the code says about why it is there, or plainly that the
+purpose is unknown. Never invent a meaning. An existing prose explanation
+becomes the reason (shortened if long).
+
+| Tag | Marks | Example |
+| --- | --- | --- |
+| `FAKE(pad)` | an unused local that only sizes the stack frame | `int pad[2]; /* FAKE(pad): frame size */` |
+| `FAKE(dead)` | a statement or term that emits no code or is a dead store, kept for liveness, block boundaries or register choice | `if (sn < 0) t = 0; /* FAKE(dead): ends the basic block; t is never read */` |
+| `FAKE(block)` | `do { } while (0)` or bare braces that are not a real loop or a known macro | `do { } while (0); /* FAKE(block): keeps the load below the store */` |
+| `FAKE(goto)` | a goto that shapes loops or tails; one tag per function, on its first goto | `goto top; /* FAKE(goto): closes the scan from outside the loop body */` |
+| `FAKE(expr)` | an odd expression form: an assignment embedded in an expression, a redundant mask or cast, a `volatile` cast, `x \|= 0`, a value routed through a plain-load cast | `*(volatile int *)p = 0; /* FAKE(expr): volatile keeps the store out of the call's delay slot */` |
+| `FAKE(var)` | an extra variable, or a deliberately shared or split one, kept for register allocation or evaluation order; only where a comment already says so | `u32 m; /* FAKE(var): the mask is a variable set before the colour bytes */` |
+| `FAKE(asm)` | `__asm__("")` or other inline asm inside a function body | `__asm__(""); /* FAKE(asm): keeps the stores below the call's constants */` |
+| `ALIAS` | one piece of data reached under a second name: an `__asm__("D_...")` label on a declaration, a second symbol for the middle of an array or struct, a block-scope `extern` that re-declares a global with another type or size | `extern char *D_800B79FC; /* ALIAS: second element of D_800B79F8 under its own name */` |
+| `PROTO` | a declaration that is knowingly not the real one: a function defined or declared unprototyped `()` on purpose, called with another argument count, or declared with another return type in one unit | `extern void f(); /* PROTO: defined with 3 arguments; callers pass 1 */` |
+
+A comment that explains a tag over several lines starts with the tag; the
+code it marks follows on the line below, or the tag trails the line:
+
+```c
+/* FAKE(pad): the frame has 16 bytes no instruction touches; an unused
+   local array is the one thing this compiler still allocates. */
+int unused[4];
+```
+
+A run of consecutive lines with the same `volatile` or `__asm__` form needs one
+tag, on the first line. A `while (0)` is covered by a tag on the line of its
+`do {`. Lines inside a `#define` are not checked.
+
+## Listing
+
+```sh
+tools/tags.py                    # file:line TAG(kind) function reason
+tools/tags.py --kind goto        # one kind: pad dead block goto expr var asm alias proto
+tools/tags.py --program dat00    # one program (main, dat00, dat01)
+tools/tags.py --count            # totals per tag and kind
+```
+
+## The rule
+
+A steering form without a tag fails `tools/tags.py --lint` (exit status 1).
+It reports a local array named `pad`, `unused`, `gap` or `dummy`, a local
+never used again, `while (0)`, `goto`, `__asm__`, a `(volatile T *)` cast, a
+statement that changes nothing (`x |= 0;`, `x &= ~0;`, `x *= 1;`, also `^=`,
+`+=`, `-=`, `<<=`, `>>=` with 0), and an unprototyped `()` `func_*`
+declaration in `src/` and `include/` (and local drafts with `--drafts`) that has no
+tag on the same line, on the line above or, for a goto, earlier in the same
+function. Run it before every commit.
+
+An unprototyped `T name();` (file or block scope, `extern` or not, or a
+definition with empty parentheses) whose name is not `func_*` is listed under
+a `WARN` heading and does not change the exit status: the tree has such
+declarations of SDK functions that have no tag yet. Tag one with `PROTO` (or
+add it to the allowlist) to make it go away; a plain call `name();` is not a
+declaration and is not reported.
+
+The lint does not see `FAKE(dead)`, `FAKE(var)` or the rest of `FAKE(expr)`:
+a dead statement, an extra variable, an assignment inside an expression or a
+redundant mask or cast has no mechanical definition (the same text is real
+code elsewhere; `while ((c = *p++))` is ordinary), so those kinds are not
+linted. Tag them by hand when you write them. When a construct is a real one
+(an SDK macro body in a header, the `.include` lines of `include_asm.h`) it
+goes into `config/tags_allow.txt` as `path-glob:regex  # reason` instead of
+being tagged.
+
+## Why
+
+Tags are for later. When a related function is matched, its leads may remove
+a `FAKE(...)` in an earlier one, and the naming pass starts from the list of
+`ALIAS` and `PROTO` sites (they mark data and signatures that are probably
+wrong). Counting the tags also shows how much of the matched code is still
+shaped by the compiler rather than by the original source.

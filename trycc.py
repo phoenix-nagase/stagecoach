@@ -1,0 +1,556 @@
+#!/usr/bin/env python3
+"""Compile one C file and diff it against a function in the retail image.
+
+This is the inner loop when writing a function: far faster than a full build,
+because it compiles a single translation unit and compares just the bytes you
+care about.
+
+    tools/trycc.py candidate.c 0x801D2A10 40
+
+Relocations: a jump target, or the two halves of a global's address, are
+filled in by the linker, so in a standalone object they hold only the addend.
+Each one in the object's relocation table is resolved here the way the linker
+would: the symbol's address (from the program's linked ELF, its symbol files,
+or the address a `func_`/`D_` name carries) plus the addend, applied as
+R_MIPS_26, a HI16/LO16 pair or GPREL16 against the program's $gp, and the
+result compared with the retail word. One that lands elsewhere is a differing
+word, reported with the symbol, the addend and the address retail has there.
+A symbol with no known address (a reference to the candidate's own .rodata,
+such as a jump table or a string, or to a static) stays masked: only the
+opcode and registers of that word are compared, and the verdict says how many
+were left unchecked.
+"""
+import argparse
+import os
+import re
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOLCHAIN = os.path.join(REPO, "tools", "toolchain", "gcc-2.7.2-psx")
+CROSS = "mipsel-linux-gnu-"
+LOAD_ADDR = 0x801C8000
+# Where each program's extracted image loads.
+PROGRAMS = {"main": 0x801C8000, "dat00": 0x80018000, "dat01": 0x80160000}
+# Each program's $gp (as in tools/twins.py PROGRAMS), for GPREL16.
+GP_VALUE = {"main": 0x801DEBF4, "dat00": 0x800B7088, "dat01": 0x80182A40}
+# The symbol files splat reads and writes for each program.
+SYMBOL_FILES = {
+    p: [f"symbol_addrs{s}.txt", f"undefined_funcs_auto{s}.txt",
+        f"undefined_syms_auto{s}.txt"]
+    for p, s in (("main", ""), ("dat00", ".dat00"), ("dat01", ".dat01"))}
+# Names that carry their own address.
+ADDR_NAME = re.compile(r"^(?:func|D|jtbl|L)_([0-9A-Fa-f]{8})$")
+
+GREEN, RED, YELLOW, DIM, RESET = (
+    "\033[32m", "\033[31m", "\033[33m", "\033[2m", "\033[0m")
+
+
+# The headers make cpp/cc1 print these on every compile; they say nothing about
+# the candidate. Left out unless --warnings (SHOW_WARNINGS) asks for them.
+SHOW_WARNINGS = False
+NOISE = ("useless keyword or type name in empty declaration",
+         "conflicting types for built-in function")
+
+
+def filter_warnings(text, show=None):
+    """cc1/cpp stderr without the header warnings in NOISE (and the `In file
+    included from` context lines that introduce them); real errors stay."""
+    if show or (show is None and SHOW_WARNINGS):
+        return text
+    out, ctx = [], []
+    for line in text.splitlines(keepends=True):
+        if line.startswith(("In file included from", "                 from")):
+            ctx.append(line)
+            continue
+        if not any(n in line for n in NOISE):
+            out += ctx + [line]
+        ctx = []
+    return "".join(out + ctx)
+
+
+def context_lines(lines, marked, n=2):
+    """The lines for which marked(line) holds, with n lines around each; a gap
+    between kept stretches is shown as `...`. Used by asmdiff --diff."""
+    keep = set()
+    for k, l in enumerate(lines):
+        if marked(l):
+            keep.update(range(max(0, k - n), min(len(lines), k + n + 1)))
+    out, last = [], -1
+    for k in sorted(keep):
+        if last >= 0 and k != last + 1:
+            out.append("   ...")
+        out.append(lines[k])
+        last = k
+    return out
+
+
+def failure_message(cmd, r, tail=12):
+    """Why a compiler step failed: the command, its exit status or the signal
+    that killed it (cc1 segfaults on some bad input), and the last lines of its
+    stderr."""
+    rc = r.returncode
+    if rc < 0:
+        try:
+            how = f"killed by signal {-rc} ({signal.Signals(-rc).name})"
+        except ValueError:
+            how = f"killed by signal {-rc}"
+    else:
+        how = f"exit status {rc}"
+    msg = f"failed: {' '.join(cmd[:2])}: {how}"
+    last = [l for l in (r.stderr or "").splitlines() if l.strip()][-tail:]
+    if last:
+        msg += "\n  last lines of stderr:\n    " + "\n    ".join(last)
+    elif rc < 0:
+        msg += " (no error text; usually an undeclared name or a conflicting declaration)"
+    return msg
+
+
+def run(cmd, **kw):
+    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", **kw)
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout + r.stderr)
+        sys.exit(failure_message(cmd, r))
+    err = filter_warnings(r.stderr)
+    if err.strip():
+        sys.stderr.write(err)
+    return r
+
+
+# The host-compiler pass of the Makefile's SYNTAX_CHECK, shared by trycc.py and
+# asmdiff.py. An implicit function declaration is only a warning here (cc1 2.7.2
+# compiles it as a call to an `int` function); the Makefile makes it an error.
+HOST_CHECK = ["clang", "--target=mipsel-unknown-none-elf", "-std=gnu89", "-fsyntax-only",
+              "-D__GNUC__=2", "-Wno-everything", "-Wimplicit-function-declaration",
+              "-Werror=implicit-int", "-Werror=incompatible-pointer-types",
+              "-Werror=int-conversion"]
+
+
+def host_check(source):
+    """cc1 crashes rather than reporting an undeclared name or a conflicting
+    declaration; the host compiler says what is wrong. Errors stop the tool;
+    an implicit function declaration is printed as a warning and goes on."""
+    r = subprocess.run(HOST_CHECK + ["-I" + os.path.join(REPO, "include"), source],
+                       capture_output=True, text=True, errors="replace")
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout + r.stderr)
+        sys.exit(failure_message(["clang"], r))
+    if "implicit declaration of function" in r.stderr:
+        sys.stderr.write(r.stderr)
+        sys.stderr.write("warning: implicit function declaration: the period cc1 compiles it, "
+                         "but `make` rejects it (SYNTAX_CHECK); declare the callee before "
+                         "integrating\n")
+
+
+# ---------------------------------------------------------------- ELF
+
+SHT_SYMTAB, SHT_REL = 2, 9
+STB_LOCAL, STT_SECTION, SHN_UNDEF = 0, 3, 0
+RELOC_NAMES = {2: "R_MIPS_32", 4: "R_MIPS_26", 5: "R_MIPS_HI16", 6: "R_MIPS_LO16",
+               7: "R_MIPS_GPREL16"}
+
+
+def read_elf(path):
+    """Sections, symbols and .text relocations of a little-endian ELF32 file.
+
+    sections: list of dicts (name, type, ...); symbols: list of
+    (name, value, bind, type, shndx), a section symbol named after its
+    section; relocs: (offset, type, symbol index) for .text, in table order.
+    """
+    data = open(path, "rb").read()
+    shoff, = struct.unpack_from("<I", data, 0x20)
+    shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x2E)
+    secs = []
+    for i in range(shnum):
+        n, t, _, a, o, sz, link, info, _, _ = struct.unpack_from(
+            "<10I", data, shoff + i * shentsize)
+        secs.append(dict(name_off=n, type=t, addr=a, off=o, size=sz,
+                         link=link, info=info))
+
+    def cstr(base, off):
+        return data[base + off:data.index(b"\0", base + off)].decode("latin-1")
+
+    for sec in secs:
+        sec["name"] = cstr(secs[shstrndx]["off"], sec["name_off"])
+    syms = []
+    symtab = next((s for s in secs if s["type"] == SHT_SYMTAB), None)
+    if symtab:
+        strtab = secs[symtab["link"]]["off"]
+        for i in range(symtab["size"] // 16):
+            n, v, _, info, _, shndx = struct.unpack_from(
+                "<IIIBBH", data, symtab["off"] + i * 16)
+            name = cstr(strtab, n)
+            if info & 0xF == STT_SECTION and shndx < len(secs):
+                name = secs[shndx]["name"]
+            syms.append((name, v, info >> 4, info & 0xF, shndx))
+    relocs = []
+    for sec in secs:
+        if sec["type"] == SHT_REL and secs[sec["info"]]["name"] == ".text":
+            for i in range(sec["size"] // 8):
+                o, info = struct.unpack_from("<II", data, sec["off"] + i * 8)
+                relocs.append((o, info & 0xFF, info >> 8))
+    return secs, syms, relocs
+
+
+STT_FUNC = 2
+
+
+def linked_symbols(program, region):
+    """The linked ELF's symbols, or [] before the first build."""
+    elf = os.path.join(REPO, "build", region, program + ".elf")
+    return read_elf(elf)[1] if os.path.exists(elf) else []
+
+
+def program_symbols(program, region, elf_syms):
+    """Name -> address for the symbols the program's link resolves against.
+
+    The global symbols of the linked ELF first (what the linker will use),
+    then the symbol files splat reads. A name the ELF defines at two
+    addresses is left out, since it cannot be checked.
+    """
+    out, clash = {}, set()
+    if elf_syms:
+        for name, v, bind, typ, shndx in elf_syms:
+            if (name and bind != STB_LOCAL and typ != STT_SECTION and shndx != SHN_UNDEF
+                    and not name.endswith(".NON_MATCHING")):
+                if name in out and out[name] != v:
+                    clash.add(name)
+                out.setdefault(name, v)
+    for f in SYMBOL_FILES[program]:
+        path = os.path.join(REPO, "config", region, f)
+        if os.path.exists(path):
+            for m in re.finditer(r"^\s*(\w+)\s*=\s*(0x[0-9A-Fa-f]+)\s*;",
+                                 open(path).read(), re.M):
+                out.setdefault(m.group(1), int(m.group(2), 16))
+    for name in clash:
+        del out[name]
+    return out
+
+
+def name_for(addr, table):
+    """The symbol at an address, or the nearest one below it plus an offset."""
+    best = None
+    for name, a in table.items():
+        if a == addr:
+            return name
+        if a < addr and addr - a < 0x1000 and (best is None or a > best[1]):
+            best = (name, a)
+    return f"{best[0]}+0x{addr - best[1]:X}" if best else None
+
+
+def sext16(x):
+    return x - 0x10000 if x & 0x8000 else x
+
+
+def word(b, i):
+    return struct.unpack_from("<I", b, i)[0] if i is not None and i + 4 <= len(b) else None
+
+
+def in_function_asm(s):
+    """Whether gcc's output has inline assembly inside a function body (the
+    headers' top-level __asm__ is outside every .ent/.end)."""
+    inside = False
+    for line in s.splitlines():
+        t = line.strip()
+        if t.startswith(".ent"):
+            inside = True
+        elif t.startswith(".end"):
+            inside = False
+        elif inside and t == "#APP":
+            return True
+    return False
+
+
+def next_function(addr, elf_syms):
+    """Where the function after the one at addr starts, per the linked ELF."""
+    starts = [v for name, v, bind, typ, shndx in elf_syms
+              if typ == STT_FUNC and v > addr and not name.endswith(".NON_MATCHING")]
+    return min(starts) if starts else None
+
+
+def check_relocs(obj, want, got, addr, program, table, resolved=None):
+    """Resolve each .text relocation of the candidate as the linker would and
+    compare the result with the retail word.
+
+    Returns {offset: (kind, verdict, detail)}. verdict is "ok" (resolves to
+    the retail word), "wrong" (resolves elsewhere; detail gives the symbol,
+    addend, result and what retail has) or "unchecked" (no address for the
+    symbol; detail names it). If a dict is passed as `resolved`, the word the
+    linker would write is stored in it for each "wrong" offset, so a listing of
+    the built code can show the real operand instead of the object's `0(gp)`.
+    """
+    secs, syms, relocs = read_elf(obj)
+    gp = GP_VALUE[program]
+    text = next(i for i, s in enumerate(secs) if s["name"] == ".text")
+
+    def sym_addr(si):
+        name, v, bind, typ, shndx = syms[si]
+        if shndx == text:                 # the candidate's own code, placed at addr
+            return addr + v
+        if typ == STT_SECTION or bind == STB_LOCAL:
+            return None                   # its own data: placed by the link, unknown here
+        if name in table:
+            return table[name]
+        m = ADDR_NAME.match(name)
+        return int(m.group(1), 16) if m else None
+
+    def place(a):
+        n = name_for(a, table)
+        return f"0x{a:08X}" + (f" ({n})" if n else "")
+
+    out = {}
+    for k, (off, rtype, si) in enumerate(relocs):
+        kind = RELOC_NAMES.get(rtype, f"R_MIPS_{rtype}")
+        gw, rw = word(got, off), word(want, off)
+        if gw is None:
+            continue
+        name, S = syms[si][0], sym_addr(si)
+        if S is None or rtype not in RELOC_NAMES:
+            out[off] = (kind, "unchecked", name)
+            continue
+        retail_at = None
+        if rtype == 4:                                        # R_MIPS_26
+            A = (gw & 0x03FFFFFF) << 2
+            if A & 0x08000000 and syms[si][4] != text:
+                A -= 0x10000000
+            target = (S + A) & 0xFFFFFFFF
+            new = (gw & ~0x03FFFFFF) | ((target >> 2) & 0x03FFFFFF)
+            if rw is not None:
+                retail_at = ((addr + off + 4) & 0xF0000000) | ((rw & 0x03FFFFFF) << 2)
+        elif rtype in (5, 6):                                 # R_MIPS_HI16 / LO16
+            # The other half of the pair: the next LO16 after a HI16, or the
+            # last HI16 before a LO16, against the same symbol.
+            if rtype == 5:
+                hi = off
+                lo = next((o for o, t, s in relocs[k + 1:] if t == 6 and s == si), None)
+            else:
+                lo = off
+                hi = next((o for o, t, s in reversed(relocs[:k]) if t == 5 and s == si),
+                          None)
+            A = 0
+            if word(got, hi) is not None:
+                A += (word(got, hi) & 0xFFFF) << 16
+            if word(got, lo) is not None:
+                A += sext16(word(got, lo) & 0xFFFF)
+            target = (S + A) & 0xFFFFFFFF
+            field = ((target + 0x8000) >> 16) if rtype == 5 else target
+            new = (gw & ~0xFFFF) | (field & 0xFFFF)
+            if word(want, hi) is not None and word(want, lo) is not None:
+                retail_at = (((word(want, hi) & 0xFFFF) << 16)
+                             + sext16(word(want, lo) & 0xFFFF)) & 0xFFFFFFFF
+        elif rtype == 7:                                      # R_MIPS_GPREL16
+            A = sext16(gw & 0xFFFF)
+            target = (S + A) & 0xFFFFFFFF
+            new = (gw & ~0xFFFF) | ((target - gp) & 0xFFFF)
+            if rw is not None:
+                retail_at = (gp + sext16(rw & 0xFFFF)) & 0xFFFFFFFF
+        else:                                                 # R_MIPS_32
+            A = gw
+            target = new = (S + A) & 0xFFFFFFFF
+            retail_at = rw
+        if new == rw:
+            out[off] = (kind, "ok", "")
+            continue
+        if resolved is not None:
+            resolved[off] = new
+        detail = f"{name}{A:+#x}" if A else name
+        detail += f" = 0x{target:08X}"
+        if retail_at is not None:
+            detail += f", retail has {place(retail_at)}"
+        out[off] = (kind, "wrong", detail)
+    return out
+
+
+# Which bits of an instruction each relocation fills in. Everything else —
+# opcode and registers — must match for a word to count as relocation-only.
+RELOC_FIELD = {"R_MIPS_26": 0x03FFFFFF, "R_MIPS_HI16": 0xFFFF,
+               "R_MIPS_LO16": 0xFFFF, "R_MIPS_GPREL16": 0xFFFF, "R_MIPS_32": 0xFFFFFFFF}
+
+
+def reloc_only(want, got, kind):
+    field = RELOC_FIELD.get(kind, 0xFFFFFFFF)
+    return (struct.unpack("<I", want)[0] & ~field) == (struct.unpack("<I", got)[0] & ~field)
+
+
+def compare_words(want, got, relocs):
+    """Word-by-word comparison of retail and a candidate, relocations resolved.
+
+    The one place that decides what counts as a differing word (trycc and
+    asmdiff both use it). relocs is check_relocs's result. Returns
+    (rows, bad, wrong, checked, unchecked): rows are (offset, retail bytes,
+    built bytes, reloc kind, status, detail) for every word, status being
+    "same", "reloc" (relocated word that resolves to retail's), "unchecked"
+    (relocated, no address for the symbol; masked, not counted), "wrong"
+    (relocated to the wrong address) or "diff"; bad counts the "wrong" and
+    "diff" words (a word one side lacks is "diff"); wrong the "wrong" ones;
+    checked the "reloc" ones; unchecked lists the symbol names left unchecked.
+    """
+    rows, bad, wrong, checked, unchecked = [], 0, 0, 0, []
+    for i in range(0, max(len(want), len(got)), 4):
+        w, g = want[i:i + 4], got[i:i + 4]
+        kind, verdict, detail = relocs.get(i, (None, None, ""))
+        status = "same"
+        if kind and len(w) == 4 and len(g) == 4 and reloc_only(w, g, kind):
+            if verdict == "ok":
+                status, checked = "reloc", checked + 1
+            elif verdict == "unchecked":
+                status = "unchecked"
+                unchecked.append(detail)
+            else:
+                status, bad, wrong = "wrong", bad + 1, wrong + 1
+        elif w != g or kind:
+            status, bad = "diff", bad + 1
+        rows.append((i, w, g, kind, status, detail))
+    return rows, bad, wrong, checked, unchecked
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("source")
+    ap.add_argument("addr", help="function address in the retail image, e.g. 0x801D2A10")
+    ap.add_argument("size", type=lambda s: int(s, 0), help="function size in bytes")
+    ap.add_argument("--region", default="usa")
+    ap.add_argument("-p", "--program", default="main", choices=sorted(PROGRAMS),
+                    help="which program the function is in (default main)")
+    ap.add_argument("--unit", metavar="UNIT",
+                    help="source file stem of the unit the function is in (e.g. 51B54), "
+                         "which picks the unit-scoped entries of config/<region>/"
+                         "plain_externs.txt; default: the unit that holds the address")
+    ap.add_argument("-O", default="2", help="optimisation level (default 2)")
+    ap.add_argument("-G", default="0", help="small-data threshold (default 0)")
+    ap.add_argument("--aspsx-version", default="2.34")
+    ap.add_argument("--gcc", default="2.7.2-psx", metavar="VERSION",
+                    help="compiler build under tools/toolchain (default 2.7.2-psx); "
+                         "tools/get_toolchain.sh <version> builds another")
+    ap.add_argument("--expand-div", action="store_true",
+                    help="assemble div/rem with the divide-by-zero check, as the "
+                         "units listed in the Makefile's EXPAND_DIV are")
+    ap.add_argument("--warnings", action="store_true",
+                    help="show cpp/cc1's header warnings (hidden by default)")
+    ap.add_argument("-v", "--verbose", action="store_true",
+                    help="print every word, not just the ones that differ")
+    args = ap.parse_args()
+    global SHOW_WARNINGS
+    SHOW_WARNINGS = args.warnings
+
+    toolchain = os.path.join(REPO, "tools", "toolchain", "gcc-" + args.gcc)
+    if not os.path.exists(os.path.join(toolchain, "cc1")):
+        sys.exit(f"no {os.path.relpath(toolchain, REPO)}/cc1; run tools/get_toolchain.sh {args.gcc}")
+    target = os.path.join(REPO, "disc", args.region, args.program + ".text")
+    if not os.path.exists(target):
+        sys.exit("no extracted image; run `make setup DISC=...` first")
+
+    addr = int(args.addr, 0)
+    off = addr - PROGRAMS[args.program]
+    want = open(target, "rb").read()[off:off + args.size]
+    if len(want) != args.size:
+        sys.exit(f"0x{addr:08X}+{args.size} runs past the end of the image")
+
+    host_check(args.source)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        j = lambda n: os.path.join(tmp, n)
+        run([os.path.join(toolchain, "cpp"), "-lang-c", "-undef", "-D__GNUC__=2",
+             "-I" + os.path.join(REPO, "include"), args.source, j("t.i")])
+        run([os.path.join(toolchain, "cc1"), "-quiet", "-O" + args.O,
+             "-G" + args.G, j("t.i"), "-o", j("t.s")])
+        plain = os.path.join(REPO, "config", args.region, "plain_externs.txt")
+        if args.G != "0" and os.path.exists(plain):
+            sys.path.insert(0, os.path.join(REPO, "tools"))
+            from ungpopt import drop_externs
+            from plainext import names_for, resolve
+            unit = resolve(args.program, args.unit, addr, args.region)
+            lines = drop_externs(open(j("t.s")).readlines(),
+                                 names_for(args.program, unit, args.region))
+            open(j("t.s"), "w").writelines(lines)
+        with open(j("t.masm"), "w") as out:
+            r = subprocess.run(
+                [sys.executable, os.path.join(REPO, "tools", "maspsx", "maspsx.py"),
+                 f"--aspsx-version={args.aspsx_version}", "--dont-expand-li",
+                 f"-G{args.G}"] + (["--expand-div"] if args.expand_div else []),
+                stdin=open(j("t.s")), stdout=out, stderr=subprocess.PIPE, text=True)
+            if r.returncode != 0:
+                sys.exit(r.stderr)
+        run([CROSS + "as", "-EL", "-march=r3000", "-mabi=32",
+             "-I" + REPO, "-I" + os.path.join(REPO, "include"),
+             "-no-pad-sections", "-O0", "-G" + args.G, "-o", j("t.o"), j("t.masm")])
+        run([CROSS + "objcopy", "-O", "binary", "--only-section=.text",
+             j("t.o"), j("t.bin")])
+        got = open(j("t.bin"), "rb").read()
+        elf_syms = linked_symbols(args.program, args.region)
+        table = program_symbols(args.program, args.region, elf_syms)
+        relocs = check_relocs(j("t.o"), want, got, addr, args.program, table)
+        inline_asm = in_function_asm(open(j("t.s")).read())
+
+    # Bytes retail has between this function's end and the next function's
+    # start (alignment padding after hand-written code, say). A C function
+    # cannot produce them, so they are part of what has to match.
+    nxt = next_function(addr, elf_syms)
+    pad = nxt - (addr + args.size) if nxt else 0
+    if 0 < pad <= 64:
+        want += open(target, "rb").read()[off + args.size:off + args.size + pad]
+    else:
+        pad = 0
+    if inline_asm:
+        print(f"{YELLOW}note: the candidate contains inline assembly{RESET}")
+
+    # By default print only the words that differ, and at most LIMIT of them:
+    # once sizes differ everything after the shift does, and that is noise.
+    LIMIT = 24
+    rows, bad, wrong, checked, unchecked = compare_words(want, got, relocs)
+    lines = []
+    for i, w, g, kind, status, detail in rows:
+        note, colour = "", ""
+        if status == "reloc":
+            note = "reloc"
+        elif status == "unchecked":
+            note, colour = "reloc unchecked", YELLOW
+        elif status == "wrong":
+            note, colour = f"<-- differs, wrong address: {detail}", RED
+        elif status == "diff":
+            note, colour = "<-- differs", RED
+        if args.verbose and kind:
+            note += f" [{kind}]"  # which field of the built word the linker fills
+        if args.verbose or note.startswith("<-- differs"):
+            lines.append(f"  {i:+5d}  {w.hex() or '--':<9} {g.hex() or '--':<9} "
+                         f"{colour}{note}{RESET}")
+
+    if len(got) == len(want) and bad == 0:
+        if args.verbose:
+            print(f"{DIM}  off   retail    built{RESET}")
+            print("\n".join(lines))
+        if not unchecked:
+            print(f"{GREEN}MATCH{RESET}  {args.size} bytes at 0x{addr:08X}"
+                  + (f", {checked} relocated word(s) resolved" if checked else ""))
+        else:
+            names = ", ".join(sorted(set(unchecked)))
+            print(f"{YELLOW}MATCH except {len(unchecked)} relocated word(s) left "
+                  f"unchecked{RESET} (no address for {names}); {checked} resolved. "
+                  f"Integrate and run `make` to confirm.")
+        return 0
+
+    shown = lines if args.verbose else lines[:LIMIT]
+    print(f"{DIM}  off   retail    built{RESET}")
+    print("\n".join(shown))
+    if len(shown) < len(lines):
+        print(f"{DIM}  ... {len(lines) - len(shown)} more (-v shows all){RESET}")
+    if len(got) != len(want):
+        print(f"{RED}size differs: retail {len(want)}, built {len(got)}{RESET}"
+              + f" ({bad} word(s) differ word by word)"
+              + (f" (retail has {pad} byte(s) of padding after the function, before "
+                 f"the next one at 0x{nxt:08X}, which C does not produce)" if pad else ""))
+    else:
+        print(f"{RED}{bad} word(s) differ{RESET}"
+              + (f" ({wrong} of them relocations to the wrong address)" if wrong else "")
+              + (f", plus {len(unchecked)} relocated word(s) unchecked"
+                 if unchecked else ""))
+    return 1
+
+
+if __name__ == "__main__":
+    import _venv
+    _venv.reexec()
+    sys.exit(main())

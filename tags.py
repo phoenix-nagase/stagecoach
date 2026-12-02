@@ -1,0 +1,502 @@
+#!/usr/bin/env python3
+"""List and lint the searchable comment tags that mark steering forms.
+
+    tools/tags.py                       # every tag: file:line TAG(kind) function reason
+    tools/tags.py --kind goto           # one kind (pad dead block goto expr var asm alias proto)
+    tools/tags.py --program dat01       # one program (main, dat00, dat01)
+    tools/tags.py --count               # totals per tag and kind
+    tools/tags.py --lint                # steering forms without a tag; exit 1 if any
+    tools/tags.py --lint --drafts       # the same over drafts/ too
+    tools/tags.py --drafts              # list drafts/ forms without a tag; never fails
+    tools/tags.py --parked              # drafts/parked.txt rows by [pass:..] / [asm:..] tag
+    tools/tags.py --parked --kind asm:handwritten
+    tools/tags.py --stubs [--list]      # INCLUDE_ASM stubs against parked.txt rows; exit 1 if a stub has no row
+
+--parked and --stubs need the parked list, drafts/parked.txt, which a checkout
+need not have; without it they say so and exit 0.
+
+Some matched C functions hold forms that only steer the compiler (an unused
+local that sizes the frame, a `do { } while (0)`, a goto that shapes a loop).
+docs/tags.md defines one comment tag for each, written first inside the
+comment: `/* FAKE(pad): frame size */`.  This lists them so a later naming pass
+can start from the list, and --lint keeps new ones from going untagged.
+
+A lint hit is a line that looks like a steering form (a local array named
+pad/unused/gap/dummy, a local that is never used again, `while (0)`, goto,
+`__asm__`, a `(volatile T *)` cast, `x |= 0;` and its kin, an unprototyped `()` declaration:
+func_* names fail, other names are only a WARN)
+with no tag on the same line, the line above (a multi-line comment ending
+there counts; so does an earlier line of a run of volatile or __asm__ lines), or, for goto, anywhere earlier in the same function.  A
+`while (0)` also counts a tag on the line of its `do {`.  Lines inside a
+#define are skipped.  config/tags_allow.txt lists the rest:
+`path-glob:regex  # reason`, matched against the line's text.
+"""
+import argparse
+import fnmatch
+import glob
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+KINDS = ("pad", "dead", "block", "goto", "expr", "var", "asm")
+TAG_RE = re.compile(r"^\s*\*?\s*(?:FAKE\((%s)\)|(ALIAS)|(PROTO)):\s*(.*)$" % "|".join(KINDS), re.S)
+ROWTAG_RE = re.compile(r"\[((?:pass|asm):[\w-]+)\]")
+
+
+# ------------------------------------------------------------------ scanning
+
+class Source:
+    """A C file split into code (comments and string contents blanked, line
+    numbers kept), its comments, its functions and its #define lines."""
+
+    def __init__(self, text):
+        self.raw = text.split("\n")
+        self.code, self.comments = self._scan(text)
+        self.macro = self._macro_lines()
+        for i in range(len(self.code)):
+            if self.macro[i]:
+                self.code[i] = ""
+        self.funcs = self._functions()
+        self.tags = self._tags()
+
+    @staticmethod
+    def _scan(text):
+        out, comments = [], []
+        cur = []
+        line = 1
+        i, n = 0, len(text)
+        while i < n:
+            c = text[i]
+            two = text[i:i + 2]
+            if two == "/*":
+                j = text.find("*/", i + 2)
+                j = n if j < 0 else j + 2
+                body = text[i + 2:j - 2 if text[j - 2:j] == "*/" else j]
+                end = line + text.count("\n", i, j)
+                comments.append((line, end, body))
+                for ch in text[i:j]:
+                    if ch == "\n":
+                        out.append("".join(cur)); cur = []
+                    else:
+                        cur.append(" ")
+                line = end
+                i = j
+            elif two == "//":
+                j = text.find("\n", i)
+                j = n if j < 0 else j
+                comments.append((line, line, text[i + 2:j]))
+                cur.append(" " * (j - i))
+                i = j
+            elif c in "\"'":
+                j = i + 1
+                while j < n and text[j] != c and text[j] != "\n":
+                    j += 2 if text[j] == "\\" else 1
+                cur.append(c + " " * max(0, j - i - 1) + (c if j < n and text[j] == c else ""))
+                i = j + 1 if j < n and text[j] == c else j
+            elif c == "\n":
+                out.append("".join(cur)); cur = []
+                line += 1
+                i += 1
+            else:
+                cur.append(c)
+                i += 1
+        out.append("".join(cur))
+        while len(out) < len(text.split("\n")):
+            out.append("")
+        return out, comments
+
+    def _macro_lines(self):
+        flags = [False] * len(self.raw)
+        on = False
+        for i, l in enumerate(self.raw):
+            if on or l.lstrip().startswith("#"):
+                flags[i] = True
+                on = l.rstrip().endswith("\\")
+            else:
+                on = False
+        return flags
+
+    def _functions(self):
+        """[(name, first line, last line)], 1-based, from the brace structure."""
+        funcs = []
+        depth = 0
+        header = ""
+        start = 0
+        for i, l in enumerate(self.code, 1):
+            for ch in l:
+                if ch == "{":
+                    if depth == 0:
+                        m = re.search(r"(\w+)\s*\(", header)
+                        if m and "=" not in header and not re.match(r"\s*typedef\b", header):
+                            start = i
+                            funcs.append([m.group(1), i, None])
+                        else:
+                            start = 0
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        if start and funcs and funcs[-1][2] is None:
+                            funcs[-1][2] = i
+                        header = ""
+                elif depth == 0:
+                    if ch == ";":
+                        header = ""
+                    else:
+                        header += ch
+            if depth == 0:
+                header += " "
+        for f in funcs:
+            if f[2] is None:
+                f[2] = len(self.code)
+        return [tuple(f) for f in funcs]
+
+    def _tags(self):
+        """[(start, end, kind, reason)] where kind is pad..asm, ALIAS or PROTO."""
+        out = []
+        for s, e, body in self.comments:
+            m = TAG_RE.match(body)
+            if m:
+                kind = m.group(1) or m.group(2) or m.group(3)
+                lines = [re.sub(r"^\s*\*\s?", "", l) for l in m.group(4).split("\n")]
+                out.append((s, e, kind, " ".join(" ".join(lines).split())))
+        return out
+
+    def func_at(self, line):
+        for name, s, e in self.funcs:
+            if s <= line <= e:
+                return name
+        return "-"
+
+    def func_span(self, line):
+        for name, s, e in self.funcs:
+            if s <= line <= e:
+                return s, e
+        return None
+
+    def tagged(self, line, goto=False):
+        """True when a tag is on the line, ends on the line above, or (goto)
+        sits earlier in the same function."""
+        for s, e, kind, _ in self.tags:
+            if s <= line <= e or e == line - 1:
+                return True
+        if goto:
+            span = self.func_span(line)
+            if span:
+                return any(kind == "goto" and span[0] <= s <= line
+                           for s, e, kind, _ in self.tags)
+        return False
+
+    def open_line(self, line):
+        """The line of the `{` that the `}` on `line` closes (else `line`)."""
+        depth = 0
+        for i in range(line, 0, -1):
+            for ch in reversed(self.code[i - 1]):
+                if ch == "}":
+                    depth += 1
+                elif ch == "{":
+                    depth -= 1
+                    if depth == 0:
+                        return i
+        return line
+
+
+# ------------------------------------------------------------------ files
+
+def source_files(drafts=False):
+    pats = ["src/**/*.c", "include/**/*.h"]
+    if drafts:
+        pats += ["drafts/*.c", "drafts/loop/*.c"]
+    out = []
+    for p in pats:
+        out += glob.glob(os.path.join(REPO, p), recursive=True)
+    return sorted(set(out))
+
+
+def program_of(rel):
+    parts = rel.split("/")
+    if parts[0] in ("src", "include") and len(parts) > 2 and parts[1] in ("dat00", "dat01"):
+        return parts[1]
+    if parts[0] == "drafts":
+        m = re.search(r"\.(main|dat00|dat01)\.c$", rel)
+        return m.group(1) if m else "?"
+    return "main"
+
+
+def load(path):
+    with open(path, errors="replace") as f:
+        return Source(f.read())
+
+
+# ------------------------------------------------------------------ listing
+
+def all_tags(files):
+    """[(rel, line, tag, kind, function, reason)]"""
+    out = []
+    for path in files:
+        rel = os.path.relpath(path, REPO)
+        src = load(path)
+        for s, e, kind, reason in src.tags:
+            tag = kind if kind in ("ALIAS", "PROTO") else "FAKE"
+            out.append((rel, s, tag, kind if tag == "FAKE" else "", src.func_at(s), reason))
+    return out
+
+
+def tag_text(tag, kind):
+    return "FAKE(%s)" % kind if tag == "FAKE" else tag
+
+
+def kind_matches(want, tag, kind):
+    want = want.lower()
+    return want in (kind, tag.lower())
+
+
+def list_tags(args):
+    rows = []
+    for r in all_tags(source_files(drafts=True)):
+        if args.program and program_of(r[0]) != args.program:
+            continue
+        if args.kind and not kind_matches(args.kind, r[2], r[3]):
+            continue
+        rows.append(r)
+    if args.count:
+        counts = {}
+        for r in rows:
+            counts[(r[2], r[3])] = counts.get((r[2], r[3]), 0) + 1
+        for (tag, kind), n in sorted(counts.items(), key=lambda kv: (kv[0][0], KINDS.index(kv[0][1]) if kv[0][1] else 0)):
+            print("%5d  %s" % (n, tag_text(tag, kind)))
+        print("%5d  total" % len(rows))
+        return 0
+    for rel, line, tag, kind, func, reason in rows:
+        print("%s:%d %s %s %s" % (rel, line, tag_text(tag, kind), func, reason))
+    return 0
+
+
+# ------------------------------------------------------------------ parked
+
+def parked_rows(text):
+    """[(program, function, [tags], line)] of each row of drafts/parked.txt."""
+    out = []
+    for l in text.split("\n"):
+        t = l.split(None, 3)
+        if len(t) >= 3 and not l.startswith("#"):
+            out.append((t[0], t[2], ROWTAG_RE.findall(l), l))
+    return out
+
+
+PARKED = os.path.join("drafts", "parked.txt")
+
+
+def no_parked_list(what):
+    """The message for --parked or --stubs in a checkout without the list."""
+    print("%s: no parked list (%s) in this checkout; nothing to %s. `make progress` "
+          "counts the functions still in assembly." % (
+              "--" + what, PARKED, "list" if what == "parked" else "check"))
+    return 0
+
+
+def list_parked(args):
+    path = os.path.join(REPO, PARKED)
+    if not os.path.exists(path):
+        return no_parked_list("parked")
+    with open(path) as f:
+        rows = parked_rows(f.read())
+    counts = {}
+    shown = []
+    for prog, func, tags, _ in rows:
+        if args.program and prog != args.program:
+            continue
+        if args.kind and args.kind not in tags:
+            continue
+        shown.append((prog, func, tags))
+        for t in tags:
+            counts[t] = counts.get(t, 0) + 1
+    if args.count:
+        for t, n in sorted(counts.items()):
+            print("%5d  [%s]" % (n, t))
+        print("%5d  rows" % len(shown))
+        return 0
+    for prog, func, tags in shown:
+        if tags or args.kind:
+            print("%s %s %s" % (prog, func, " ".join("[%s]" % t for t in tags)))
+    return 0
+
+
+# ------------------------------------------------------------------ lint
+
+CHAIN = ("volatile", "asm")   # a run of consecutive lines needs one tag
+KEYWORDS = {"return", "goto", "break", "continue", "else", "case", "default", "do",
+            "typedef", "sizeof", "extern", "switch", "if", "while", "for"}
+DECL_RE = re.compile(r"^\s*((?:\w+\s+)*\w+)\s+([*\s]*\w+(?:\s*\[[^\]]*\])*\s*(?:=[^;]*|,[^;]*)?)\s*;\s*$")
+PAD_NAME = re.compile(r"(?:pad|unused|gap|dummy)\w*$")
+# An unprototyped declaration (or definition) `T name();`: a type before the name, so a
+# call statement `name();` and `else name();` are not one.  Any identifier.
+PROTO_RE = re.compile(r"^\s*(?:extern\s+)?(?!(?:return|else|do|goto|case|default|typedef|sizeof)\b)"
+                      r"(?:[A-Za-z_]\w*[\s*]+)+([A-Za-z_]\w*)\(\s*\)\s*[;{]?\s*$")
+FUNC_NAME = re.compile(r"func_[0-9A-Fa-f]{8}$")
+# A statement that changes nothing: `x |= 0;`, `x &= ~0;`, `x *= 1;`.
+NOOP_RE = re.compile(r"(?:\|=|\^=|\+=|-=|<<=|>>=)\s*0[uUlL]*\s*;|&=\s*(?:~0[uUlL]*|-1|0xFFFFFFFF[uU]?)\s*;|[*/]=\s*1[uUlL]*\s*;")
+VOLATILE_RE = re.compile(r"\(\s*(?:\w+\s+)*volatile\b[^()]*\)")
+
+
+def local_decls(src, first, last):
+    """[(line, name, is_array)] of the local declarations of a function body,
+    leaving out the members of a local struct or union and initializer lists."""
+    out = []
+    stack = []
+    for i in range(first, last + 1):
+        l = src.code[i - 1]
+        inside = any(stack[1:]) if stack else False
+        if not inside and stack:
+            m = DECL_RE.match(l)
+            if m and m.group(1).split()[0] not in KEYWORDS:
+                decl = m.group(2)
+                parts = [decl] if "=" in decl else decl.split(",")
+                for p in parts:
+                    nm = re.match(r"[*\s]*(\w+)\s*(\[)?", p)
+                    if nm:
+                        out.append((i, nm.group(1), bool(nm.group(2))))
+        pos = 0
+        for ch in l:
+            if ch == "{":
+                prefix = l[:pos]
+                stack.append(bool(re.search(r"\b(?:struct|union|enum)\b[^;{}()]*$|=\s*$", prefix)))
+            elif ch == "}" and stack:
+                stack.pop()
+            pos += 1
+    return out
+
+
+def load_allow():
+    path = os.path.join(REPO, "config", "tags_allow.txt")
+    out = []
+    if os.path.exists(path):
+        for l in open(path):
+            l = l.rstrip("\n")
+            if not l.strip() or l.lstrip().startswith("#"):
+                continue
+            spec, _, why = l.rpartition(" # ")
+            glob_, _, pat = spec.partition(":")
+            if not spec or not pat:
+                raise SystemExit("config/tags_allow.txt: bad line: " + l)
+            out.append((glob_.strip(), re.compile(pat.strip()), why))
+    return out
+
+
+def lint_source(src, rel, allow):
+    """[(line, kind, text)] of the steering forms with no tag."""
+    hits = []
+    covered = set()
+
+    def add(line, kind, goto=False, also=(), text=None):
+        raw = src.raw[line - 1].strip()
+        if (kind in CHAIN and (kind, line - 1) in covered) or src.tagged(line, goto) \
+                or any(src.tagged(a) for a in also) \
+                or any(fnmatch.fnmatch(rel, g) and p.search(raw) for g, p, _ in allow):
+            covered.add((kind, line))
+            return
+        hits.append((line, kind, text and "%s: %s" % (text, raw) or raw))
+
+    for i, l in enumerate(src.code, 1):
+        if not l.strip():
+            continue
+        if re.search(r"\bwhile\s*\(\s*0\s*\)", l):
+            do = src.open_line(i) if l.lstrip().startswith("}") else i
+            add(i, "while0", also=(do,))
+        if re.search(r"\bgoto\b", l):
+            add(i, "goto", goto=True)
+        if "__asm__" in l:
+            add(i, "asm")
+        if VOLATILE_RE.search(l):
+            add(i, "volatile")
+        pm = PROTO_RE.match(l)
+        if pm:
+            add(i, "proto" if FUNC_NAME.match(pm.group(1)) else "proto-named")
+        if NOOP_RE.search(l):
+            add(i, "noop")
+    macros = "\n".join(l for l, m in zip(src.raw, src.macro) if m)
+    for name, s, e in src.funcs:
+        unused = {}
+        for line, var, arr in local_decls(src, s, e):
+            if arr and PAD_NAME.match(var):
+                add(line, "pad")
+                continue
+            body = "\n".join(src.code[s - 1:e]) + "\n" + macros
+            if len(re.findall(r"\b%s\b" % re.escape(var), body)) < 2:
+                unused.setdefault(line, []).append(var)
+        for line, names in unused.items():
+            add(line, "unused", text="unused: " + ", ".join(names))
+    return sorted(hits)
+
+
+WARN_KINDS = ("proto-named",)   # reported under WARN, never fail the lint (see docs/tags.md)
+
+
+def lint(args):
+    allow = load_allow()
+    bad, warn = 0, []
+    for path in source_files(drafts=args.drafts):
+        rel = os.path.relpath(path, REPO)
+        if args.program and program_of(rel) != args.program:
+            continue
+        src = load(path)
+        for line, kind, text in lint_source(src, rel, allow):
+            row = "%s:%d: %s: %s  [%s]" % (rel, line, kind, text, src.func_at(line))
+            if kind in WARN_KINDS:
+                warn.append(row)
+                continue
+            print(row)
+            bad += 1
+    if warn:
+        print("WARN: %d unprototyped declaration(s) of named (non func_*) functions without a "
+              "PROTO tag or allowlist entry (not a failure; see docs/tags.md):" % len(warn))
+        for row in warn:
+            print("  " + row)
+    if bad:
+        print("%d steering form(s) without a tag; see docs/tags.md" % bad, file=sys.stderr)
+        return 1
+    return 0
+
+
+def main():
+    import _venv
+    _venv.reexec()
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--kind", help="one kind: pad dead block goto expr var asm alias proto "
+                    "(with --parked: a row tag such as asm:handwritten)")
+    ap.add_argument("--program", help="main, dat00 or dat01")
+    ap.add_argument("--count", action="store_true", help="totals per tag and kind")
+    ap.add_argument("--lint", action="store_true", help="steering forms without a tag; exit 1 if any")
+    ap.add_argument("--drafts", action="store_true",
+                    help="alone: list the untagged steering forms in drafts/ (exit 0); with --lint: include drafts/")
+    ap.add_argument("--parked", action="store_true", help="list drafts/parked.txt rows by tag")
+    ap.add_argument("--stubs", action="store_true",
+                    help="every INCLUDE_ASM stub has one parked row, no stale rows; "
+                    "with --list the names, with --program one program")
+    ap.add_argument("--list", action="store_true", help="--stubs: the names in each class")
+    args = ap.parse_args()
+    if args.lint:
+        return lint(args)
+    if args.drafts:
+        lint(args)
+        return 0
+    if args.stubs:
+        try:
+            import stubs
+        except ImportError:
+            stubs = None
+        if stubs is None or not os.path.exists(os.path.join(REPO, PARKED)):
+            return no_parked_list("stubs")
+        return stubs.run(args.program, args.list)
+    if args.parked:
+        return list_parked(args)
+    return list_tags(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

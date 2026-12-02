@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Checks of tools/tags.py and of the parked-row tag syntax:  python3 tools/tests/test_tags.py"""
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import tags  # noqa: E402
+import batch  # noqa: E402
+import rename  # noqa: E402
+
+
+def lint(text, rel="src/x.c", allow=()):
+    return [(l, k) for l, k, _ in tags.lint_source(tags.Source(text), rel, list(allow))]
+
+
+class Parse(unittest.TestCase):
+    def test_tag_kinds_and_reasons(self):
+        src = tags.Source(
+            "void f(void)\n{\n"
+            "    int pad[2]; /* FAKE(pad): frame size */\n"
+            "    /* ALIAS: second name for D_800B8000,\n       clean fix: one declaration */\n"
+            "    extern int x __asm__(\"D_800B8000\");\n"
+            "    /* a plain comment */\n"
+            "}\n")
+        self.assertEqual([(s, k, r) for s, e, k, r in src.tags],
+                         [(3, "pad", "frame size"),
+                          (4, "ALIAS", "second name for D_800B8000, clean fix: one declaration")])
+        self.assertEqual(src.func_at(3), "f")
+
+    def test_tag_must_open_the_comment(self):
+        src = tags.Source("/* see FAKE(pad): not a tag */\n/* FAKE(bogus): no */\n")
+        self.assertEqual(src.tags, [])
+
+    def test_functions_skip_initializers_and_structs(self):
+        src = tags.Source("int a[2] = { 1, 2 };\ntypedef struct { int x; } S;\n"
+                          "int g(int n)\n{\n    return n;\n}\n")
+        self.assertEqual([f[0] for f in src.funcs], ["g"])
+
+    def test_strings_and_comments_do_not_confuse_braces(self):
+        src = tags.Source('void f(void)\n{\n    char *s = "}{";\n    /* } */\n}\nvoid g(void)\n{\n}\n')
+        self.assertEqual([f[0] for f in src.funcs], ["f", "g"])
+
+
+class Lint(unittest.TestCase):
+    BODY = "void f(void)\n{\n%s\n}\n"
+
+    def test_unprototyped_named_declaration(self):
+        for t in ("extern int printf();", "void PAD_init();", "    extern int CD_vol();"):
+            self.assertEqual(lint("%s\n" % t), [(1, "proto-named")], t)
+        self.assertEqual(lint(self.BODY % "    extern int g();"), [(3, "proto-named")])
+        self.assertEqual(lint("extern int func_80012345();\n"), [(1, "proto")])
+        self.assertEqual(lint("/* PROTO: callers pass 1 */\nextern int printf();\n"), [])
+        self.assertEqual(lint("extern int printf(); /* PROTO: variadic */\n"), [])
+        # prototyped, calls and returns are not declarations
+        for t in ("extern int printf(char *fmt, ...);", "extern void f(void);"):
+            self.assertEqual(lint(t + "\n"), [], t)
+        self.assertEqual(lint(self.BODY % "    foo();\n    else bar();\n    return baz();"), [])
+
+    def test_named_unprototyped_is_a_warning_not_a_failure(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as d:
+            old = tags.REPO
+            tags.REPO = d
+            os.makedirs(os.path.join(d, "src"))
+            open(os.path.join(d, "src", "a.c"), "w").write("extern int printf();\n")
+            args = type("A", (), {"drafts": False, "program": None})()
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out):
+                    rc = tags.lint(args)
+                with open(os.path.join(d, "src", "a.c"), "a") as f:
+                    f.write("void f(void)\n{\n    int x;\n    x |= 0;\n}\n")
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    rc2 = tags.lint(args)
+            finally:
+                tags.REPO = old
+            self.assertEqual(rc, 0)
+            self.assertIn("WARN", out.getvalue())
+            self.assertEqual(rc2, 1)
+
+    def test_drafts_option_lists_and_never_fails(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as d:
+            old = tags.REPO
+            tags.REPO = d
+            os.makedirs(os.path.join(d, "drafts"))
+            os.makedirs(os.path.join(d, "src"))
+            open(os.path.join(d, "drafts", "f.c"), "w").write(
+                "void f(void)\n{\n    int x;\n    x |= 0;\n}\n")
+            out = io.StringIO()
+            old_argv = sys.argv
+            sys.argv = ["tags.py", "--drafts"]
+            try:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    rc = tags.main()
+            finally:
+                tags.REPO = old
+                sys.argv = old_argv
+            self.assertEqual(rc, 0)
+            self.assertIn("drafts/f.c:4", out.getvalue())
+
+    def test_noop_statements(self):
+        for t in ("x |= 0;", "x &= ~0;", "x *= 1;", "x <<= 0;"):
+            self.assertEqual(lint(self.BODY % ("    int x = 1;\n    " + t + "\n    return x;")), [(4, "noop")], t)
+        self.assertEqual(lint(self.BODY % "    int x = 1;\n    x |= 0; /* FAKE(expr): keeps the or */\n    return x;"), [])
+        self.assertEqual(lint(self.BODY % "    int x = 1;\n    x |= 8;\n    x *= 10;\n    return x;"), [])
+
+    def test_untagged_pad_array(self):
+        self.assertEqual(lint(self.BODY % "    int pad[2];"), [(3, "pad")])
+
+    def test_tag_same_line_line_above_and_multiline_above(self):
+        self.assertEqual(lint(self.BODY % "    int pad[2]; /* FAKE(pad): frame size */"), [])
+        self.assertEqual(lint(self.BODY % "    /* FAKE(pad): frame size */\n    int pad[2];"), [])
+        self.assertEqual(lint(self.BODY % "    /* FAKE(pad): frame\n       size */\n    int pad[2];"), [])
+
+    def test_unused_local(self):
+        self.assertEqual(lint(self.BODY % "    int a, b;\n    b = 1;"), [(3, "unused")])
+        self.assertEqual(lint(self.BODY % "    int a;\n    a = 1;"), [])
+
+    def test_local_used_only_by_a_macro(self):
+        text = "#define W(o) (*(int *)(w + (o)))\nvoid f(void)\n{\n    char *w;\n    W(0) = 1;\n}\n"
+        self.assertEqual(lint(text), [])
+
+    def test_local_struct_members_are_not_locals(self):
+        text = self.BODY % "    struct {\n        int a;\n        char pad[4];\n    } P;\n    P.a = 1;"
+        self.assertEqual(lint(text), [])
+
+    def test_declaration_statements_are_not_locals(self):
+        self.assertEqual(lint(self.BODY % "    return 1;\n    goto x;"), [(4, "goto")])
+
+    def test_while0_and_its_do_line(self):
+        self.assertEqual(lint(self.BODY % "    do { } while (0);"), [(3, "while0")])
+        self.assertEqual(lint(self.BODY % "    do { } while (0); /* FAKE(block): weight */"), [])
+        multi = self.BODY % "    do { /* FAKE(block): weight */\n        x = 1;\n    } while (0);"
+        self.assertEqual(lint(multi), [])
+        self.assertEqual(lint(self.BODY % "    do {\n        x = 1;\n    } while (0);"),
+                         [(5, "while0")])
+
+    def test_macro_bodies_are_skipped(self):
+        text = "#define M(x) \\\n    do { x; } while (0)\n" + self.BODY % "    M(1);"
+        self.assertEqual(lint(text), [])
+
+    def test_goto_needs_one_tag_per_function(self):
+        body = "    /* FAKE(goto): shapes the loop */\n    goto a;\n  a:\n    goto a;"
+        self.assertEqual(lint(self.BODY % body), [])
+        two = (self.BODY % "    goto a;\n  a:\n    goto a;")
+        self.assertEqual([l for l, k in lint(two)], [3, 5])
+        both = "void f(void)\n{\n    goto a; /* FAKE(goto): x */\n a:;\n}\nvoid g(void)\n{\n    goto b;\n b:;\n}\n"
+        self.assertEqual(lint(both), [(8, "goto")])
+
+    def test_volatile_and_asm_runs(self):
+        run = "    *(volatile int *)p = 1;\n    *(volatile int *)q = 2;"
+        self.assertEqual([l for l, k in lint(self.BODY % run)], [3, 4])
+        self.assertEqual(lint(self.BODY % ("    /* FAKE(expr): hardware order */\n" + run)), [])
+        self.assertEqual(lint(self.BODY % '    __asm__("");'), [(3, "asm")])
+        self.assertEqual(lint(self.BODY % '    __asm__(""); /* FAKE(asm): barrier */'), [])
+
+    def test_unprototyped_func_declarations(self):
+        self.assertEqual(lint("extern int func_80012345();\n"), [(1, "proto")])
+        self.assertEqual(lint("extern int func_80012345(); /* PROTO: callers pass 1 */\n"), [])
+        self.assertEqual(lint("extern int func_80012345(void);\nvoid f(void)\n{\n    func_80012345();\n}\n"), [])
+
+    def test_allowlist(self):
+        allow = [("src/*.c", tags.re.compile(r"while \(0\)"), "macro")]
+        self.assertEqual(lint(self.BODY % "    do { } while (0);", allow=allow), [])
+        self.assertEqual(lint(self.BODY % "    do { } while (0);", rel="include/x.h", allow=allow),
+                         [(3, "while0")])
+
+
+class Parked(unittest.TestCase):
+    ROWS = ("# header\n"
+            "dat00  3F24  func_80027C68  611 words, nearly there [pass:opus-structure] [pass:fable]\n"
+            "main A014 SetGeomOffset  hand-written assembly [asm:handwritten]\n"
+            "dat00 70DCC func_8009CCB8 LEAD(func_80044F84): write the read as a member\n")
+
+    def test_rows_and_tags(self):
+        rows = tags.parked_rows(self.ROWS)
+        self.assertEqual([(p, f, t) for p, f, t, _ in rows],
+                         [("dat00", "func_80027C68", ["pass:opus-structure", "pass:fable"]),
+                          ("main", "SetGeomOffset", ["asm:handwritten"]),
+                          ("dat00", "func_8009CCB8", [])])
+
+    def test_rename_follows_a_function_in_a_lead(self):
+        row = "dat00 70DCC func_8009CCB8 LEAD(func_80044F84): a member [pass:fable]"
+        self.assertEqual(rename.sub_word(row, "func_80044F84", "DrawPanel"),
+                         "dat00 70DCC func_8009CCB8 LEAD(DrawPanel): a member [pass:fable]")
+
+    def run_main(self, argv, root):
+        import contextlib
+        import io
+        old, old_argv = tags.REPO, sys.argv
+        tags.REPO, sys.argv = root, ["tags.py"] + argv
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                rc = tags.main()
+        finally:
+            tags.REPO, sys.argv = old, old_argv
+        return rc, out.getvalue()
+
+    def test_parked_and_stubs_without_the_list_say_so(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "src"))
+            for argv in (["--parked"], ["--stubs"], ["--stubs", "--list"]):
+                rc, out = self.run_main(argv, d)
+                self.assertEqual(rc, 0, argv)
+                self.assertIn("no parked list", out, argv)
+
+    def test_lint_needs_no_parked_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "src"))
+            open(os.path.join(d, "src", "a.c"), "w").write("void f(void)\n{\n}\n")
+            rc, _ = self.run_main(["--lint"], d)
+            self.assertEqual(rc, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
