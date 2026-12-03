@@ -10,7 +10,7 @@ that use objdiff count when they compare the matching build with itself
 (Silent Hill's and FF7's decompilations, for example), in objdiff's format
 (report.proto in objdiff-core, version 2):
 
-- a unit for each C file, named `<program>/<file>` (`dat00/3F24`), with the
+- a unit for each C file, named `<program>/<file>` (`dat00/flt_main`), with the
   functions its object defines; functions of the code region that no C file
   defines go into a unit `<program>/asm`;
 - a function is matched (fuzzy match 100) when it is written in C, and
@@ -45,7 +45,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from progress import CROSS, PROGRAMS  # noqa: E402
 
 # The boot file of each release, the version a tracker shows.
-VERSIONS = {"usa": "SLUS_004.04", "eur": "SCES_006.99", "fra": "SCES_009.01", "ger": "SCES_009.02"}
+VERSIONS = {"usa": "SLUS_004.04", "eur": "SCES_006.99", "fra": "SCES_009.01", "ger": "SCES_009.02",
+            # Japan's two releases share a boot file name; Rev 1 is told apart.
+            "jpn1": "SLPS_008.30_rev1", "jpn": "SLPS_008.30"}
 CATEGORIES = {"main": "Boot module", "dat00": "dat00 (the game)", "dat01": "dat01 (runs first)"}
 # objdiff's report format version (2: unit counts in the measures). Readers
 # treat a report without one as the oldest format and recompute its measures.

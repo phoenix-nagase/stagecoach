@@ -107,8 +107,8 @@ later (`base = G;` ... `p = base + 0xC2C;`) is single-set and is placed below
 the other entry load; as the multi-set pointer itself (`p = G; ... p +=
 0xC2C;`) it floats above it.
 
-**Examples.** `win_draw_outlined` (dat00/6991C, identified the cause only), `sys_init_files` (main/3610,
-raised call), `pad_set_act` (dat01/3D5C).
+**Examples.** `win_draw_outlined` (dat00/6991C, identified the cause only), `sys_init_files` (main/boot,
+raised call), `pad_set_act` (dat01/pad).
 
 ## <a id="multiset"></a>A variable assigned more than once floats up
 
@@ -143,7 +143,7 @@ variables `l = x0 - 2; r = x1 + 2; t = y0 - 2; b = y1 + 2;` rather than `x0 -= 2
 register and both masks came out as retail: each corner temporary is tied in place to the variable that
 dies into it, and combine folds `x1 + 2` to `w + 162`.
 
-**Examples.** `pad_set_act` (dat01/3D5C), `menu_wipe_init` (dat00/70DCC), `ai_approach_point` (dat00/38640).
+**Examples.** `pad_set_act` (dat01/pad), `menu_wipe_init` (dat00/70DCC), `ai_approach_point` (dat00/38640).
 
 ## <a id="anti-dep"></a>Reusing a variable adds a dependence that holds an insn in place
 
@@ -187,7 +187,7 @@ the next multiply chain and so overlaps that chain's `v0` temporaries
 (retail's `addiu v1,t3,160`); sched2 then lifts the two stores to it. With
 `l->x0 = c0 + 0xA0` the statement order in the body changed nothing.
 
-**Examples.** `mnv_match_player_alt` (dat00/38640), `pad_set_act` (dat00/46A68), `mnv_yaw_by` (dat00/3296C), `keycfg_calib_update` (dat00/5BD60).
+**Examples.** `mnv_match_player_alt` (dat00/38640), `pad_set_act` (dat00/46A68), `mnv_yaw_by` (dat00/3296C), `keycfg_calib_update` (dat00/keycfg).
 
 ## <a id="no-consumer"></a>Sets with no consumer keep their source order
 
@@ -219,7 +219,7 @@ bound held in a register (`li a3,0x218; slt v0,a2,a3`) is a variable set once
 to the constant (`n = 0x218`); cse does not substitute it, and its `li` keeps
 its source position among the other sets with no consumer.
 
-**Examples.** `obj_draw_all` (dat00/3F24), `flt_link_data` (dat00/3F24), `save_slot_set_sum` (dat00/62720).
+**Examples.** `obj_draw_all` (dat00/flt_main), `flt_link_data` (dat00/flt_main), `save_slot_set_sum` (dat00/62720).
 
 ## <a id="calls"></a>Calls: who may cross them
 
@@ -242,7 +242,7 @@ cross calls, no plain-C dependence holds them (see [barrier](#barrier)).
 The register class is decided before this: a value moved below every call
 still gets a saved register ([global-alloc.md](global-alloc.md#set-before-call)).
 
-**Examples.** `hud_init_gauges` (dat00/2A064), `hud_init_map` (dat00/228B0), `hud_init_prims` (dat00/228B0), `demo_draw` (dat00/51B54).
+**Examples.** `hud_init_gauges` (dat00/2A064), `hud_init_map` (dat00/hud_draw), `hud_init_prims` (dat00/hud_draw), `demo_draw` (dat00/demo_main).
 
 ## <a id="call-result"></a>Where a call result's copy out of `v0` lands
 
@@ -266,7 +266,7 @@ Two calls that differ only in an argument (`if (i == 0) b = f(&x); else b = f(&y
 
 Which call is tested: when retail saves `$v0` in the delay slot of the second of two consecutive calls (`move s0, v0`), the value tested later is the first call's (`ai_attack_obj`).
 
-**Examples.** `rank_frame` (dat00/70DCC), `flt_link_data` (dat00/3F24), `ai_surface_update` (dat00/3296C; matched only once its tail was
+**Examples.** `rank_frame` (dat00/70DCC), `flt_link_data` (dat00/flt_main), `ai_surface_update` (dat00/3296C; matched only once its tail was
 written as the inlined helpers it is, [frontend.md](frontend.md#inline)).
 
 ## <a id="anchors"></a>Loop notes and join labels are anchors
@@ -317,8 +317,8 @@ second anchor (the `do` around `v[1] = 0`) is still needed for the `li a0`.
 no `do`, but the others need sched1, so what the original source had at
 these spots is not known.
 
-**Examples.** `hud_msg_post` (dat00/1DF40), `acsel_frame` (dat00/70DCC), `mnv_rise_turn` (dat00/35F98),
-`mmdl_draw_gt3` (dat00/70DCC), `debrief_tally_log` (dat00/70DCC), `shop_open` (dat00/6B530),
+**Examples.** `hud_msg_post` (dat00/hud_msg), `acsel_frame` (dat00/70DCC), `mnv_rise_turn` (dat00/mnv_steps),
+`mmdl_draw_gt3` (dat00/70DCC), `debrief_tally_log` (dat00/70DCC), `shop_open` (dat00/menu_select),
 `viewer_draw_model` (dat00/62720).
 
 ## <a id="barrier"></a>`__asm__("")` as a last-resort barrier
@@ -335,7 +335,7 @@ and is a barrier for both scheduling passes. Treat it as a last resort and
 say so in a comment. `__asm__("" :: "r"(k))` keeps a value live but costs a
 delay slot ([unsolved.md](unsolved.md)).
 
-**Examples.** `hud_init_prims` (dat00/228B0).
+**Examples.** `hud_init_prims` (dat00/hud_draw).
 
 ## <a id="ties"></a>Ties between raised insns, and between plain ones
 
@@ -362,10 +362,10 @@ tie by luid when they become ready together: in `font_put_char_alt` reading the
 scratchpad index (`n = *(int *)0x1F800038`) first, then the table base, then
 the prim pointer (the order the sibling `font_put_kana_alt` uses) put the `0x2C`
 load between the index load and the multiply's `mflo`, and the shorter
-spans it gave also moved `D_800B7FF8`/`disp_buf` into retail's `v0`/`v1`.
+spans it gave also moved `sys_draw_ctx`/`disp_buf` into retail's `v0`/`v1`.
 
-**Examples.** `map_obj_init` (dat00/3F24), `rank_grid_label` (dat00/70DCC), `save_menu_run` (dat00/6B530),
-`mnv_yaw_by` (dat00/3296C), `font_put_char_alt` (dat00/497F0); `menu_box_draw_crosshair` (dat00/68428, parked: the memory/ALU tie).
+**Examples.** `map_obj_init` (dat00/flt_main), `rank_grid_label` (dat00/70DCC), `save_menu_run` (dat00/menu_select),
+`mnv_yaw_by` (dat00/3296C), `font_put_char_alt` (dat00/497F0); `menu_box_draw_crosshair` (dat00/menu_widgets, parked: the memory/ALU tie).
 
 ## <a id="raised-load"></a>A raised load sticks to its consumer; a reused variable does not
 
@@ -378,7 +378,7 @@ raised onto its use below it. Similarly a pointer `e = base + p->s8C` written
 before a struct copy kept the `lh` above the copy's loads; written after, it
 waits for the copy's stores.
 
-**Examples.** `map_draw` (dat00/3F24), `ai_approach_obj` (dat00/38640).
+**Examples.** `map_draw` (dat00/flt_main), `ai_approach_obj` (dat00/38640).
 
 ## <a id="load-delay"></a>What fills a load delay
 
@@ -399,7 +399,7 @@ adjacent (hi 5/98 = 1020, lo and sp 5/100 = 1000, tie to the lower pseudo)
 and global-alloc gave retail's order. 20 of 30 statement orders matched, all
 with `i = 0` before the end pointer.
 
-**Examples.** `tgt_attack_role` (dat00/41B2C), `ai_approach_point` (dat00/38640).
+**Examples.** `tgt_attack_role` (dat00/tgt), `ai_approach_point` (dat00/38640).
 
 A load is never placed directly above a store ("blocking insn N for 1
 cycles" in the log right after a store was placed): sched1 then takes a
@@ -425,7 +425,7 @@ argument sets and win on "greater potential hazard". The next-sprite pointer
 written as `sp2 = sp->b; ti = sp; sp = sp2;` (computed before the copy) keeps
 cse from basing it on `ti`, which gives retail's `addiu s1,s1,84`.
 
-**Examples.** `boot_init_prims` (main/3610).
+**Examples.** `boot_init_prims` (main/boot).
 
 ## <a id="source-order"></a>Store and load order that only the source decides
 
@@ -476,7 +476,7 @@ above its `ori`; sched2 then sinks the store under the next address chain and le
 the flag statement first the table load fills the gap and the two temporaries overlap (`mnv_op7`).
 
 **Examples.** `sys_reset_state` (dat00/497F0), `menu_init_slots` (dat00/62720), `ai_loiter_at` (dat00/38640),
-`fx_spawn_debris` (dat00/19078), `title_update` (dat00/55B4C), `mnv_op7` (dat00/38640).
+`fx_spawn_debris` (dat00/19078), `title_update` (dat00/title_main), `mnv_op7` (dat00/38640).
 
 ## <a id="macro-order"></a>Primitive fields in SDK macro order
 
@@ -496,7 +496,7 @@ tag load of the following `addPrim` late, which moved the `mask` operand from
 `a2` to `a0` and every register after it; `setUVWH(p, x0, y0, mask, mask)`
 (u2, v2 before u3, v3) gave retail's order (`debrief_replay`, 373 to 229 words).
 
-**Examples.** `keycfg_custom_draw` (dat00/5BD60), `menu_draw_arrow` (dat00/70DCC), `rec_sorties_frame` (dat00/6B530), `debrief_replay` (dat00/70DCC, parked).
+**Examples.** `keycfg_custom_draw` (dat00/keycfg), `menu_draw_arrow` (dat00/70DCC), `rec_sorties_frame` (dat00/menu_select), `debrief_replay` (dat00/70DCC, parked).
 
 ## <a id="use-gap"></a>A `(use)` insn in a load-delay gap holds a store above an `li`
 
@@ -582,4 +582,4 @@ D_800BC790[n];` (with `i = 0` first the save came before `sw s6`; after `t`,
 after the `sll`). `rank_gauge_draw`'s last two words look like a store/`li` tie that the `li`
 wins in retail; that is the `(use)` rule below, not a tie.
 
-**Examples.** `boot_init_prims` (main/3610), `ai_follow_obj` (dat00/38640), `title_reset` (dat00/55B4C, parked, 2 words).
+**Examples.** `boot_init_prims` (main/boot), `ai_follow_obj` (dat00/38640), `title_reset` (dat00/title_main, parked, 2 words).

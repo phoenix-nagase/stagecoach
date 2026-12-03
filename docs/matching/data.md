@@ -124,7 +124,7 @@ entries, the last-run func/param/cbdata), libspu's request words and masks
 element 0 is reached as `la` + `0(reg)`; a volatile *scalar* as `lui` + `%lo`.
 GPU, timer or DMA register pointers compared signed (`(s0 ^ *p) >= 0` in
 `VSync`) are `volatile int *`, not `unsigned`; libgpu's `get_alarm` reads
-`D_801DCEFC` as a volatile array. `x++` (and `++x`, `--x`) on a volatile reads
+`gpu_last_func` as a volatile array. `x++` (and `++x`, `--x`) on a volatile reads
 it again after the store even when the value is unused; `x += 1` and `x = x -
 1` do not. A dead volatile read in one arm (retail's `lhu v0, 0(a0)` never used)
 is `else (void)hdr[0];`, which also makes the pointer reload at the join.
@@ -160,15 +160,15 @@ declaration:
   v0,G` for `G == 1` (where the build loaded first) is `*(volatile int *)&G ==
   1` in the one place it occurs; the global stays non-volatile
   (`dmgcost_frame`). `brief_menu_frame` needed the `menu_page_step` store and the
-  `D_800B7EFC` load after it as volatile casts to keep the load below the
+  `brief_data` load after it as volatile casts to keep the load below the
   store; either alone, or a `do { } while (0)` between them, did not.
 - A function that takes the variable's address (`p = &X; ... *p`) reads it once
   per access either way; what breaks is the `-Werror` qualifier check. Keep the
   variable volatile and declare the pointer `volatile T *`: the CD-ROM status
-  bytes `D_801DD29C..E` (dat00 `D_800B55B8..A`, dat01 `D_80181024..6`) are
+  bytes `cd_intr_status..E` (dat00 `cd_intr_status..A`, dat01 `cd_intr_status..6`) are
   volatile for the reset function (`CD_flush`) and the interrupt loop
   (`callback`) reaches the second through a `volatile unsigned char *`. The
-  first of the three is written as an array element (`D_801DD29C[0] = 2`,
+  first of the three is written as an array element (`cd_intr_status[0] = 2`,
   declared `[]`): as a scalar the reset is a word short. Fix the declaration in
   all three programs at once so `tools/twins.py --transplant` carries it.
 - A store whose value is reloaded straight after means the store and the read
@@ -190,7 +190,7 @@ are plain: the reload came from per-arm stores and from `D_800B82A0++` (the
 volatile cast had moved the increment's scheduling). Check the plain form
 again once the rest matches.
 
-**Examples.** `StGetNext` (dat01/A7A4), `StCdInterrupt` (dat01/A7A4), `title_story_cam_step` (dat00/588E8), `CD_flush`,
+**Examples.** `StGetNext` (dat01/libcd), `StCdInterrupt` (dat01/libcd), `title_story_cam_step` (dat00/title_screens), `CD_flush`,
 `dmgcost_frame` (dat00/70DCC), `brief_menu_frame` (dat00/70DCC), `sup_draw_aircraft` (dat00/70DCC), `viewer_load` (dat00/62720).
 
 ## <a id="rodata"></a>Strings, literals and jump tables

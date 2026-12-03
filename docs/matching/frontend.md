@@ -52,10 +52,10 @@ absolute store; `pp = base - 51; pp[0] = x;` keeps retail's `sw v0,-204(s3)`.
 
 Two globals loaded before the first add: write `tA = (int)filetab_count; tB = (int)filetab_entries;` as ints and then `*(int *)(i + tA)`; the index-first `addu` and the paired loads follow (`filetab_read`).
 
-**Examples.** `rank_grid_label` (dat00/70DCC), `rank_windows_new_ac` (dat00/70DCC), `flt_init_player` (dat00/3F24, still assembly),
-`col_test_world` (dat00/3F24), `rec_log_layout` (dat00/6B530), `filetab_read` (dat01/1CA4), `title_game_update` (dat00/588E8),
-`func_800659DC` (dat00/4D834), `hud_init` (dat00/1CEC8), `keycfg_save_record` (dat00/5BD60), `tgt_target_unclaimed` (dat00/41B2C),
-`func_8005CABC` (dat00/441E4), `ai_fire_ahead` (dat00/3296C), `save_sys_merge` (dat00/62720), `hud_msg_post` (dat00/1DF40),
+**Examples.** `rank_grid_label` (dat00/70DCC), `rank_windows_new_ac` (dat00/70DCC), `flt_init_player` (dat00/flt_main, still assembly),
+`col_test_world` (dat00/flt_main), `rec_log_layout` (dat00/menu_select), `filetab_read` (dat01/cd_loader), `title_game_update` (dat00/title_screens),
+`disp_slot_draw` (dat00/disp_slot), `hud_init` (dat00/1CEC8), `keycfg_save_record` (dat00/keycfg), `tgt_target_unclaimed` (dat00/tgt),
+`mnv_pick_by_frame` (dat00/441E4), `ai_fire_ahead` (dat00/3296C), `save_sys_merge` (dat00/62720), `hud_msg_post` (dat00/hud_msg),
 `debrief_commit_campaign` (dat00/70DCC).
 
 ## <a id="reassociation"></a>fold moves constants between operands
@@ -86,8 +86,8 @@ The written order comes out reversed for a constant inside a difference:
 8)` (`addiu v0,off,-8; subu v0,x,v0`); `n - (i - 0x5D)` gives `(n + 0x5D) -
 i` (`hud_draw_main`, draft).
 
-**Examples.** `hud_msg_draw_text` (dat00/1DF40), `map_obj_init` (dat00/3F24), `rec_log_layout` (dat00/6B530),
-`hud_draw_range_bar` (dat00/228B0), `mnv_keep_alt_band` (dat00/38640), `hud_gun_lead` (dat00/228B0).
+**Examples.** `hud_msg_draw_text` (dat00/hud_msg), `map_obj_init` (dat00/flt_main), `rec_log_layout` (dat00/menu_select),
+`hud_draw_range_bar` (dat00/hud_draw), `mnv_keep_alt_band` (dat00/38640), `hud_gun_lead` (dat00/hud_draw).
 
 ## <a id="split-statements"></a>One statement or two
 
@@ -129,7 +129,7 @@ expression is turned into shifts; one in a variable stays a `mult`.
   flips.
 
 **Examples.** `mnv_bank_turn_step` (dat00/3296C), `dmgcost_frame` (dat00/70DCC), `debrief_log_kill` (dat00/441E4),
-`ai_attack_pass` (dat00/38640), `ai_approach_obj` (dat00/38640), `flt_init` (dat00/3F24), `mnv_op6_step` (dat00/35F98).
+`ai_attack_pass` (dat00/38640), `ai_approach_obj` (dat00/38640), `flt_init` (dat00/flt_main), `mnv_op6_step` (dat00/mnv_steps).
 
 ## <a id="bit-tests"></a>Bit tests and booleans
 
@@ -159,7 +159,7 @@ s2,v1,-48`) is `c >= '0' && c <= '9'`: fold's range test is not cse'd with `c -
 `(a1 >= 0xF) << 4` written inline became a branch; through a local it gives retail's `slti/xori/sll` (`title_draw_mission_pic`).
 
 **Examples.** `death_chain_blasts` (dat00/38640), `debrief_draw_marks` (dat00/70DCC),
-`debrief_tally_log` (dat00/70DCC), `title_rank_update` (dat00/588E8), `title_init_state` (dat00/55B4C), `font_printf` (dat00/47220).
+`debrief_tally_log` (dat00/70DCC), `title_rank_update` (dat00/title_screens), `title_init_state` (dat00/title_main), `font_printf` (dat00/47220).
 
 ## <a id="or-chains"></a>Constants in OR chains
 
@@ -216,10 +216,10 @@ magnitude after its sign was saved: `sgn = num; num = abs(num);`, with `sgn`
 tested later. A separate variable for the magnitude leaves the parameter in
 `a2` (`hud_draw_number`).
 
-**Examples.** `tgt_range_band` (dat00/41B2C), `cdvol_fade` (dat00/4FDA8), `ai_fire_gun_lead` (dat00/41B2C),
-`tgt_angle_diff` (dat00/41B2C), `tgt_update_player` (dat00/41B2C), `ai_step_speed` (dat00/41B2C), `tgt_player_threat` (dat00/41B2C),
-`ai_fire_ahead` (dat00/3296C), `demo_frame` (dat00/51B54), `mnv_op10_step` (dat00/35F98), `mnv_loop` (dat00/38640),
-`mnv_op6_step` (dat00/35F98), `hud_draw_seeker` (dat00/2A064).
+**Examples.** `tgt_range_band` (dat00/tgt), `cdvol_fade` (dat00/cd_loader), `ai_fire_gun_lead` (dat00/tgt),
+`tgt_angle_diff` (dat00/tgt), `tgt_update_player` (dat00/tgt), `ai_step_speed` (dat00/tgt), `tgt_player_threat` (dat00/tgt),
+`ai_fire_ahead` (dat00/3296C), `demo_frame` (dat00/demo_main), `mnv_op10_step` (dat00/mnv_steps), `mnv_loop` (dat00/38640),
+`mnv_op6_step` (dat00/mnv_steps), `hud_draw_seeker` (dat00/2A064).
 
 ## <a id="widths"></a>Narrow types: `short`, `char` and the extensions
 
@@ -286,7 +286,7 @@ tested later. A separate variable for the magnitude leaves the parameter in
   `subu a1; move a2,a1; ...; addu a1,a1,v0` and the stores in corner order
   wants `int x, y, x1, y2; short x0, y0;` with `x0 = x; y0 = y; x1 = x + w;
   y2 = y + h;` and the eight stores from `x0, y0, x1, y2`
-  (`hud_banner_draw`, dat00/1DF40: this also put a product in `t3`, spilled
+  (`hud_banner_draw`, dat00/hud_msg: this also put a product in `t3`, spilled
   two others and the counter, and gave retail's frame).
 
 ## <a id="prototypes"></a>The prototype is part of the caller's code
@@ -331,7 +331,7 @@ The number and types of parameters decide argument setup.
   `int` (`GetGraphType`; `CheckCallback` and `CdMode` return `int` because
   their results are compared unmasked). A changed return type whose callers use
   the result unmasked against a narrower definition (`SetIntrMask`: defined
-  `unsigned short`, used as `int` in dat01's 5CDC) needs a declaration of its
+  `unsigned short`, used as `int` in dat01's libgpu) needs a declaration of its
   own in that unit.
 - Parameter types from the published prototype: `CdControlB(u_char com, u_char
   *param, u_char *result)` matched at once, where with `int com` no declaration
@@ -377,7 +377,7 @@ The number and types of parameters decide argument setup.
   own declarations can match in `trycc.py` and break in the unit.
 
 **Examples.** `timeout`, `_spu_init`, `sys_shutdown` (dat00/497F0), `save_write_slot` (dat00/70DCC),
-`brief_view_frame` (dat00/70DCC), `ai_loiter_at` (dat00/38640), `brief_path_step` (dat00/70DCC), `sys_init_files` (main/3610).
+`brief_view_frame` (dat00/70DCC), `ai_loiter_at` (dat00/38640), `brief_path_step` (dat00/70DCC), `sys_init_files` (main/boot).
 
 ## <a id="entry-move"></a>An argument copied to another register at entry
 
@@ -405,7 +405,7 @@ retail's order. An early local pointer to a stack pair (`q = v;` right after
 the stores, `f(q, q + 4, ..)` at the call) made the address computed early and
 moved three loads one register up (`hud_draw_seeker`).
 
-**Examples.** `func_80069B54` (dat00/51B54), `cdld_request_count` (dat00/4FDA8), `hud_draw_seeker` (dat00/2A064).
+**Examples.** `func_80069B54` (dat00/demo_main), `cdld_request_count` (dat00/cd_loader), `hud_draw_seeker` (dat00/2A064).
 
 ## <a id="switch"></a>Switch lowering
 
@@ -466,8 +466,8 @@ value it gives plain `beq` tests.
 - A sparse switch over a large value (`unpack_packet`'s TMD primitive word)
   gets GCC's balanced compare tree from the case values alone.
 
-**Examples.** `keycfg_axis_action` (dat00/5BD60), `ai_attack_pass` (dat00/38640), `title_screen_update` (dat00/588E8),
-`cdld_request_count` (dat01/1CA4), `death_spin_drop` (dat00/38640), `death_blast_scatter` (dat00/38640), `unpack_packet`.
+**Examples.** `keycfg_axis_action` (dat00/keycfg), `ai_attack_pass` (dat00/38640), `title_screen_update` (dat00/title_screens),
+`cdld_request_count` (dat01/cd_loader), `death_spin_drop` (dat00/38640), `death_blast_scatter` (dat00/38640), `unpack_packet`.
 
 ## <a id="call-args"></a>A memory argument is loaded after the stack arguments are stored
 
@@ -499,7 +499,7 @@ and let loop.c reduce the conditionally incremented index. A flag declared
 without an initialiser can still show `li s0,1`: that is the switch's compare
 constant (`ai_engage`).
 
-**Examples.** `mnv_op6` (dat00/38640), `filetab_read` (dat00/4FDA8), `ai_engage` (dat00/38640).
+**Examples.** `mnv_op6` (dat00/38640), `filetab_read` (dat00/cd_loader), `ai_engage` (dat00/38640).
 
 ## <a id="control-flow"></a>Conditions and branch layout
 
@@ -551,7 +551,7 @@ q->f38 = i * 2;` and `q->f3C = q->f44 = -i;` gave a last block's store order.
 `b->h[i] = a->h[i] = r` for a store order after a `short r = v` copy;
 `b->f |= a->f; a->f = b->f;` for the `or` in `b`'s register.
 
-**Examples.** `msel_data_layout` (dat00/6B530), `rank_grid_label` (dat00/70DCC), `flt_init_light` (dat00/3F24),
+**Examples.** `msel_data_layout` (dat00/menu_select), `rank_grid_label` (dat00/70DCC), `flt_init_light` (dat00/flt_main),
 `fx_spawn_debris` (dat00/19078), `save_sys_merge` (dat00/62720).
 
 ## <a id="bitfields"></a>Bitfields
@@ -612,8 +612,8 @@ and tag in each other's registers had the link written by hand
 (`tag = (tag & 0xFF000000) | (ot[3] & 0xFFFFFF)`, an `ot` local); the SDK
 `addPrim(OT + 3, poly)` in both places matched (`msel_draw_route`).
 
-**Examples.** `title_draw` (dat00/55B4C), `title_wipe_open` (dat00/588E8), `hgr_draw_floor` (dat00/70DCC),
-`menu_title_draw` (dat00/6991C), `map_subdiv_tri` (dat00/3F24), `font_put_kana_alt` (dat00/497F0), `obj_draw_exhaust` (dat00/3F24).
+**Examples.** `title_draw` (dat00/title_main), `title_wipe_open` (dat00/title_screens), `hgr_draw_floor` (dat00/70DCC),
+`menu_title_draw` (dat00/6991C), `map_subdiv_tri` (dat00/flt_main), `font_put_kana_alt` (dat00/497F0), `obj_draw_exhaust` (dat00/flt_main).
 
 ## <a id="copies"></a>Struct copies and block copies
 
@@ -623,12 +623,12 @@ pairs and a final byte.
 **Change it.** Four words copied with all loads before the stores are a struct
 assignment (`*(struct W *)&A->f134 = *(struct W *)r`), not four element
 assignments (`ai_fly_to_obj`). Copy a 16-byte vector as a struct (`*(VECTOR *)dst
-= *(VECTOR *)src`) for the four-register run. `Four m0 = D_80018874[0];` gives the
+= *(VECTOR *)src`) for the four-register run. `Four m0 = vtol_exhaust_ofs_0[0];` gives the
 four `lw`/`sw` pairs (retail's `lw .. lw .. lw .. sw` interleave). `V16 pos =
 *(V16 *)&p->vx;` gives four `lw`/`sw` pairs, then `pos.w[i] += ...` read back
 from the stack (`death_blowup`). A 0x40-byte copy loop followed by an unrolled
-0x20-byte copy from the next symbol is two objects (`V16x4 a = D_8001869C; V16x2
-b = D_800186DC;`); one 0x60 struct copies in a single 16-byte loop. A local
+0x20-byte copy from the next symbol is two objects (`V16x4 a = chain_blast_points_0; V16x2
+b = chain_blast_points_1;`); one 0x60 struct copies in a single 16-byte loop. A local
 array initialised from a string, `char name[21] = "..."`, compiles to a literal
 plus a block copy (`lwl`/`lwr` pairs and a final byte); the same copy from a
 named object matches before the slice is the file's own. `*(Four *)&t->v0 =
@@ -694,15 +694,15 @@ copy has its own locals and its own returns.
   0x27FF)` in `SetDrawTPage`. With `if`/`else` and temporaries cross-jumping
   merges the final `or`, one word short.
 
-**Examples.** `ai_takeoff` (dat00/38640), `vec_bearing` (dat00/3296C), `ai_surface_update` (dat00/3296C), `plr_throttle` (dat00/13970),
-`ai_script_step` (dat00/46A68), `cdq_sort` (dat01/2FDC), `cdvol_fade` (dat01/1CA4), `mmdl_draw_gt3` (dat00/70DCC),
+**Examples.** `ai_takeoff` (dat00/38640), `vec_bearing` (dat00/3296C), `ai_surface_update` (dat00/3296C), `plr_throttle` (dat00/plr_flight),
+`ai_script_step` (dat00/46A68), `cdq_sort` (dat01/cd_queue), `cdvol_fade` (dat01/cd_loader), `mmdl_draw_gt3` (dat00/70DCC),
 `GetTPage`, `SetDrawTPage`.
 
 ## <a id="library-forms"></a>Small library and runtime forms
 
 - `strcpy` of a literal inlines as `__builtin_memcpy(dst, &named_string, n)`
   (`lhu`, or `lh` + `lb`).
-- libcd's command tables are one array reached as `D_801DD104[com + 64]`.
+- libcd's command tables are one array reached as `cd_com_ready_reset_tbl[com + 64]`.
 - `ratan2` needed its two sign flags initialised as `s2 = s1 = 0`.
 - A function that starts by calling the empty `__main` is `main`: GCC
   inserts that call into every `main`, so name it `main` and leave the call

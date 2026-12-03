@@ -46,8 +46,8 @@ the data islands inside the code. Their `INCLUDE_ASM` line carries a comment,
 named after splat's `hasm` segment type:
 
 ```c
-INCLUDE_ASM("asm/usa/main/nonmatchings/7C00", InitHeap); /* HASM: hand-written assembly */
-INCLUDE_ASM("asm/usa/main/nonmatchings/A014", func_801D78BC); /* HASM: data in the code, not a function */
+INCLUDE_ASM("asm/usa/main/nonmatchings/save_card", InitHeap); /* HASM: hand-written assembly */
+INCLUDE_ASM("asm/usa/main/nonmatchings/libgpu", func_801D78BC); /* HASM: data in the code, not a function */
 ```
 
 It changes nothing in the build. `tools/objdiff_report.py` counts these

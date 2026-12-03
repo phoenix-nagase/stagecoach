@@ -68,10 +68,10 @@ def shape(ins):
     """Opcode and operand shape with register numbers blanked."""
     return re.sub(r"\b(?:zero|at|v[01]|a[0-3]|t[0-9]|s[0-8]|k[01]|gp|sp|fp|ra)\b|\$\d+","R",
                   ins.replace(" [reloc: wrong address]",""))
-trycc.host_check(src)
+trycc.host_check(src, region)
 with tempfile.TemporaryDirectory() as tmp:
     j=lambda n: os.path.join(tmp,n)
-    trycc.run([os.path.join(trycc.TOOLCHAIN,"cpp"),"-lang-c","-undef","-D__GNUC__=2","-I"+REPO+"/include",src,j("t.i")])
+    trycc.run([os.path.join(trycc.TOOLCHAIN,"cpp"),"-lang-c","-undef","-D__GNUC__=2",trycc.region_def(region),"-I"+REPO+"/include",src,j("t.i")])
     trycc.run([os.path.join(trycc.TOOLCHAIN,"cc1"),"-quiet","-O2","-G"+G,j("t.i"),"-o",j("t.s")])
     subprocess.run(trycc.maspsx_cmd(G, bool(os.environ.get("EXPAND_DIV"))),stdin=open(j("t.s")),stdout=open(j("t.masm"),"w"),check=True)
     trycc.run(trycc.AS_CMD+["-o",j("t.o"),j("t.masm")])

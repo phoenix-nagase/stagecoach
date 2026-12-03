@@ -24,6 +24,11 @@ class BootName(unittest.TestCase):
     def test_missing(self):
         self.assertIsNone(extract.boot_name(b"TCB = 4\nEVENT = 10\n"))
 
+    def test_japan_revisions(self):
+        self.assertEqual(extract.region_of("SLPS_008.30", "1997042512000000\0"), "jpn")
+        self.assertEqual(extract.region_of("SLPS_008.30", "1997071003010000\0"), "jpn1")
+        self.assertEqual(extract.region_of("SLUS_004.04", None), "usa")
+
     def test_every_region_named(self):
         self.assertEqual(sorted(extract.REGIONS.values()), ["eur", "fra", "ger", "jpn", "usa"])
 

@@ -70,7 +70,7 @@ variables are declared, write the candidate as a template with role
 placeholders and compile every assignment: set partitions of five or six roles
 are 50 to 200 compiles, a few minutes with six running at once. One sweep
 settled what eight hand edits had not. The same works for: every subset of the
-names two similar blocks share (`func_80065CFC`); the 24 declaration orders of a
+names two similar blocks share (`disp_slot_set_envs`); the 24 declaration orders of a
 macro's locals (`plr_steer_3axis`); statement positions of a few global stores
 (a permutation search over five statements); store orders, found by simulating
 sched's backward list schedule in a twenty-line script (`boot_init_prims`).

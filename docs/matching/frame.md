@@ -51,7 +51,7 @@ In `sndtest_draw` (dat00/62720, parked) the build had three such slots
 allocated after the spilled user variables (by pseudo number), so they also
 move a spilled local's offset.
 
-**Examples.** `brief_map_draw` (dat00/70DCC), `font_printf` (dat00/47220), `keycfg_draw_label` (dat00/5BD60), `sndtest_draw` (dat00/62720, parked).
+**Examples.** `brief_map_draw` (dat00/70DCC), `font_printf` (dat00/47220), `keycfg_draw_label` (dat00/keycfg), `sndtest_draw` (dat00/62720, parked).
 
 ## <a id="dead-pseudo"></a>Dead pseudos that still get slots
 
@@ -65,7 +65,7 @@ use, `char buf[8]` sized to the real buffer absorbed a dead sign-extension
 (`dmgcost_frame`). Dropping a `t = G` local also removed 16 extra frame bytes
 (`keycfg_draw_pad3`).
 
-**Examples.** `death_blast_column` (dat00/38640), `dmgcost_frame` (dat00/70DCC), `keycfg_draw_pad3` (dat00/5BD60).
+**Examples.** `death_blast_column` (dat00/38640), `dmgcost_frame` (dat00/70DCC), `keycfg_draw_pad3` (dat00/keycfg).
 
 ## <a id="unused-locals"></a>Unused locals and padding
 
@@ -74,7 +74,7 @@ use, `char buf[8]` sized to the real buffer absorbed a dead sign-extension
 **Why.** This compiler still allocates an unused local array (and a struct
 or `volatile` local). An unused plain scalar takes neither a slot nor a
 register: 49 such locals tagged `FAKE(pad)` were deleted with the build still
-byte-identical, among them the two leaf functions in 7C00.c whose 8-byte frame
+byte-identical, among them the two leaf functions in save_card.c whose 8-byte frame
 comes out by itself.
 
 **Change it.** Declare the local that makes the frame, tagged `FAKE(pad)`
@@ -96,7 +96,7 @@ function's frame adjustment in mid-function (`addiu sp,-8` before a loop, `+8`
 at its exit) is an 8-byte frame whose `addiu` the scheduler moved down; an
 unused `int pad[2]` gives 16, not 8 (`sup_order_layout`).
 
-**Examples.** `disp_present` (main/3610), `ai_fly_to_obj` (dat00/38640), `sup_order_layout` (dat00/70DCC).
+**Examples.** `disp_present` (main/boot), `ai_fly_to_obj` (dat00/38640), `sup_order_layout` (dat00/70DCC).
 
 ## <a id="slot-order"></a>Which local goes where
 
@@ -113,7 +113,7 @@ the others up by its size (`StCdInterrupt`'s status shorts at 0x22, 0x24). A
 local array initialised with addresses is built in a stack temporary, and a
 later block-local takes the temporary's slot.
 
-**Examples.** `fog_clut_fade` (dat00/4BCA0), `func_8007E144` (dat00/62720), `StCdInterrupt` (dat01/A7A4).
+**Examples.** `fog_clut_fade` (dat00/4BCA0), `menu_link_parts_by_ids` (dat00/62720), `StCdInterrupt` (dat01/libcd).
 
 ## <a id="spills"></a>Spill slots follow pseudo order
 
@@ -143,7 +143,7 @@ changes which values are spilled (`boot_init_prims`).
 the argument registers of an earlier call and puts four spilled pseudos in the
 opposite slot order ([unsolved.md](unsolved.md#global-alloc)).
 
-**Examples.** `flt_init_player` (dat00/3F24, still assembly), `acsel_draw_gauges` (dat00/70DCC, still assembly), `boot_init_prims` (main/3610).
+**Examples.** `flt_init_player` (dat00/flt_main, still assembly), `acsel_draw_gauges` (dat00/70DCC, still assembly), `boot_init_prims` (main/boot).
 
 ## <a id="spill-regs"></a>Reload's spill registers
 

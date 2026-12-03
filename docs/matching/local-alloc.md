@@ -166,7 +166,7 @@ takes the last free register (`a3` in `flt_init_slots`, where three separate
 values up a register). A draft with one address temporary per record in `v1`
 where retail has them all in a late register is this.
 
-**Examples.** `hud_init_map` (dat00/228B0), `ai_vertical_launch_step` (dat00/38640), `plr_orbit_view` (dat00/13970),
+**Examples.** `hud_init_map` (dat00/hud_draw), `ai_vertical_launch_step` (dat00/38640), `plr_orbit_view` (dat00/plr_flight),
 `viewer_draw_model` (dat00/62720, still assembly), `msel_choice_boxes_init` (dat00/70DCC, parked).
 
 ## <a id="one-per-role"></a>One variable per role keeps values block-local
@@ -202,7 +202,7 @@ every local. A fresh single-set variable per use is a local and takes
   variable from the 0x21 one.
 - Two similar blocks sharing locals: give the second block its own copies of
   some of them. Splitting only `w` and `h` moved `x1` to retail's register
-  and fixed the s-register order (`func_80065CFC`); a script that tries every
+  and fixed the s-register order (`disp_slot_set_envs`); a script that tries every
   subset of the shared names finds this quickly.
 - A nested block reusing the enclosing block's temporaries makes them live
   across the inner block's pointer and pushes that pointer up a register;
@@ -228,8 +228,8 @@ The opposite direction, sharing to make something global, is in
 
 **Examples.** `sup_choice_layout` (dat00/70DCC), `msel_tabs_init` (dat00/6991C), `font_kanji_glyph16` (dat00/4BCA0, here the
 reverse: one `p` for eight pixel blocks, 32 refs, outranked `src`, where a
-`p` per block did not), `save_apply_settings` (dat00/5AF00), `title_init_state` (dat00/55B4C), `dbg_info_camera` (dat00/4E5E0),
-`mdl_draw_lit_quads` (dat00/3F24), `map_draw_rows_high` (dat00/3F24).
+`p` per block did not), `save_apply_settings` (dat00/5AF00), `title_init_state` (dat00/title_main), `dbg_info_camera` (dat00/debug_menu),
+`mdl_draw_lit_quads` (dat00/flt_main), `map_draw_rows_high` (dat00/flt_main).
 
 ## <a id="reuse-to-globalise"></a>Reuse a variable to make a temporary global
 
@@ -262,7 +262,7 @@ address cannot be tied to the result, the mask can, which also gives the mask
 two more refs and puts it before the OT pointer (`hud_draw_range_bar`, 164 words to
 0 with that one variable).
 
-**Examples.** `map_ground_height` (dat00/3F24), `hud_init_state` (dat00/1CEC8), `save_init` (dat00/62720), `hud_draw_range_bar` (dat00/228B0).
+**Examples.** `map_ground_height` (dat00/flt_main), `hud_init_state` (dat00/1CEC8), `save_init` (dat00/62720), `hud_draw_range_bar` (dat00/hud_draw).
 
 ## <a id="ties"></a>Ties: dying constants and user variables
 
@@ -307,7 +307,7 @@ order does not show the source order.
 stores per entry, or with `x + 14` and `y + 0x16` temporaries the stores
 `x1, y2, x3, y3`.
 
-**Examples.** `hud_init_prims` (dat00/228B0), `menu_draw_button` (dat00/68428).
+**Examples.** `hud_init_prims` (dat00/hud_draw), `menu_draw_button` (dat00/menu_widgets).
 
 ## <a id="preference"></a>Register preferences from copies
 
@@ -327,7 +327,7 @@ t = (t & 0x7F) + ((t & 0xFFF80) << 1); f(0x18, t + 0x2100);` gave retail's
 `sra a1,t4,3` (t in `a1`, the argument), where the whole expression as the
 argument left `t` in `v1` (`acsel_draw`).
 
-**Examples.** `snd_play_at` (dat00/3F24, parked: the `d = vol - t` preference is what is
+**Examples.** `snd_play_at` (dat00/flt_main, parked: the `d = vol - t` preference is what is
 left).
 
 ## <a id="short-draft"></a>One instruction short: two values coalesced

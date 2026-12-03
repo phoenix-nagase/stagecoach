@@ -135,7 +135,7 @@ build left `li` for the assembler; the shim's own expansion chooses `ori`.
 ## The small-data threshold
 
 Only some translation units use `$gp`-relative addressing (the boot module's
-`5AF4` and `6E80`, their twins in dat01 and dat00's game units), so the
+`cd_loader` and `cd_queue`, their twins in dat01 and dat00's game units), so the
 threshold is set per file: `-G8` for those, `-G0` everywhere else. Three
 things had to line up.
 
@@ -217,7 +217,7 @@ it link:
   and the verify would show it.
 - `--max-comm-alignment=4`: maspsx aligns a `.comm` to its size rounded up to a
   power of two, and ld warns that the split data's word-aligned definition of
-  an 8-byte common is less aligned (17 warnings, all from `3F24.c`). Nothing is
+  an 8-byte common is less aligned (17 warnings, all from `flt_main.c`). Nothing is
   allocated, so the cap changes no byte.
 
 The rest of what ASPSX 2.34 did, as maspsx and GNU as at `-G0` produce it:
@@ -232,14 +232,14 @@ The rest of what ASPSX 2.34 did, as maspsx and GNU as at `-G0` produce it:
   symbol's size.
 
 **One gap in maspsx.** When the instruction before an indexed access loads the
-index register, as in `lbu $2,%gp_rel(D_800B7CD8)($gp)` then
+index register, as in `lbu $2,%gp_rel(msel_choice)($gp)` then
 `lbu $4,D_800B83E8($2)`, maspsx counts the indexed access as a `$gp` one if
 the symbol is small data of the file (what GNU as at `-G8` would make of it,
 `addu $at,$2,$gp`), and puts a `nop` between. Its own expansion starts with
 `lui $at`, which does not read the index, and retail has no `nop`. Three
 places in dat00 have the pattern, all indexing `D_800B83E8`:
 `msel_init` (`6991C.c`, where it is `extern`), `msel_mission_init`
-(`6B530.c`) and `msel_map_frame` (`70DCC.c`). The last two units hold it as a
+(`menu_select.c`) and `msel_map_frame` (`70DCC.c`). The last two units hold it as a
 common, so there the indexed view is declared under the label
 `D_800B83E8+0` (an `ALIAS`), which maspsx does not take for the common and
 which assembles to the same `lui`/`%lo` pair.
@@ -281,7 +281,7 @@ So a pair of words where the first is reached through `$gp` and the second with
 That pair fits ASPSX's rule: `$gp` only for a symbol it has seen as small data
 in the same file. `demo_init` sets both, so its file is the likely owner,
 with `int D_800B8104;` (a `.comm`); `demo_draw` saw only an `extern`.
-Either the two functions were in different files, so `51B54` is more than one
+Either the two functions were in different files, so `demo_main` is more than one
 unit with a boundary between `0x8006A290` and `0x8006B6B0`, or the definition
 came between them in one file and the original toolchain emitted functions in
 source order (one pass, no `.comm` yet at `demo_draw`). The second reading
@@ -295,10 +295,10 @@ different files, with the boundary at `0x8006B3CC`, `0x8006B5FC` or
 neither variable (each reaches `demo_text_count` and `D_800B84E0` through `$gp` and
 `demo_texts` through `lui` as any `-G 8` unit does), so the evidence allows
 all three, and the latest, `0x8006B6B0`, is taken. The unit is split there:
-`51B54.c` ends at `0x8006B6B0` and `536B0.c` (file offset `0x536B0`) starts
+`demo_main.c` ends at `0x8006B6B0` and `536B0.c` (file offset `0x536B0`) starts
 with `demo_init`. The read-only data (`0x800190D0`-`0x800191C4`, the jump
 tables of `demo_init_objects` and later) is all after the boundary, so `536B0` owns
-it and `51B54` owns none; neither has data or `.bss` of its own. The two
+it and `demo_main` owns none; neither has data or `.bss` of its own. The two
 variables are `extern` in `dat00/variables.h` and common in `536B0.c`. If a
 later match shows one of the two moved functions needs the other side, move
 the line in `config/usa/dat00.yaml` and the functions with it.

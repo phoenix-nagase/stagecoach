@@ -26,7 +26,7 @@ Tiers, best first:
     tools/twins.py dat01 --runs           # runs of twins of converted C
     tools/twins.py dat01 --map            # source -> target address map
     tools/twins.py dat01 --write-names    # names and pins, symbol_addrs.dat01.txt
-    tools/twins.py dat01 --transplant src/dat01/5CDC.c   # stubs -> source C
+    tools/twins.py dat01 --transplant src/dat01/libgpu.c   # stubs -> source C
     tools/twins.py dat00 --source dat01   # any pair of programs
 
 --transplant into a program with shared headers (include/<program>/, as dat00

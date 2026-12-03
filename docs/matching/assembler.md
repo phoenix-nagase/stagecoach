@@ -37,7 +37,7 @@ False for an indexed access of a small `.extern`; with commons and maspsx
 unmodified the label does the same job (`docs/toolchain.md`, "Small data and
 $gp").
 
-**Examples.** `msel_mission_init` (dat00/6B530), `msel_map_frame` (dat00/70DCC).
+**Examples.** `msel_mission_init` (dat00/menu_select), `msel_map_frame` (dat00/70DCC).
 
 ## <a id="divide"></a>The divide check: `EXPAND_DIV`
 
@@ -47,9 +47,9 @@ reverse).
 **Why.** The check is emitted per unit by the assembler's expansion of `div`.
 
 **Change it.** A unit whose code has `break 7` after a divide goes in
-`EXPAND_DIV` in the Makefile (`_spu_FsetRXXa`'s units `10818.c`, dat00
-`8D8F0.c`, dat01 `A7A4.c`; dat00 `91E38.c` for `_spu_pitch2note`; dat00
-`86F48.c` for `ratan2`), and then no other C in it may divide without the
+`EXPAND_DIV` in the Makefile (`_spu_FsetRXXa`'s units `libcd.c`, dat00
+`libcd.c`, dat01 `libcd.c`; dat00 `libspu_voice.c` for `_spu_pitch2note`; dat00
+`libgpu.c` for `ratan2`), and then no other C in it may divide without the
 check. Test with `trycc.py --expand-div` (and `EXPAND_DIV=1` for
 `asmdiff.py`). Still assembly with `break`: main `func_801DC7B4`, dat00
 `func_800AA718`, `func_800A48C4`, `func_800A93DC`, dat01 `func_8016F2EC`.

@@ -144,11 +144,16 @@ HOST_CHECK = ["clang", "--target=mipsel-unknown-none-elf", "-std=gnu89", "-fsynt
               "-Werror=int-conversion"]
 
 
-def host_check(source):
+def region_def(region):
+    """The release macro the Makefile defines (REGION_DEF): REGION_USA, ..."""
+    return "-DREGION_" + region.upper()
+
+
+def host_check(source, region="usa"):
     """cc1 crashes rather than reporting an undeclared name or a conflicting
     declaration; the host compiler says what is wrong. Errors stop the tool;
     an implicit function declaration is printed as a warning and goes on."""
-    r = subprocess.run(HOST_CHECK + ["-I" + os.path.join(REPO, "include"), source],
+    r = subprocess.run(HOST_CHECK + [region_def(region), "-I" + os.path.join(REPO, "include"), source],
                        capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         sys.stderr.write(r.stdout + r.stderr)
@@ -473,12 +478,14 @@ def main():
     if len(want) != args.size:
         sys.exit(f"0x{addr:08X}+{args.size} runs past the end of the image")
 
-    host_check(args.source)
+    host_check(args.source, args.region)
 
     with tempfile.TemporaryDirectory() as tmp:
         j = lambda n: os.path.join(tmp, n)
+        # The release's macro, as the Makefile's REGION_DEF: a candidate for
+        # France reads USA_FRG(...) and FRG_CAPTION as France's build does.
         run([os.path.join(toolchain, "cpp"), "-lang-c", "-undef", "-D__GNUC__=2",
-             "-I" + os.path.join(REPO, "include"), args.source, j("t.i")])
+             region_def(args.region), "-I" + os.path.join(REPO, "include"), args.source, j("t.i")])
         run([os.path.join(toolchain, "cc1"), "-quiet", "-O" + args.O,
              "-G" + args.G, j("t.i"), "-o", j("t.s")])
         with open(j("t.masm"), "w") as out:

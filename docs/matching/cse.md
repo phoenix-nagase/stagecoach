@@ -34,7 +34,7 @@ afresh in the second arm. Retail's `la v0,&m[4]; addiu a0,v0,-8` for the
 `SetColorMatrix` argument, with `m[0]`, `m[3]`, `m[6]` stores absolute, was
 the colour column stored in both arms of an `if` and the zero entries as one
 chained assignment after the join (`m[4] = m[5] = m[1] = m[2] = 0`). In the
-3F24 GTE face loops an address computed before `gte_ldsxy3` was reused at the
+flt_main GTE face loops an address computed before `gte_ldsxy3` was reused at the
 late prim stores through a skip-block max; `if (Z0 > Z1) m = Z0; else m =
 Z1;` with each `Z` the memory read written out (`*(short *)(w + i0 * 2 +
 0x278)`) is not converted by jump before cse (the arms are loads with
@@ -53,10 +53,10 @@ follow into it, and cross-jumping merges the three calls into one
 
 Reorg then gives `bnez; move m,z0 (slot); move m,z1` for that max; the skip form ties `m` to a load register instead.
 
-**Examples.** `flt_init_light` (dat00/3F24), `pad_set_act` (dat00/46A68), `mdl_draw_ft3` (dat00/3F24),
-`mdl_draw_ft4` (dat00/3F24), `mdl_draw_gt3` (dat00/3F24), `mdl_draw_gt4` (dat00/3F24), `mdl_draw_lit_gt3` (dat00/3F24, all
+**Examples.** `flt_init_light` (dat00/flt_main), `pad_set_act` (dat00/46A68), `mdl_draw_ft3` (dat00/flt_main),
+`mdl_draw_ft4` (dat00/flt_main), `mdl_draw_gt3` (dat00/flt_main), `mdl_draw_gt4` (dat00/flt_main), `mdl_draw_lit_gt3` (dat00/flt_main, all
 recomputing `w + i*4` before later stores; frame 24 to 32 against retail's 8
-until then), `flt_draw` (dat00/3F24).
+until then), `flt_draw` (dat00/flt_main).
 
 ## <a id="cse2-loop-notes"></a>cse2 ignores loop notes
 
@@ -77,7 +77,7 @@ were the global re-read inside the loop (`i < viewer_model_count`,
 keeps the label, and reorg turns it back into retail's `beqz L; srl (delay);
 move; srl`. After a phony loop reach the next record through its own symbol.
 
-**Examples.** `mmdl_draw_dark_ft3` (dat00/70DCC), `shop_open` (dat00/6B530), `brief_path_frame` (dat00/70DCC),
+**Examples.** `mmdl_draw_dark_ft3` (dat00/70DCC), `shop_open` (dat00/menu_select), `brief_path_frame` (dat00/70DCC),
 `viewer_load` (dat00/62720).
 
 ## <a id="related-values"></a>Related values and the second cse pass
@@ -94,8 +94,8 @@ symbol+offset by the cse after loop.
 `handlers[i]`) for trapIntr's walk, one struct for CDREAD.OBJ's variables
 (`cb_read`), `(&flag)[0]` for `_exeque`'s pending flag, the separate symbol of
 a packet's tail for `_clr`'s terminator; `MoveImage` stores three words of a
-five-word packet and passes its start, and `D_801DCEB8[0..2]` with
-`D_801DCEB8 - 2` as the argument (splat labels the first stored word)
+five-word packet and passes its start, and `gpu_move_packet_args[0..2]` with
+`gpu_move_packet_args - 2` as the argument (splat labels the first stored word)
 reproduces retail's one base register. Write every access as an offset from
 one symbol (`(int *)((char *)&D_800BC5A0 + 0x2C)`); separate symbols gave
 three `la`s and a different size. Conversely `((int *)acsel_path_eye)[i - 6]` for
@@ -156,7 +156,7 @@ base kept in a saved register for the offset-0 store only is one block-scoped
 `+ 25`, `+ 43`) is kept in `s0` by cse, and *making* it a pointer variable let
 cse fold `p[4]` back to `lui at`.
 
-**Examples.** `plr_m21_accomplished` (dat00/19078), `sys_init_data_block` (dat00/497F0), `menu_draw_confirm` (dat00/6B530),
+**Examples.** `plr_m21_accomplished` (dat00/19078), `sys_init_data_block` (dat00/497F0), `menu_draw_confirm` (dat00/menu_select),
 `msel_grid_init` (dat00/70DCC).
 
 ## <a id="constant-address-pseudo"></a>Constant addresses go through a pseudo first
@@ -202,8 +202,8 @@ literal addresses).
 
 Scratchpad save, call, restore with absolute addresses: writing every scratchpad word as `*(int *)0x1F800004` (no pointer variables) is enough for `mmdl_render_ft`, `mmdl_render_f` and `mmdl_render_dark` (the `mmdl_render_gt` shape with a callee in the middle): cse makes the `lui/ori` constants of the nine highest-priority words saved-register pseudos and spills the rest, as retail does; the two words with a zero low half (`0x1F800000`, `0x1F80001C`) stay inline. What made the spill reload temporary `a2` instead of `a1` was the callee taking the argument: `mmdl_draw_ft(arg)` with no setup in between keeps `a0` live from entry (a function whose callee takes `(a, b, c)` passes all three through). An unused parameter gives the wrong temporary, and pointer variables the wrong saved order. `gte_stsxy3c(&s[0x100 / 4])` made a later `s[0x100 / 4]` read reuse the address register (`lw v0,0(a0)`); `(void *)0x1F800100` did not.
 
-**Examples.** `plr_m21_accomplished` (dat00/19078), `flt_update` (dat00/13970), `map_mark_line_x` (dat00/3F24),
-`map_mark_line` (dat00/3F24), `obj_draw_all` (dat00/3F24), `title_init_slots` (dat00/55B4C).
+**Examples.** `plr_m21_accomplished` (dat00/19078), `flt_update` (dat00/plr_flight), `map_mark_line_x` (dat00/flt_main),
+`map_mark_line` (dat00/flt_main), `obj_draw_all` (dat00/flt_main), `title_init_slots` (dat00/title_main).
 
 ## <a id="copy-swap"></a>cse swaps a parameter copy with the next copy
 
@@ -258,7 +258,7 @@ build compared with `k`'s register where retail kept the switch value;
 literal constants in every case (no `k`) gave retail's registers, cse carrying
 each constant register across the small `if`s by itself.
 
-**Examples.** `tgt_rank_candidate` (dat00/30230), `pause_draw_toggle` (dat00/3F24),
+**Examples.** `tgt_rank_candidate` (dat00/ai_air), `pause_draw_toggle` (dat00/flt_main),
 `hud_update_targets` (dat00/2A064).
 
 ## <a id="keep-value"></a>Keeping a value, or forcing a reload
@@ -338,7 +338,7 @@ address with a struct copy and each arm gets `move a0,a2`.
 
 Addresses as `global + constant` at each call: `demo_init_gfx` matched once `SetDefDispEnv` took `D_800BC250 + 0x18` and `D_800BC250` (as the converted `menu_init_gfx` writes them) and the loop pointer started from `D_800BC250` in the `for` header; a stepped `p -= 0x18` moved the counter init and the decrement. A block-local offset (`int o = E14 * 0x28 + 0x38`) used for two prims stops cse folding `(g + 0xCC) + o` into `g + (E14 * 0x28 + 0x104)`.
 
-**Examples.** `hud_init_map` (dat00/228B0), `ai_fire_mounted_gun` (dat00/41B2C, parked), `death_spiral` (dat00/38640).
+**Examples.** `hud_init_map` (dat00/hud_draw), `ai_fire_mounted_gun` (dat00/tgt, parked), `death_spiral` (dat00/38640).
 
 ## <a id="combine-zext"></a>combine drops a zero-extend when the other operand is narrow
 
@@ -383,7 +383,7 @@ cannot merge the shifts into the one before them.
 16;`. The second set of `t` invalidates the `ashiftrt` entry that names the
 old `t`, so the sign shift stays on `t` and combine merges the shifts.
 
-**Examples.** `hud_draw_main` (dat00/228B0, draft): `t5 = pv / 512 << 16;
+**Examples.** `hud_draw_main` (dat00/hud_draw, draft): `t5 = pv / 512 << 16;
 t5 >>= 16;` before `t5 / 34`.
 
 ## <a id="combine-arg"></a>combine folds a copy into a call argument or a use
@@ -405,4 +405,4 @@ block-local `int m = 0x480;` with `x * m`. When combine deletes the insn that
 held a REG_DEAD note, it can leave a `(use (reg N))` that costs a frame slot
 ([frame.md](frame.md#use-reg)).
 
-**Examples.** `acsel_init` (dat00/70DCC, parked), `cdvol_set` (dat00/4FDA8), `flt_init` (dat00/3F24).
+**Examples.** `acsel_init` (dat00/70DCC, parked), `cdvol_set` (dat00/cd_loader), `flt_init` (dat00/flt_main).

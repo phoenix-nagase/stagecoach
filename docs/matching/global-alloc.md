@@ -44,7 +44,7 @@ references that later passes delete (phony loops, dead reads): changing the
 declaration order or moving assignments will not fix it. In `death_roll`
 declaration order made no difference.
 
-**Examples.** `mmdl_draw_f4` (dat00/70DCC), `hud_draw_gauges` (dat00/2A064), `save_menu_run` (dat00/6B530).
+**Examples.** `mmdl_draw_f4` (dat00/70DCC), `hud_draw_gauges` (dat00/2A064), `save_menu_run` (dat00/menu_select).
 
 ## <a id="more-refs"></a>More references
 
@@ -171,9 +171,9 @@ another (`obj_draw_all`), but the listing shows at once what it did.
   temporary set after that call: the add stays there and `y` ranks above the
   loop counter as in retail (`rec_times_frame`: 45 words to a match).
 
-**Examples.** `mnv_bank_turn` (dat00/38640), `save_menu_run` (dat00/6B530), `vec_angles_to` (dat00/3296C),
-`func_8006E7A0` (dat00/55B4C), `menu_wipe_init` (dat00/70DCC), `ai_scripted_step` (dat00/30230), `ai_follow_obj` (dat00/38640),
-`font_printf` (dat00/47220), `mmdl_draw_ft` (dat00/70DCC), `mnv_op9` (dat00/38640), `map_draw_rows` (dat00/3F24), `rec_log_layout` (dat00/6B530).
+**Examples.** `mnv_bank_turn` (dat00/38640), `save_menu_run` (dat00/menu_select), `vec_angles_to` (dat00/3296C),
+`func_8006E7A0` (dat00/title_main), `menu_wipe_init` (dat00/70DCC), `ai_scripted_step` (dat00/ai_air), `ai_follow_obj` (dat00/38640),
+`font_printf` (dat00/47220), `mmdl_draw_ft` (dat00/70DCC), `mnv_op9` (dat00/38640), `map_draw_rows` (dat00/flt_main), `rec_log_layout` (dat00/menu_select).
 
 ## <a id="life"></a>A shorter or longer life
 
@@ -208,7 +208,7 @@ having the counter first means the counter has a reference more.
 - One counter for both loops (14 refs) tied a pointer giv (7/9, 15555) and won
   on its lower number; writing the second loop's `i = 2` before the base load
   (`for (i = 2, b = a[1]; ...)`) lengthened its life by one insn (15000) and
-  gave the giv `v1` first (`func_8007E144`).
+  gave the giv `v1` first (`menu_link_parts_by_ids`).
 - A byte-offset biv took `fp` from the `0xFF000000` constant only once
   `xo = 0` sat in the `for` init: life 151 gives 927, above the constant's
   924; at life 152 it was 921 (`acsel_draw_gauges`).
@@ -270,7 +270,7 @@ gave `la s0` in the load-delay slot of the `bc[1]` load, three hundred
 instructions below the calls; cse folds `bc[1]` to the absolute address, so
 the loads do not show the pointer.
 
-**Examples.** `demo_draw` (dat00/51B54).
+**Examples.** `demo_draw` (dat00/demo_main).
 
 ## <a id="reuse"></a>One variable for several values
 
@@ -333,7 +333,7 @@ words to 0 with one statement moved).
 - A value computed and used in one block between calls is a local-alloc
   pseudo and takes `s0`/`s1` ahead of every global; retail's later `s`
   registers for it mean the source stored it in a variable used elsewhere.
-  `hud_draw_map` (dat00/228B0, parked): the blip centre as `n` (later the
+  `hud_draw_map` (dat00/hud_draw, parked): the blip centre as `n` (later the
   rotation count) and `a0` (the saved angle) moved `p` and the cosine to
   retail's `s2`/`s1`.
 - A register shared with a value that crosses a call is not always one
@@ -390,7 +390,7 @@ swapped:
 A local that holds two constants: `k = 0xD7D4; t = (vz >> 11) + k; ... k = 0x800; d2 = k - t;` puts the second constant in the first one's register, which a fresh local or a literal does not give (`plr_update_ground`). Reusing one `int` local for several values in turn puts them all in one register once a parameter's register is free (`mnv_seq_by_range`).
 
 **Examples.** `death_roll` (dat00/38640), `hud_draw_gauges` (dat00/2A064), `pad_read` (dat00/47220),
-`death_toss` (dat00/38640), `plr_speed_up` (dat00/13970), `mnv_loop` (dat00/38640), `hgr_draw_floor` (dat00/70DCC).
+`death_toss` (dat00/38640), `plr_speed_up` (dat00/plr_flight), `mnv_loop` (dat00/38640), `hgr_draw_floor` (dat00/70DCC).
 
 A short-lived value that sits in a register past free ones (`sll a2,s0,2;
 addiu a2,a2,3` with `v0` free) is the first life of a reused function-scope
@@ -416,7 +416,7 @@ reassigned (`a0 = ((a1 % 15) + 0x1F0) << 6`) while a copy carries the
 original. Against that, a parameter modified in place is loaded early, which
 gives wrong registers for stack arguments: copy it to a local.
 
-**Examples.** `pause_draw_toggle` (dat00/3F24), `hud_msg_draw_text` (dat00/1DF40), `title_draw_mission_pic` (dat00/5AF00).
+**Examples.** `pause_draw_toggle` (dat00/flt_main), `hud_msg_draw_text` (dat00/hud_msg), `title_draw_mission_pic` (dat00/5AF00).
 
 ## <a id="entry-live"></a>A pseudo live at entry avoids the argument registers
 
@@ -493,7 +493,7 @@ called with constants shows as: the constant where an immediate is valid
 v0,0x800` for `0x1000 - half`); an open-coded copy gives shifts for the
 multiply and division instead.
 
-**Examples.** `hud_phase_events` (dat00/1DF40), `shop_frame` (dat00/6B530).
+**Examples.** `hud_phase_events` (dat00/hud_msg), `shop_frame` (dat00/menu_select).
 
 ## <a id="reread-field"></a>A field read again into a variable after the expression that used it
 
@@ -518,7 +518,7 @@ afterwards (all `int`). A `short` variable makes the raw halfword the global
 instead (`lhu a1` kept), and puts a `short` operand first in a later sum
 (`addu v0,a1,t1` for `x0 + w`).
 
-**Examples.** `menu_box_draw_crosshair` (dat00/68428).
+**Examples.** `menu_box_draw_crosshair` (dat00/menu_widgets).
 
 A pseudo is kept out of a register that a lower-priority pseudo in conflict
 with it prefers, unless it prefers that register too (`prune_preferences`).

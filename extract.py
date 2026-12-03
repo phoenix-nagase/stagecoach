@@ -3,8 +3,9 @@
 
 Usage:  tools/extract.py [--region TAG] /path/to/"Ace Combat 2 (USA).bin"
 
-The region tag (usa, jpn, eur, fra, ger) follows from the boot file SYSTEM.CNF
-names; Japan's Rev 1 keeps the first release's name and needs --region jpn1.
+The region tag (usa, jpn, jpn1, eur, fra, ger) follows from the boot file
+SYSTEM.CNF names; Japan's Rev 1 keeps the first release's name and is told
+apart by the volume's date (--region overrides either).
 
 Writes disc/<region>/ with the boot executable, SYSTEM.CNF and the archive,
 then writes the two programs held in the archive (entries 0 and 1, both PS-X
@@ -25,7 +26,6 @@ import psxexe
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # Boot executable name -> short region tag used for paths and config.
-# Japan's Rev 1 keeps the name SLPS_008.30: extract it with --region jpn1.
 REGIONS = {
     "SLUS_004.04": "usa",
     "SLPS_008.30": "jpn",
@@ -33,6 +33,17 @@ REGIONS = {
     "SCES_009.01": "fra",
     "SCES_009.02": "ger",
 }
+
+# A revision that keeps its boot file name: (name, volume date) -> tag.
+# Japan's Rev 1 is dated 1997-07-10, the first release 1997-04-25.
+REVISIONS = {
+    ("SLPS_008.30", "19970710"): "jpn1",
+}
+
+
+def region_of(boot, created):
+    """The region tag of a disc by its boot file and volume creation date."""
+    return REVISIONS.get((boot, (created or "")[:8])) or REGIONS.get(boot)
 
 
 def boot_name(cnf):
@@ -70,7 +81,7 @@ def main():
         boot = boot_name(disc.read(*files["SYSTEM.CNF"]))
     if boot not in files:
         boot = next((n for n in files if n in REGIONS), None)
-    region = args.region or REGIONS.get(boot)
+    region = args.region or region_of(boot, info.get("created"))
     if not region:
         sys.exit(f"could not identify region; disc holds {sorted(files)}")
 

@@ -10,6 +10,7 @@ instructions differ; it does not fix a wrong type or a wrong structure.
     tools/permute.py dat00 func_80052498                 # drafts/func_80052498.c
     tools/permute.py dat00 func_80052498 -j 8 --time 1800
     tools/permute.py dat00 func_80052498 --draft my.c --prepare   # only build the directory
+    tools/permute.py dat00 sup_order_layout --region fra   # drafts/fra/sup_order_layout.dat00.c
     tools/permute.py --cc in.c out.o -G 8 [--expand-div]          # what compile.sh runs
 
 It builds build/permute/<program>/<func>/ with what the permuter reads:
@@ -23,6 +24,14 @@ to the draft by hand and confirm it with tools/trycc.py. A lower score that is
 not 0 is a lead, not a result: the permuter's rewrites are often artificial
 (a `new_var` pointer), and what they show is which value's lifetime or order
 the compiler is sensitive to.
+
+With --region the target is that release's split (asm/<region>), the draft
+defaults to drafts/<region>/<func>.<program>.c, the release's REGION_ macro is
+defined as the Makefile does, and the directory is
+build/permute/<region>/<program>/<func>/. A draft without #include lines (the
+release drafts hold the function alone) is compiled inside its unit's C:
+base.c is the unit after the preprocessor with every other function's body
+taken out, then the draft.
 
 tools/decomp-permuter is cloned by tools/get_toolchain.sh.
 """
@@ -82,21 +91,71 @@ def unit_flags(program, unit):
     return g, bool(m and rel in m.group(1).split())
 
 
+def unit_source(program, unit):
+    return os.path.join(REPO, "src", f"{unit}.c" if program == "main" else f"{program}/{unit}.c")
+
+
+def strip_bodies(text, keep):
+    """Preprocessed C with every function body but keep's replaced by ';'.
+    A body is a top-level '{' after ')'; an initialiser's '{' follows '='.
+    Braces inside string and character literals are skipped."""
+    out, last, depth, start, i, n = [], 0, 0, 0, 0, len(text)
+    decl = 0          # where the current top-level declaration began
+    while i < n:
+        c = text[i]
+        if c in "\"'":
+            i += 1
+            while i < n and text[i] != c:
+                i += 2 if text[i] == "\\" else 1
+        elif c == "{":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                head = text[decl:start]
+                m = re.search(r"(\w+)\s*\((?:[^()]|\([^()]*\))*\)\s*$", head)
+                if m and m.group(1) != keep:
+                    out.append(text[last:start].rstrip() + ";")
+                    last = i + 1
+                decl = i + 1
+        elif c == ";" and depth == 0:
+            decl = i + 1
+        i += 1
+    out.append(text[last:])
+    return "".join(out)
+
+
 def prepare(program, func, draft, region="usa"):
+    import trycc
     hits = glob.glob(os.path.join(REPO, "asm", region, program, "nonmatchings", "*", func + ".s"))
     if len(hits) != 1:
-        sys.exit(f"{func}: no split assembly in {program} (already in C, or run make split)")
+        sys.exit(f"{func}: no split assembly in {program} for {region} "
+                 "(already in C, or run make split)")
     unit = os.path.basename(os.path.dirname(hits[0]))
     g, expand_div = unit_flags(program, unit)
-    d = os.path.join(REPO, "build", "permute", program, func)
+    parts = ["build", "permute"] + ([] if region == "usa" else [region]) + [program, func]
+    d = os.path.join(REPO, *parts)
     for old in glob.glob(os.path.join(d, "output-*")):
         shutil.rmtree(old)
     os.makedirs(d, exist_ok=True)
 
-    # base.c: the draft as the compiler sees it, without line markers.
-    run([os.path.join(TOOLCHAIN, "cpp"), "-lang-c", "-undef", "-P", "-D__GNUC__=2",
-         "-DPERMUTER", "-I" + os.path.join(REPO, "include"), draft,
-         os.path.join(d, "base.c")])
+    # base.c: the draft as the compiler sees it, without line markers. A
+    # draft of the function alone is compiled inside its unit.
+    src = draft
+    whole = re.search(r"^\s*#\s*include\b", open(draft).read(), re.M)
+    if not whole:
+        src = os.path.join(d, "draft_in_unit.c")
+        with open(src, "w") as f:
+            f.write(open(unit_source(program, unit)).read() + "\n" + open(draft).read())
+    cpp = [os.path.join(TOOLCHAIN, "cpp"), "-lang-c", "-undef", "-P", "-D__GNUC__=2",
+           "-DPERMUTER", trycc.region_def(region), "-I" + os.path.join(REPO, "include")]
+    base = os.path.join(d, "base.c")
+    run(cpp + [src, base])
+    if not whole:
+        text = strip_bodies(open(base).read(), func)
+        open(base, "w").write(text)
 
     # target.o: the function's own assembly.
     tgt = os.path.join(d, "target.s")
@@ -131,7 +190,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("program", nargs="?")
     ap.add_argument("func", nargs="?")
-    ap.add_argument("--draft", help="C file holding the function (default drafts/<func>.c)")
+    ap.add_argument("--draft", help="C file holding the function (default drafts/<func>.c, "
+                    "or drafts/<region>/<func>.<program>.c with --region)")
+    ap.add_argument("--region", default="usa",
+                    help="release whose assembly is the target (default usa)")
     ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--time", type=int, default=900, help="seconds to search (default 900)")
     ap.add_argument("--prepare", action="store_true", help="build the directory, do not search")
@@ -146,11 +208,13 @@ def main():
         ap.error("program and function are required")
     if not os.path.isdir(PERMUTER):
         sys.exit("tools/decomp-permuter is missing; run tools/get_toolchain.sh")
+    if args.region != "usa" and not args.draft:
+        args.draft = os.path.join(REPO, "drafts", args.region, f"{args.func}.{args.program}.c")
     draft = args.draft or os.path.join(REPO, "drafts", args.func + ".c")
     if not os.path.exists(draft):
         alt = os.path.join(REPO, "drafts", f"{args.func}.{args.program}.c")
         draft = alt if os.path.exists(alt) else sys.exit(f"no draft at {draft}")
-    d, unit, g, expand_div = prepare(args.program, args.func, draft)
+    d, unit, g, expand_div = prepare(args.program, args.func, draft, args.region)
     print(f"{args.func}: unit {unit}, -G{g}{', --expand-div' if expand_div else ''}; "
           f"{os.path.relpath(d, REPO)}")
     if args.prepare:

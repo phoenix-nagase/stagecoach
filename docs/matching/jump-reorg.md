@@ -37,12 +37,12 @@ next insn it can (`beqz v0,exit; li v1,1; li v0,-1; sw v0,..; sb v1,..` where
 a `void` draft has `li v0,-1` in the slot and `li v1,1` before its `sb`,
 `sup_choice_frame`, draft).
 
-**Examples.** `keycfg_response_update` (dat00/5BD60), `title_ending_update` (dat00/588E8), `debrief_draw_amount` (dat00/70DCC),
-`SpuIsTransferCompleted` (dat00/8D8F0), `main` (dat00/47220, its exit test), `snd_set_volume` (dat00/497F0),
-`sys_load_pack` (dat00/536B0), `ai_pick_attack_state` (dat00/30230), `menu_box_step` (dat00/68428), `wpn_spawn_missile` (dat00/19078),
-`acsel_frame` (dat00/70DCC), `dbg_win_pick` (dat00/4BCA0), `plr_crash` (dat00/13970), `dbg_menu_update` (dat00/4E5E0),
-`obj_draw_lines` (dat00/3F24), `func_80065034` (dat00/4D034), `font_print` (dat00/497F0), `win_update` (dat00/68428),
-`keycfg_custom_enter` (dat00/5BD60), `death_pick_fall` (dat00/2FC60).
+**Examples.** `keycfg_response_update` (dat00/keycfg), `title_ending_update` (dat00/title_screens), `debrief_draw_amount` (dat00/70DCC),
+`SpuIsTransferCompleted` (dat00/libcd), `main` (dat00/47220, its exit test), `snd_set_volume` (dat00/497F0),
+`sys_load_pack` (dat00/536B0), `ai_pick_attack_state` (dat00/ai_air), `menu_box_step` (dat00/menu_widgets), `wpn_spawn_missile` (dat00/19078),
+`acsel_frame` (dat00/70DCC), `dbg_win_pick` (dat00/4BCA0), `plr_crash` (dat00/plr_flight), `dbg_menu_update` (dat00/debug_menu),
+`obj_draw_lines` (dat00/flt_main), `disp_init_slots` (dat00/disp_slots_init), `font_print` (dat00/497F0), `win_update` (dat00/menu_widgets),
+`keycfg_custom_enter` (dat00/keycfg), `death_pick_fall` (dat00/2FC60).
 
 ## <a id="what-moves"></a>What can go into a delay slot
 
@@ -73,8 +73,8 @@ tail); through a plain `unsigned char *` both copies went.
 *Earlier belief:* maspsx refuses to move a volatile store into a `jal` slot.
 The slot is filled by the compiler's reorg, which does the refusing.
 
-**Examples.** `viewer_load` (dat00/62720), `loadscr_init_prims` (dat00/536B0), `_exeque` (`D_801DCE10`
-clear), `tgt_rank_candidate` (dat00/30230).
+**Examples.** `viewer_load` (dat00/62720), `loadscr_init_prims` (dat00/536B0), `_exeque` (`gpu_env_drawsync_pending`
+clear), `tgt_rank_candidate` (dat00/ai_air).
 
 ## <a id="slot-source"></a>A delay-slot instruction names a source position
 
@@ -222,7 +222,7 @@ the arms and stored once leaves `beqz; nop; j store; li` for the first arm,
 and nesting the two outer tests adds four words (`sup_choice_frame`).
 
 **Examples.** `loadscr_load` (dat00/536B0, still assembly), `mnv_match_player_alt` (dat00/38640), `sup_choice_frame` (dat00/70DCC), `sup_draw_aircraft` (dat00/70DCC),
-`brief_menu_frame` (dat00/70DCC), `fmt_int_right` (dat00/6991C), `pad_set_act` (dat01/3D5C), `mnv_op8_step` (dat00/35F98).
+`brief_menu_frame` (dat00/70DCC), `fmt_int_right` (dat00/6991C), `pad_set_act` (dat01/pad), `mnv_op8_step` (dat00/mnv_steps).
 
 ## <a id="cross-jump"></a>Cross-jumping merges identical tails and keeps the later copy
 
@@ -359,7 +359,7 @@ same (a `goto` shares all of it and comes out smaller).
   into each arm of the preceding `if`/`else` (cross-jumped back into one tail)
   keeps `return 0` in its own block (`mnv_turn_by`).
 
-**Examples.** `dbg_info_stats` (dat00/4E5E0), `filetab_read` (dat01/1CA4), `pause_draw_toggle` (dat00/3F24),
+**Examples.** `dbg_info_stats` (dat00/debug_menu), `filetab_read` (dat01/cd_loader), `pause_draw_toggle` (dat00/flt_main),
 `debrief_draw_count` (dat00/70DCC), `title_draw_mission_pic` (dat00/5AF00), `ai_engage` (dat00/38640), `demo_init_light` (dat00/536B0).
 
 ## <a id="keep-apart"></a>Keeping two identical tails apart
@@ -381,7 +381,7 @@ Two arms that look identical in retail also stay apart when the label they
 both jump to was made by cross-jumping in the same pass: jump2 tries a jump
 against the code falling into its label (one matching insn is enough) and
 against the other jumps to that label only for labels that existed when the
-pass began. `hud_banner_draw` (dat00/1DF40): cases 0 and 3 keep their own `j =
+pass began. `hud_banner_draw` (dat00/hud_msg): cases 0 and 3 keep their own `j =
 age; if (j > 8) j = 8; c3 = j << 4;` because each arm of both cases ends in
 `c2 = c3; c1 = c3; c0 = c3;` written out (the merged tail's label is new);
 with those three stores once after case 3's `if`/`else` the label is the
@@ -432,8 +432,8 @@ goto ret; v0 = -1;` unless the fall-through block is a label; sched1 then lifts
   past `move v0,zero` is `return 1;`. `return 0;` in each case gives a `move
   v0,zero; j` per case.
 
-**Examples.** `vec_distance` (dat00/3F24), `cdq_get_stream_index` (main/6E80), `tgt_tailer` (dat00/41B2C),
-`menu_print_nth_char` (dat00/68428), `map_tile_height` (dat00/3F24), `brief_path_step` (dat00/70DCC).
+**Examples.** `vec_distance` (dat00/flt_main), `cdq_get_stream_index` (main/cd_queue), `tgt_tailer` (dat00/tgt),
+`menu_print_nth_char` (dat00/menu_widgets), `map_tile_height` (dat00/flt_main), `brief_path_step` (dat00/70DCC).
 
 ## <a id="else-break"></a>A then-block moved below its else-chain: jump's "if (foo) bar; else break" swap
 
@@ -491,7 +491,7 @@ other way, `return (x & 4) != 0;` compiles to `srl/andi 1`, and retail's `andi
 retail's `bnez; li v0,1` then `move v0,0` came from `if (a & 1) { if (b & 1)
 goto one; } return 0; one: return 1;` (`_IsVSync`).
 
-**Examples.** `tgt_alive` (dat00/41B2C), `ai_loiter_at` (dat00/38640), `_IsVSync`.
+**Examples.** `tgt_alive` (dat00/tgt), `ai_loiter_at` (dat00/38640), `_IsVSync`.
 
 ## <a id="threading"></a>Jump threading and skip blocks
 
@@ -521,4 +521,4 @@ in `keycfg_draw_label`; a store to a never-used variable is deleted too early).
 Without it the first branch goes straight to the else arm, which then has two
 users and reorg cannot take its first insn for the slot.
 
-**Examples.** `mnv_turn_by` (dat00/3296C), `mmdl_draw_dark_ft3` (dat00/70DCC), `keycfg_draw_label` (dat00/5BD60).
+**Examples.** `mnv_turn_by` (dat00/3296C), `mmdl_draw_dark_ft3` (dat00/70DCC), `keycfg_draw_label` (dat00/keycfg).

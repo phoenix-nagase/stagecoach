@@ -47,7 +47,7 @@ each file explains it in full.
 | Tool | What it does |
 |---|---|
 | `ccdump.py` | compiles a candidate with cc1's RTL dumps and prints the parts that explain a difference: allocation order, conflicts, scheduling priorities |
-| `permute.py` | runs decomp-permuter on a draft that is close, with the unit's flags |
+| `permute.py` | runs decomp-permuter on a draft that is close, with the unit's flags, for any release (`--region`) |
 | `volsearch.py` | finds which globals a function must treat as `volatile` to match |
 
 **Drafting and integrating**
@@ -61,11 +61,13 @@ each file explains it in full.
 | `twins.py` | finds a function's twin in another program, and carries names and C across |
 | `funcsig.py` | recovers signatures from how each function uses the calling convention |
 | `dataref.py` | profiles how each data symbol is accessed, and proposes structs for strided records |
+| `decls.py` | counts the declarations in each `variables.h` by how many files use them: one (can move to that file with its data), several (stays in a header), or none |
 | `structs.py` | maps the record offsets in C already written, rewrites them to struct fields keeping only what compiles the same, and finds structs defined twice |
 | `ghidra.py` | Ghidra's decompilation of a program, as a second reading next to m2c; `ghidra/` holds its scripts |
 | `integrate.py` | puts matched candidates into their units, headers and symbol files, building after each group and undoing a group that breaks the image |
 | `rehome.py` | moves each function into the C file of the unit that contains it |
 | `rename.py` | renames a symbol everywhere, and in its twins in the other programs |
+| `renameunit.py` | renames a unit (a C file splat named after its offset) in the source, every release's splat config, the Makefile and the docs |
 | `batch.py` | lists the next functions to convert |
 | `tags.py` | lists the comment tags that mark compiler-steering forms, and lints for untagged ones |
 

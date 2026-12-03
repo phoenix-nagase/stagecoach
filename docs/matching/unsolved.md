@@ -77,7 +77,7 @@ These are in C but through a form the original probably did not have:
 - <a id="setintr"></a>`setIntr` (all three programs): retail's `-4(a1)` and
   `0x2C(a1)` are related-value addresses that the cse after loop folds back
   to symbol+offset in every plain form (the original was likely built with
-  other cse flags; unit 10818 cannot take `-fno-rerun-cse-after-loop`). An
+  other cse flags; unit libcd (main) cannot take `-fno-rerun-cse-after-loop`). An
   empty asm with an operand, `__asm__("" : "=r"(h) : "0"(intrEnv.handlers))`,
   hides the table's address from cse ([cse.md](cse.md#related-values)).
 - `hud_msg_post`, `acsel_frame`, `mnv_rise_turn`: an empty `do { } while (0);`

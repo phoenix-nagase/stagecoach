@@ -31,7 +31,7 @@ BOLD, DIM, GREEN, YELLOW, RED, RESET = (
     "\033[1m", "\033[2m", "\033[32m", "\033[33m", "\033[31m", "\033[0m")
 
 # Units compiled with a non-zero small-data threshold.
-SMALL_DATA_UNITS = {"5AF4": 8, "6E80": 8}
+SMALL_DATA_UNITS = {"cd_loader": 8, "cd_queue": 8}
 SKIP_UNITS = set()
 
 # Markers that mean the draft is not usable as C. Note that a reported failure

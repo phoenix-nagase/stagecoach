@@ -158,7 +158,7 @@ def main():
     ap.add_argument("--skip-marked", action="store_true",
                     help="also leave out the functions splat marks Handwritten; off by default, "
                          "since splat also marks compiled functions that use GTE macros "
-                         "(dat00/3F24)")
+                         "(dat00/flt_main)")
     args = ap.parse_args()
 
     srcdir = os.path.join(REPO, "src") if args.program == "main" \

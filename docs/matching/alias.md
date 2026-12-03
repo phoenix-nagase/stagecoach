@@ -25,9 +25,9 @@ through `int *` or a cast at offset zero does conflict.
 **Change it.** Access the fields as members: `((Work71A8 *)game_state)->w[i]`,
 `typedef struct { int f[19]; } Ctx;`, `Actor *p` with named fields,
 `((Actor *)p)->fDC = 0`, `((G8074 *)hud_data)->f0 |= x`, `((Base66A4
-*)b)->f214C`, `((Gfx8074 *)D_800B7F64)->f30` (which also fixed the size of
+*)b)->f214C`, `((Gfx8074 *)flt_mission_info)->f30` (which also fixed the size of
 `hud_update`), `((Opt8670 *)save_sys_rec)->f212` (fixed a whole options
-screen at once). In `brief_text_frame` retail loads `D_800B7EFC` and
+screen at once). In `brief_text_frame` retail loads `brief_data` and
 `menu_snd_queue` above halfword stores through `win_recs`: the stores needed to
 be `Big_8B7B4` fields. `((int *)w)[0x3F4 / 4] = ...` moved a `map_scroll_z`
 load before the store, and `((int *)w)[0x3BC / 4] = SquareRoot0(...)` let
@@ -35,7 +35,7 @@ the following loads move above the result's store. A global pointer re-read
 after each struct copy is the global written out each time with real struct
 members (`((PS *)D)->fAC = ((PS *)D)->f88`), one 32-byte struct for two
 adjacent `Blk16` members. To let a table load be scheduled before a scalar
-store, reach the table through a struct member (`((N12F8 *)D_800B7EFC)->n`);
+store, reach the table through a struct member (`((N12F8 *)brief_data)->n`);
 to keep a row value across later stores as retail does, keep it in a local
 (`D_800BC5DC[0] = x = *(short *)(r + 0x38);`).
 
@@ -52,11 +52,11 @@ source order and the registers cannot come out. Retail's output order of
 scalar stores and loads says little about the statement order; the
 registers say which lives overlapped.
 
-**Examples.** `msel_system_frame` (dat00/6B530, load `save_sys_rec` before the store through
-`game_state`), `demo_draw` (dat00/51B54, scratchpad copies with `scratch_save_buf`,
+**Examples.** `msel_system_frame` (dat00/menu_select, load `save_sys_rec` before the store through
+`game_state`), `demo_draw` (dat00/demo_main, scratchpad copies with `scratch_save_buf`,
 `plr_actor`, `plr_shadow` as struct pointers), `death_fall_init` (dat00/38640),
-`brief_text_frame` (dat00/70DCC), `save_apply_settings` (dat00/5AF00), `hud_frame` (dat00/1CEC8), `hud_update` (dat00/1DF40),
-`gamecfg_update` (dat00/5BD60).
+`brief_text_frame` (dat00/70DCC), `save_apply_settings` (dat00/5AF00), `hud_frame` (dat00/1CEC8), `hud_update` (dat00/hud_msg),
+`gamecfg_update` (dat00/keycfg).
 
 ## <a id="plain-store-holds-load"></a>A store through a plain pointer keeps later loads below it
 
@@ -88,8 +88,8 @@ reload after a store.
 
 A global read before an unrelated store needs a block local: retail loads `D_800B8690` above a store through `p`, and sched1 will not move a symbol load over a `(reg+off)` store; `{ int m = D_800B8690; I(0x54) = ...; if (m == 0x10) ... }` gives the order, where a function-wide variable got a long-lived register (`flt_init_player`).
 
-**Examples.** `StGetNext` (dat01/A7A4), `StCdInterrupt` (dat01/A7A4, dat01), `plr_land` (dat00/19078, case 2:
-one arm matched at once), `fx_spawn_debris` (dat00/19078), `sky_init` (dat00/3F24).
+**Examples.** `StGetNext` (dat01/libcd), `StCdInterrupt` (dat01/libcd, dat01), `plr_land` (dat00/19078, case 2:
+one arm matched at once), `fx_spawn_debris` (dat00/19078), `sky_init` (dat00/flt_main).
 
 *Earlier belief:* `StGetNext`'s reloads needed volatile globals (the
 permuter even reached 0 by dropping one `volatile` and wrapping a store in
@@ -102,7 +102,7 @@ byte store and only then stores `0x6C` through the old pointer
 on the reload, which is single-set and raised onto its first consumer below
 it. Written after the reload as `*(short *)((char *)r + 0x1A) = 0x6C` the
 store depends on the load, so the raised load waits for it and for its `li`
-(`rec_panels_init`, dat00/6B530; the store needs the old pointer in a variable).
+(`rec_panels_init`, dat00/menu_select; the store needs the old pointer in a variable).
 
 A plain store only clears cse's scalar values when its address is still a
 bare register at cse time. `p = a + 0x19; *p = v;` and a pointer stepped by
@@ -148,7 +148,7 @@ address and a scalar global.
 
 **Change it.** To get retail's "all scalar loads first, the array entry
 before the struct stores", read the entry into a local ahead of the stores
-(`t = D_800B8040[D_800B7CD8]; ... D_800B7EFC = t;`) and keep the stores
+(`t = D_800B8040[msel_choice]; ... brief_data = t;`) and keep the stores
 through a struct type. To keep scalar stores after a load, read the array
 through a cast (`*(int *)((char *)p + k)`). *Earlier belief:* that
 `title_reset` needed such a cast read held in a local; it is
@@ -167,7 +167,7 @@ after the bump it adds a `move` and a `nop`).
 
 Record words as array elements: `((int *)a)[k]` (in-struct) let sched lift the first record load above the store of the primitive-pointer global (`lw a0,-0x1C(t0)` before `sw v0,prim_gt4_next`); `*(int *)(a + 4)` kept it after. `((short *)w)[0x3D8 / 2] = ...` let a `D_800B83B4` load rise above the store.
 
-**Examples.** `brief_init` (dat00/70DCC), `title_reset` (dat00/55B4C), `save_slot_new_game` (dat00/62720),
+**Examples.** `brief_init` (dat00/70DCC), `title_reset` (dat00/title_main), `save_slot_new_game` (dat00/62720),
 `win_draw_solid` (dat00/6991C), `mmdl_draw_gt4` (dat00/70DCC).
 
 ## <a id="fixed-address"></a>Constant addresses: fixed only while the compiler still sees the constant
@@ -262,7 +262,7 @@ load down to its use.
 `((SVECTOR *)(m + o))->vx`). A load retail keeps early goes through a struct
 member too (`((Scratch3F24 *)0x1F800000)->f228`).
 
-**Examples.** `map_obj_init` (dat00/3F24), `map_subdiv_quad` (dat00/3F24).
+**Examples.** `map_obj_init` (dat00/flt_main), `map_subdiv_quad` (dat00/flt_main).
 
 ## <a id="save-buffer"></a>Scratchpad save and restore buffers
 
@@ -279,7 +279,7 @@ order kept. A separate pointer variable for the restore copy keeps both
 pointers local.
 
 **Examples.** `brief_trail_draw` (dat00/70DCC), `menu_update_slots` (dat00/62720), `brief_terrain_draw` (dat00/70DCC,
-draft), `sky_draw` (dat00/3F24), `flt_draw` (dat00/3F24).
+draft), `sky_draw` (dat00/flt_main), `flt_draw` (dat00/flt_main).
 
 ## <a id="array-of-one"></a>A global declared as an array of one
 
@@ -301,7 +301,7 @@ instead of `prim_ft3_next[0] = (POLY_FT3 *)...`. Read as `prim_ft3_next[0]` the
 load is in-struct and blocks a record load moving above the cursor store;
 read it as `*(unsigned char **)prim_ft3_next`.
 
-**Examples.** `flt_frame` (dat00/3F24), `demo_frame` (dat00/51B54).
+**Examples.** `flt_frame` (dat00/flt_main), `demo_frame` (dat00/demo_main).
 
 ## <a id="known-pointer"></a>A block-local pointer per constant address
 

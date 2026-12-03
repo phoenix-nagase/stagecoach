@@ -208,7 +208,7 @@ def own_files(program):
 def all_files():
     pats = ["src/**/*.c", "src/**/*.h", "include/**/*.h", "include/**/*.inc",
             "docs/*.md", "docs/matching/*.md", "README.md", "drafts/*.c", "drafts/*.md",
-            "drafts/loop/*.c", "drafts/parked.txt", "drafts/tried.tsv"]
+            "drafts/*/*.c", "drafts/parked.txt", "drafts/tried.tsv"]
     out = set()
     for p in pats:
         out |= set(glob.glob(os.path.join(REPO, p), recursive=True))

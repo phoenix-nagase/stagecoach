@@ -29,13 +29,13 @@ source assignment before the loop. sched1 then schedules the preheader block
 
 **Change it.** Read which of the three groups each retail insn belongs to and
 move the statement accordingly. In `CdControl` the zero-extension of `com`,
-`&D_801DCF38[com]` and `ret = 0` are all hoisted out of the retry loop, and
+`&cd_com_setloc_tbl[com]` and `ret = 0` are all hoisted out of the retry loop, and
 retail has them in that order: locals declared in the loop block (`int c =
-com; int *tbl = D_801DCF38; int *p = &tbl[c];`) gave the `andi`, `la`,
+com; int *tbl = cd_com_setloc_tbl; int *p = &tbl[c];`) gave the `andi`, `la`,
 `sll`, `addu` order, and `ret = 0` written at the top of the loop body after
 them is hoisted last; written before the loop, the zero lands first.
 
-**Examples.** `CdControl`, `title_game_update` (dat00/588E8).
+**Examples.** `CdControl`, `title_game_update` (dat00/title_screens).
 
 ## <a id="giv-steps"></a>Giv increments and second counters
 
@@ -82,7 +82,7 @@ i++, pos += 4)`) puts `addiu i` at the top of a call-free body, above the
 loads through `pos`: sched1 places the later of two free ALU insns lower.
 Stepped in the body after the loads, `i++` came after it (`loadscr_load`).
 
-**Examples.** `title_game_update` (dat00/588E8), `pad_scale_axes` (dat00/47220), `map_subdiv_quad` (dat00/3F24).
+**Examples.** `title_game_update` (dat00/title_screens), `pad_scale_axes` (dat00/47220), `map_subdiv_quad` (dat00/flt_main).
 
 ## <a id="budget"></a>Hoisting has a budget
 
@@ -163,7 +163,7 @@ in the body, and one left in the loop came after them.
   expands the `andi` of the `unsigned char` `lo` before the load (life 2, hoisted
   as the fifth movable), `keycfg_calib_min[i] > lo` after it (life 1, refused as in
   retail); with that, the loop's register use and the spill register and frame
-  of `keycfg_calib_update` (dat00/5BD60, parked) came out as retail's.
+  of `keycfg_calib_update` (dat00/keycfg, parked) came out as retail's.
 - A compare against a literal is not a movable: the constant stays in the
   branch until reload, so `== 4` as a literal does not use up the budget.
 - Each movable that was already moved out of an inner loop ("halved since
@@ -211,7 +211,7 @@ pointer (`rec_log_layout`). (doubtful: a threshold of 124 does not fit the
 in the loop must be non-movable sets. It falls as insns are moved.
 
 **Examples.** `msel_tabs_init` (dat00/6991C), `sup_choice_layout` (dat00/70DCC), `plr_muzzle_flash_init` (dat00/19078),
-`menu_lines_step` (dat00/6B530), `menu_buttons_init` (dat00/68428), `mmdl_draw_ft3` (dat00/70DCC), `mmdl_draw_f3` (dat00/70DCC).
+`menu_lines_step` (dat00/menu_select), `menu_buttons_init` (dat00/menu_widgets), `mmdl_draw_ft3` (dat00/70DCC), `mmdl_draw_f3` (dat00/70DCC).
 
 In `brief_terrain_draw` the budget also decided the shape of an address: with `t
 = 8 - m` and the `(t - i) << 7` expression written inside the innermost
@@ -325,9 +325,9 @@ order that is not the order of first use (`0`, `0x90`, `0x98`, `0x9E`, `0x97`)
 are locals assigned before the loop in that order (`top = 0x90; mid = 0x98;
 ...`); hoisting alone gave a different order and left one in the loop. Where
 the counter's `move a2, zero` comes first, write `j = 0;` before them and
-`for (; j < 2; j++)` (`func_80065034`).
+`for (; j < 2; j++)` (`disp_init_slots`).
 
-**Examples.** `hud_init_map` (dat00/228B0), `font_put_kanji` (dat00/497F0), `func_80065034` (dat00/4D034).
+**Examples.** `hud_init_map` (dat00/hud_draw), `font_put_kanji` (dat00/497F0), `disp_init_slots` (dat00/disp_slots_init).
 
 ## <a id="memory-clobber"></a>An asm with a memory clobber stops all hoisting
 
@@ -349,7 +349,7 @@ stores should be retried as plain SDK macros first.
 expressions were needed to keep `disp_buf` reloaded; the cause was the
 clobber.
 
-**Examples.** `obj_draw_all` (dat00/3F24).
+**Examples.** `obj_draw_all` (dat00/flt_main).
 
 ## <a id="goto-loop"></a>Loops closed with `goto` are not loop-optimised
 
@@ -426,8 +426,8 @@ duplicated.
   loop-depth weights. (`title_init_label_prims` was parked on the same symptom; its
   constants were literals, see [hoisted-literals](#hoisted-literals).)
 
-**Examples.** `mnv_seq_leaf` (dat00/441E4), `menu_update` (dat00/62720), `title_run` (dat00/55B4C),
-`hud_update_readouts` (dat00/1DF40), `wpn_spawn_missile` (dat00/19078), `keycfg_load_record` (dat00/5BD60).
+**Examples.** `mnv_seq_leaf` (dat00/441E4), `menu_update` (dat00/62720), `title_run` (dat00/title_main),
+`hud_update_readouts` (dat00/hud_msg), `wpn_spawn_missile` (dat00/19078), `keycfg_load_record` (dat00/keycfg).
 
 ## <a id="let-it-reduce"></a>Let loop.c make the walking pointer
 
@@ -476,8 +476,8 @@ by hand has its init before them. A loop-invariant call argument
 before the giv inits; a variable set before the loop sits above `i = 0`
 (`hud_draw_main`, parked).
 
-**Examples.** `demo_texts_update` (dat00/51B54), `flt_init_map_objs` (dat00/2A064), `save_sys_merge` (dat00/62720),
-`sys_load_pack` (dat00/536B0), `title_draw_shape` (dat00/55B4C).
+**Examples.** `demo_texts_update` (dat00/demo_main), `flt_init_map_objs` (dat00/2A064), `save_sys_merge` (dat00/62720),
+`sys_load_pack` (dat00/536B0), `title_draw_shape` (dat00/title_main).
 
 ## <a id="index-or-step"></a>Indexing against stepping, by what retail shows
 
@@ -635,7 +635,7 @@ invariants of that loop inline (`(cy - 0xE) << 16` in the store, not a
 local set before the loop) made them movables that used up the hoisting
 budget, so the `/ 10` constant stayed in the loop as in retail.
 
-**Examples.** `plr_muzzle_flash_init` (dat00/19078), `hud_draw_small_text` (dat00/1DF40), `filetab_read` (dat01/1CA4).
+**Examples.** `plr_muzzle_flash_init` (dat00/19078), `hud_draw_small_text` (dat00/hud_msg), `filetab_read` (dat01/cd_loader).
 
 ## <a id="array-in-register"></a>An int-array index forces the symbol into a register
 
@@ -657,7 +657,7 @@ alone.
 
 *Earlier belief:* these functions were blamed on the hoisting budget.
 
-**Examples.** `cdq_set_stream_list` (main/6E80), `cdq_set_stream_list` (dat00/50DC8), `cdq_set_stream_list` (dat01/2FDC), `brief_view_init` (dat00/70DCC).
+**Examples.** `cdq_set_stream_list` (main/cd_queue), `cdq_set_stream_list` (dat00/cd_queue), `cdq_set_stream_list` (dat01/cd_queue), `brief_view_init` (dat00/70DCC).
 
 ## <a id="combined-givs"></a>When a giv is reduced
 
@@ -694,7 +694,7 @@ stop loop.c reducing `i * 0x60`, test through the expression and copy after:
 gave retail's `move s1,v1`; and `if (arr[i].flags & 0x100) { b = &arr[i]; ...`
 gives `addu v1,...; lw v0,0x48(v1); ... move s3,v1`.
 
-**Examples.** `title_game_update` (dat00/588E8, 10 to 5 words).
+**Examples.** `title_game_update` (dat00/title_screens, 10 to 5 words).
 
 ## <a id="for-ref"></a>`for` against a guarded `do`
 
@@ -709,7 +709,7 @@ equal references, and the duplicated test can cost a frame slot
 init; do { ... } while (...); }` with the initialising statements inside the
 `if` (`rec_sorties_collect`, `rank_rows_init`).
 
-**Examples.** `title_draw_shape` (dat00/55B4C, the `for` form also needed no padding local).
+**Examples.** `title_draw_shape` (dat00/title_main, the `for` form also needed no padding local).
 
 ## <a id="bounds"></a>Loop bounds
 
@@ -720,7 +720,7 @@ init; do { ... } while (...); }` with the initialising statements inside the
 - `n = 16; for (; i < n; i++)` reproduced retail's unfolded guard (`li t0,16;
   beqz`) and its extra frame slot (`loadscr_load`, draft).
 - `unsigned n = X; ... i < n + 1` matched where `i <= X` and `i < X + 1` did not
-  (`func_8005ECA4`, `func_8005ED58`).
+  (`obj_deactivate_marked`, `func_8005ED58`).
 - An array declared without a size (`extern char X[]`) is not strength-reduced
   to a pointer in a loop; a sized one is (`pad_init`).
 - A loop retail tests at the top and at the bottom on different conditions is

@@ -192,6 +192,8 @@ def region_macros(rel):
         m |= {"REGION_EUROPE", "REGION_PAL"}
     if rel in ("fra", "ger"):
         m.add("REGION_FRA_GER")
+    if rel in ("jpn", "jpn1"):
+        m.add("REGION_JAPAN")
     return m
 
 

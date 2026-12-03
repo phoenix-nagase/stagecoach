@@ -23,7 +23,7 @@ stub pulling in its own assembly. Converting a function means replacing its
 stub with C and rebuilding.
 
 ```
-src/3610.c   INCLUDE_ASM(... SetPolyFT3)  ->  void SetPolyFT3(POLY_FT3 *p) { ... }
+src/boot.c   INCLUDE_ASM(... SetPolyFT3)  ->  void SetPolyFT3(POLY_FT3 *p) { ... }
 ```
 
 A full rebuild is slower than you want in a tight loop, so write the candidate
@@ -71,10 +71,10 @@ counts as matching; one that does not is a differing word, printed with the
 symbol, the addend and what retail has there:
 
 ```
-   +24  ac0e838f  0000838f  <-- differs, wrong address: D_800B7F30 = 0x800B7F30, retail has 0x800B7F34 (flt_points)
+   +24  ac0e838f  0000838f  <-- differs, wrong address: flt_mission_block = 0x800B7F30, retail has 0x800B7F34 (flt_points)
 ```
 
-So `D_800AB520[i]` against `D_800AB520[i - 47]`, or the end symbol of a table
+So `vec_len_sq_tbl_last[i]` against `vec_len_sq_tbl_last[i - 47]`, or the end symbol of a table
 for its start, now fails in `trycc.py` rather than in `make`. What it still
 cannot check: references to the candidate's own `.rodata` (jump tables,
 strings) or to a `static`, whose place only the link decides. Those stay
@@ -157,9 +157,9 @@ object's slice. So a 4-byte zero word just before a table is that padding, and
 two tables whose padding only works out from different starting points belong
 to different translation units. That, the same strings appearing twice, and
 the small-data variables falling into two disjoint sets, split the loader
-into `5AF4.c` and `6E80.c`. The alignment alone split `8F60.c`: its second
+into `cd_loader.c` and `cd_queue.c`. The alignment alone split `libc_printf.c`: its second
 table was 0x23C from the slice's start, so the function it belongs to went to
-`97B8.c`, whose slice starts at that function's own strings.
+`libc_sprintf.c`, whose slice starts at that function's own strings.
 
 Where a unit's strings must stay assembly data (they belong to functions
 not yet in C, or to several), a slice that starts at the table itself does
@@ -220,14 +220,14 @@ The compiler emits a literal into `.rdata` when the first function that uses it
 is compiled, aligned to four bytes, and reuses it for later uses, so literals
 come out in the order of the functions that first use them. A file-scope
 `const char name[] = "..."` is emitted where it is defined; use that for data
-still reached by name from a function that is assembly. 7C00.c's slice is the
+still reached by name from a function that is assembly. save_card.c's slice is the
 first done this way: its save title is such a definition and the card paths
 and save file name are literals.
 
 A local array initialised from a string, `char name[21] = "..."`, compiles to
 a literal plus a block copy, `lwl`/`lwr` pairs and a final byte. The same
 copy from a named object is how to match it before the slice is the file's
-own, as with the frame-buffer rectangle in 3610.c.
+own, as with the frame-buffer rectangle in boot.c.
 
 ## Unused locals
 
@@ -435,6 +435,24 @@ separated.
 (`li $t2, 0xA0/B0/C0; jr $t2; li $t1, N`) from a table of (vector, number),
 for a game whose library version has no signatures.
 
+### Naming a unit
+
+splat names each C file after its offset in the program (`src/dat00/70DCC.c`).
+Once a file's subsystem is clear, it takes a name:
+
+```
+tools/renameunit.py dat00 70DCC menu_ui --dry-run
+tools/renameunit.py --table units.txt --split   # `program old new` per line
+```
+
+It moves the file and rewrites the subsegment in every release's splat
+config, the Makefile's lists, the `INCLUDE_ASM` paths, and the references in
+`src/`, `include/`, `docs/` and `config/` that name the unit unambiguously
+(`dat00/70DCC`, `70DCC.c`, and a bare offset name with a letter in it). A
+name of digits alone (`3610`) could be a number, so its bare uses are listed
+for a hand edit. `--split` re-splits and rebuilds every release; each must
+stay byte-identical.
+
 ### Tracking
 
 `make progress` prints a `named` line per program: the functions whose symbol
@@ -471,12 +489,12 @@ start and end frames.
 
 ## Other releases
 
-`make REGION=<tag>` builds another release (eur, fra, ger so far) from the
+`make REGION=<tag>` builds another release (eur, fra, ger, jpn1, jpn) from the
 same source, with the pieces that differ under `#if` on the region macros in
 `include/common.h`; `tools/regionmap.py <tag> --write` generates its
 `config/<tag>/`. Every change must keep `make` (USA) byte-identical as well as
 each configured release. See [regions.md](https://github.com/phoenix-nagase/bellissima/blob/main/docs/regions.md), "Building the European
-release".
+release" and "Building the Japanese releases".
 
 ## Recovering a struct
 
@@ -492,9 +510,9 @@ across the file into a single table and `--propose` writes a typedef from it
 (`fXX` fields, `padXX` gaps, a comment where widths or types disagree):
 
 ```
-tools/structs.py offsets src/dat00/3F24.c                   # every base, by function
-tools/structs.py offsets src/dat00/3F24.c --base p --merge  # one table
-tools/structs.py offsets src/dat00/3F24.c --base p --merge --propose Actor
+tools/structs.py offsets src/dat00/flt_main.c                   # every base, by function
+tools/structs.py offsets src/dat00/flt_main.c --base p --merge  # one table
+tools/structs.py offsets src/dat00/flt_main.c --base p --merge --propose Actor
 ```
 
 A base is matched by its source text, so `p` in two functions is one base
@@ -524,8 +542,8 @@ variables in one function (a local in each of two blocks) is left alone and
 listed, since its text cannot tell them apart.
 
 ```
-tools/structs.py retype src/dat00/3F24.c --type Actor --base p --dry-run
-tools/structs.py retype src/dat00/3F24.c --type Actor --base p --declare
+tools/structs.py retype src/dat00/flt_main.c --type Actor --base p --dry-run
+tools/structs.py retype src/dat00/flt_main.c --type Actor --base p --declare
 ```
 
 What it lists as reverted is either a field of the wrong type or a steering
@@ -574,7 +592,7 @@ tools/twins.py dat01 --list          # each function, its twin and tier
 tools/twins.py dat01 --runs          # runs of twins of functions in C
 tools/twins.py dat01 --map           # source address -> target address
 tools/twins.py dat01 --write-names   # names and pins into symbol_addrs.dat01.txt
-tools/twins.py dat01 --transplant src/dat01/5CDC.c
+tools/twins.py dat01 --transplant src/dat01/libgpu.c
 ```
 
 It compares instructions with relocated fields masked: `j`/`jal` targets
@@ -620,7 +638,7 @@ re-runnable: it only touches stubs, so run it again as the source gains C.
   data (calls and arithmetic only), since the threshold changes nothing else.
 - A function using a string literal is kept as assembly, whatever the compiled
   source shows: a literal used by several functions is emitted with the first.
-- A file-scope definition emitted before a file's first function (7C00.c's
+- A file-scope definition emitted before a file's first function (save_card.c's
   save title) is attributed to that function, which is then kept for
   read-only data it does not have; check the assembly and carry it by hand
   (dat01's `func_80163D5C`).
@@ -639,7 +657,7 @@ re-runnable: it only touches stubs, so run it again as the source gains C.
   program uses it, or it is the `unsigned char X[]` placeholder). Both are
   reported, since other users of a newly volatile global may compile
   differently; `make` says whether they do.
-- Macros the source file defines for itself (`itob` in `src/A014.c`) are
+- Macros the source file defines for itself (`itob` in `src/libgpu.c`) are
   copied after the includes of a file that uses them.
 - Once a file is in, each transplanted function's header prototype becomes its
   definition's, and so does a callee's that the program defines elsewhere.
@@ -652,7 +670,7 @@ re-runnable: it only touches stubs, so run it again as the source gains C.
   such a cast changes no code.
 - A changed return type is reported with the callers. One whose callers use
   the result unmasked against a narrower definition (`SetIntrMask`: defined
-  `unsigned short`, used as `int` in dat01's 5CDC) needs a declaration of its
+  `unsigned short`, used as `int` in dat01's libgpu) needs a declaration of its
   own in that unit; transplant cannot tell, so that is left to `make`.
 - A function linked twice can reach different variables in each copy
   (`CD_set_test_parmnum`'s two twins in dat01 write different words). That is why
@@ -709,14 +727,14 @@ from a table, data words inside the code, and nop padding after the return.
 | main, dat00 | `func_801D2324`, `func_8009F258` | `jalr` to its own address, then a `$t0` delay loop |
 | main, dat00 | `func_801D23C0`, `func_8009F2F4` | `$t6` busy-wait, nop padding |
 | main, dat00 | `func_801D78BC`, `func_800A3264`; `func_801DB7A4`, `func_800A83EC`, `func_8016E2BC` | two data words (a `jal` encoding and a constant), not code |
-| main, dat00 | `func_801D78C4`, `func_800A326C` | GTE exception patch body: `cop2` moves, nop padding |
+| main, dat00 | `InitGeom`, `InitGeom` | GTE exception patch body: `cop2` moves, nop padding |
 | main, dat00 | `func_801D79DC`, `func_800A4AB4` | exception handler: `$k0` with `mfc0 $13` |
 | dat00, dat01 | `func_8009DD90`, `func_80164900` | pad patch body copied into the kernel by `_send_pad`, with nop padding and an interior label |
 | main, dat00 | `SetGeomOffset` | libgte: `ctc2`, nop padding |
 | dat00 | `SquareRoot0`, `InvSquareRoot` | libgte: `mtc2`/`mfc2` to the leading-zero counter, `$t` registers, table walk |
 | dat00 | `VectorNormalS`, `VectorNormal`, `VectorNormalSS`, `func_800A3480` | libgte: the three share the core at `0x800A3480` (`sqr`, trapping `add`), entered by `b`/`jal` with `$ra` in `$a3` |
 | dat00 | `MatrixNormal`, `MulMatrix0`, `MulMatrix`, `MulMatrix2`, `SetMulRotMatrix`, `ApplyMatrixLV`, `ApplyRotMatrix` | libgte: `ctc2`/`mvmva` sequences on `$t` registers, nop padding |
-| dat00 | `SetRotMatrix`, `SetLightMatrix`, `SetColorMatrix`, `SetTransMatrix`, `func_800A3DD4` (`SetGeomScreen`) | libgte: loads and `ctc2` only |
+| dat00 | `SetRotMatrix`, `SetLightMatrix`, `SetColorMatrix`, `SetTransMatrix`, `SetGeomScreen` (`SetGeomScreen`) | libgte: loads and `ctc2` only |
 | dat00 | `RotTransPers`, `RotTrans`, `NormalClip` | libgte: `lwc2`/`rtps`/`nclip`/`swc2` |
 | dat00 | `TransposeMatrix` | libgte: `$t1`-`$t3` only, the result in `$v0` set in the second instruction |
 | dat00 | `RotMatrix`, `RotMatrixYXZ`, `RotMatrixX`, `RotMatrixY`, `RotMatrixZ` | libgte: see below |
@@ -860,7 +878,16 @@ unit's flags and scores its assembly against the function's split assembly;
 ```
 tools/permute.py dat00 death_chain_blasts --time 1800     # the function's draft, 30 minutes
 tools/permute.py dat00 death_chain_blasts --prepare       # only build build/permute/dat00/<func>/
+tools/permute.py dat00 sup_order_layout --region fra --time 1800   # France's draft of it
 ```
+
+With `--region` the target is that release's split assembly, the draft is
+the release's own (`<region>/<func>.<program>.c` among the drafts) and the
+release's `REGION_` macro is defined, as `trycc.py --region` does. Those
+drafts hold the function alone;
+a draft without `#include` lines is compiled inside its unit (the unit's C
+with the other function bodies left out). Split the release first
+(`make split REGION=<region>`) after units are renamed.
 
 Always give it `--time` and run it in the foreground: its worker processes
 survive a parent that stalls, and leftover ones have exhausted this machine's

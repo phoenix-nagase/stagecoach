@@ -7,7 +7,7 @@ record accesses are spelled as raw offsets off parameters and locals
 (`*(short *)(p + 0x1C)`, `((int *)p)[3]`), and this tool maps those, turns
 them into fields of a struct, and finds structs defined twice.
 
-    tools/structs.py offsets src/dat00/3F24.c              # raw accesses, by function and base
+    tools/structs.py offsets src/dat00/flt_main.c              # raw accesses, by function and base
     tools/structs.py offsets FILE --func F --base p        # one function's p
     tools/structs.py offsets FILE --base p --merge         # one table for p across the file
     tools/structs.py offsets FILE --base p --merge --propose Actor   # a typedef from it
