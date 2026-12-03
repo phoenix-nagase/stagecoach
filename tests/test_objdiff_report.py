@@ -45,6 +45,10 @@ class Parsing(unittest.TestCase):
         units = od.unit_files("/b", "src/dat00/*.c")
         self.assertTrue(all(n.startswith("dat00/") for n, *_ in units))
 
+    def test_format_version(self):
+        # without it, readers take the report for objdiff's oldest format
+        self.assertEqual(od.REPORT_VERSION, 2)
+
     def test_every_release_has_a_version(self):
         self.assertEqual(od.VERSIONS["usa"], "SLUS_004.04")
 

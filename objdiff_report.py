@@ -17,7 +17,7 @@ writes that measure in objdiff's format (report.proto in objdiff-core):
   read from the file's preprocessed `.masm`, so a release's own assembly
   under `#if` counts for that release only);
 - a unit is complete when all its functions are C;
-- one category per program (main, dat00, dat01);
+- one category per program (main, dat00, dat01); format version 2;
 - data is not measured (total_data 0): the data is rebuilt exactly whether
   or not the code that owns it is C.
 
@@ -39,6 +39,9 @@ from progress import CROSS, PROGRAMS  # noqa: E402
 # The boot file of each release, the version a tracker shows.
 VERSIONS = {"usa": "SLUS_004.04", "eur": "SCES_006.99", "fra": "SCES_009.01", "ger": "SCES_009.02"}
 CATEGORIES = {"main": "Boot module", "dat00": "dat00 (the game)", "dat01": "dat01 (runs first)"}
+# objdiff's report format version (2: unit counts in the measures). Readers
+# treat a report without one as the oldest format and recompute its measures.
+REPORT_VERSION = 2
 INCLUDE = re.compile(r'^\s*\.include\s+"asm/[^"]*/nonmatchings/[^"]*/(\w+)\.s"', re.M)
 
 
@@ -146,7 +149,7 @@ def report(region):
                 "metadata": meta})
         cats.append({"id": prog, "name": CATEGORIES[prog], "measures": m_prog})
         total = m_prog if total is None else add(total, m_prog)
-    return {"measures": total, "units": units, "categories": cats}
+    return {"measures": total, "units": units, "version": REPORT_VERSION, "categories": cats}
 
 
 def main(argv=None):
