@@ -32,6 +32,21 @@ import tempfile
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLCHAIN = os.path.join(REPO, "tools", "toolchain", "gcc-2.7.2-psx")
 CROSS = "mipsel-linux-gnu-"
+# The maspsx checkout: the Makefile's MASPSX_DIR, which an environment variable
+# of the same name overrides for both (a path relative to the repository).
+MASPSX_DIR = os.path.join(REPO, os.environ.get("MASPSX_DIR") or os.path.join("tools", "maspsx"))
+# gas on a C unit, as the Makefile's ASFLAGS: always -G0, maspsx alone decides
+# what is reached through $gp.
+AS_CMD = [CROSS + "as", "-EL", "-march=r3000", "-mabi=32", "-I" + REPO,
+          "-I" + os.path.join(REPO, "include"), "-no-pad-sections", "-O0", "-G0"]
+
+
+def maspsx_cmd(g, expand_div=False, aspsx_version="2.34"):
+    """maspsx as the Makefile runs it on a unit (MASPSXFLAGS) with threshold g."""
+    return ([sys.executable, os.path.join(MASPSX_DIR, "maspsx.py"),
+             f"--aspsx-version={aspsx_version}", "--dont-expand-li",
+             "--use-comm-section", "--max-comm-alignment=4", f"-G{g}"]
+            + (["--expand-div"] if expand_div else []))
 LOAD_ADDR = 0x801C8000
 # Where each program's extracted image loads.
 PROGRAMS = {"main": 0x801C8000, "dat00": 0x80018000, "dat01": 0x80160000}
@@ -415,10 +430,6 @@ def main():
     ap.add_argument("--region", default="usa")
     ap.add_argument("-p", "--program", default="main", choices=sorted(PROGRAMS),
                     help="which program the function is in (default main)")
-    ap.add_argument("--unit", metavar="UNIT",
-                    help="source file stem of the unit the function is in (e.g. 51B54), "
-                         "which picks the unit-scoped entries of config/<region>/"
-                         "plain_externs.txt; default: the unit that holds the address")
     ap.add_argument("-O", default="2", help="optimisation level (default 2)")
     ap.add_argument("-G", default="0", help="small-data threshold (default 0)")
     ap.add_argument("--aspsx-version", default="2.34")
@@ -457,26 +468,13 @@ def main():
              "-I" + os.path.join(REPO, "include"), args.source, j("t.i")])
         run([os.path.join(toolchain, "cc1"), "-quiet", "-O" + args.O,
              "-G" + args.G, j("t.i"), "-o", j("t.s")])
-        plain = os.path.join(REPO, "config", args.region, "plain_externs.txt")
-        if args.G != "0" and os.path.exists(plain):
-            sys.path.insert(0, os.path.join(REPO, "tools"))
-            from ungpopt import drop_externs
-            from plainext import names_for, resolve
-            unit = resolve(args.program, args.unit, addr, args.region)
-            lines = drop_externs(open(j("t.s")).readlines(),
-                                 names_for(args.program, unit, args.region))
-            open(j("t.s"), "w").writelines(lines)
         with open(j("t.masm"), "w") as out:
             r = subprocess.run(
-                [sys.executable, os.path.join(REPO, "tools", "maspsx", "maspsx.py"),
-                 f"--aspsx-version={args.aspsx_version}", "--dont-expand-li",
-                 f"-G{args.G}"] + (["--expand-div"] if args.expand_div else []),
+                maspsx_cmd(args.G, args.expand_div, args.aspsx_version),
                 stdin=open(j("t.s")), stdout=out, stderr=subprocess.PIPE, text=True)
             if r.returncode != 0:
                 sys.exit(r.stderr)
-        run([CROSS + "as", "-EL", "-march=r3000", "-mabi=32",
-             "-I" + REPO, "-I" + os.path.join(REPO, "include"),
-             "-no-pad-sections", "-O0", "-G" + args.G, "-o", j("t.o"), j("t.masm")])
+        run(AS_CMD + ["-o", j("t.o"), j("t.masm")])
         run([CROSS + "objcopy", "-O", "binary", "--only-section=.text",
              j("t.o"), j("t.bin")])
         got = open(j("t.bin"), "rb").read()

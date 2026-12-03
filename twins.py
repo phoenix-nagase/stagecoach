@@ -545,11 +545,15 @@ class CSource:
         return None
 
     def defined_data(self):
-        """Names defined (not just declared) at file scope."""
+        """Names defined (not just declared) at file scope: with an initialiser
+        or static. A bare `int x;` is a common, which the link resolves to the
+        variable's one definition, so it does not count."""
         out = set()
         for it in self.items:
             if it[0] == "decl":
                 s = re.sub(r"/\*.*?\*/", "", it[1], flags=re.S).strip()
+                if "=" not in s and not s.startswith("static"):
+                    continue
                 if not s.startswith(("extern", "typedef", "INCLUDE_")) and "(" not in s.split("=")[0]:
                     m = re.search(r"(\w+)\s*(\[[^\]]*\])*\s*(=|;)", s)
                     if m:
@@ -1122,7 +1126,10 @@ def transplant(src, tgt, rows, amap, path, region):
                     reconcile_later.add(n)
             if hdrs:
                 for n, d in mine.items():
-                    if not d.startswith("extern"):
+                    # A common stays a common ($gp in a -G8 unit); a prototype,
+                    # an unsized array or an initialised variable becomes extern.
+                    if not d.startswith("extern") and (
+                            is_function(d, n) or re.search(r"\[\s*\]", d) or "=" in d):
                         d = "extern " + d
                     kind = "functions" if is_function(d, n) else "variables"
                     e = next((h.find(n) for h in hdrs.values() if h.find(n)), None)

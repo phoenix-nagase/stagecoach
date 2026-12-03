@@ -203,8 +203,7 @@ def own_files(program):
 def all_files():
     pats = ["src/**/*.c", "src/**/*.h", "include/**/*.h", "include/**/*.inc",
             "docs/*.md", "README.md", "drafts/*.c", "drafts/*.md",
-            "drafts/loop/*.c", "drafts/parked.txt", "drafts/tried.tsv",
-            "config/usa/plain_externs.txt"]
+            "drafts/loop/*.c", "drafts/parked.txt", "drafts/tried.tsv"]
     out = set()
     for p in pats:
         out |= set(glob.glob(os.path.join(REPO, p), recursive=True))
@@ -317,23 +316,6 @@ def edit_texts(program, old, new, region, dry, notes):
                 if not l.startswith("#") and len(c) >= 3 and c[0] == program \
                         and c[2].strip() == old:
                     l = sub_word(l, old, new)
-                out.append(l)
-            nt = "\n".join(out)
-        elif rel == "config/usa/plain_externs.txt":
-            # An entry scoped to a unit (`name @dat00/51B54`) belongs to that
-            # unit's program; an unscoped one is project-wide like any other
-            # shared name.
-            out = []
-            for l in text.split("\n"):
-                sc = re.search(r"@(\w+)/\w+\s*(#.*)?$", l)
-                if sc and not l.lstrip().startswith("#"):
-                    if sc.group(1) == program:
-                        l = sub_word(l, old, new)
-                elif shared_ok:
-                    l = sub_word(l, old, new)
-                elif sub_word(l, old, new) != l:
-                    notes.append(f"{rel}: lists {old}, which other programs use too; "
-                                 "not changed, edit by hand")
                 out.append(l)
             nt = "\n".join(out)
         elif rel.startswith("drafts/") and rel.endswith(".c") and not shared_ok:

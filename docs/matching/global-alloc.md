@@ -286,6 +286,12 @@ variable each took the draft from 23 to 12 words. Retail showing one value in
 retail keeps in one saved register for two objects in a case (`s1` = `s2 + 9`,
 then `D_800BC130`) is one variable reassigned: the anti-dependence keeps every
 store through the first value above the second `la` (`func_800336EC`).
+A clip rectangle's top and height computed per section into one function-wide
+`v` and `w` gave every clip the same `a3`/`t0`; retail's clips use `a2`, `a0`,
+`a3` in turn, so each clip had its own locals. Splitting them also changed
+sched1's order in one block: tape 2's `D_800B7E14` load stayed below the
+prim link's last store (`lw; nop; beqz` with the pointer step in the slot) as
+in retail, 52 aligned lines fewer (`func_8003B700`, draft).
 
 A record pointer reassigned for each of three scratchpad swaps (`c = *(int **)(B
 + 0x6E4); ...; c = *(int **)(B + 0x1ADC); ...`) is one pseudo from the first

@@ -12,33 +12,34 @@ reverse; or a global that one function reaches through `$gp` and another
 through `lui`.
 
 **Why.** ASPSX (and maspsx imitating it) uses `$gp` only for small data defined
-or common in the same file, ignoring `.extern` sizes; a plain `extern int` of an
-address outside small data still gets a 4-byte `.extern` and so `$gp` from
-maspsx. An access at `sym+N` into a small struct or array is `lui` anyway
-(`docs/toolchain.md`).
+or common in the same file, ignoring `.extern` sizes, and GNU as runs at `-G0`.
+So a small variable declared as a common (`int x;`, no `extern`) is reached
+through `$gp` in a `-G8` unit, and one declared `extern` with `lui`. An access
+at `sym+N` into a small common is `lui` anyway (`docs/toolchain.md`, "Small
+data and $gp").
 
 **Change it.**
-- A global defined with an initialiser in one unit and declared `extern` in the
-  others: declare it as a plain scalar (`extern char *D_800B71A8;`), not an
-  array (an array reference keeps its address in a register, and a member
-  access reloads after every store), and list it in
-  `config/usa/plain_externs.txt`, which makes `ungpopt.py` and `trycc.py` drop
-  its `.extern` line. An entry `NAME @dat00/51B54` applies to that unit only
-  (`trycc.py`/`asmdiff.py` take `--unit` or use the unit holding the address). If loads of other globals are scheduled above stores
+- A variable `-G8` code reaches through `$gp`: a common in the program's
+  `variables.h` (`int D_800B8104;`), which `tools/integrate.py` keeps as one and
+  turns a header's matching `extern` into.
+- A global defined with an initialiser in one unit and read from others:
+  `extern`, as a plain scalar (`extern char *D_800B71A8;`), not an array (an
+  array reference keeps its address in a register, and a member access reloads
+  after every store). If loads of other globals are scheduled above stores
   through it, it points to a struct: access fields as members
   ([alias.md](alias.md)).
-- Do not list a field of a small struct or array: declare the object with its
-  real type (`extern RECT D_800B8390;`). A static in `.sbss` is the exception:
-  retail reaches its fields through `$gp`, so declare those fields as separate
-  scalars for now.
-- A scalar global retail loads with `lui` every time (no address cse) goes in
-  `plain_externs.txt`, including words of a `.bss` array that the C reaches as
+- A field of a small struct or array: declare the object with its real type
+  (`RECT D_800B8390;`, a common). A static in `.sbss` is the exception: retail
+  reaches its fields through `$gp`, so declare those fields as separate scalar
+  commons for now.
+- A scalar global retail loads with `lui` every time (no address cse) is a
+  plain `extern int`, including words of a `.bss` array that the C reaches as
   scalars; a `.bss` word read-modify-written through `lui`/`%lo` is a plain
-  `int` listed there (`D_800BC5BC`, `D_800BC5C0` in `func_8008977C`). A volatile
+  `extern int` (`D_800BC5BC`, `D_800BC5C0` in `func_8008977C`). A volatile
   cast instead takes the address into a register (`func_80095F6C`).
 - An array outside small data is declared as an array (`extern int
   D_800B8C48[];`), not as one scalar per element; scalar globals retail reaches
-  with `lui` are declared `int X[]`.
+  with `lui` are declared `extern int X[]` (unsized, so never a common).
 - An 8-byte object whose first word goes through `$gp` and whose second goes
   through `lui` is an array of two (`D_800B8428[2]`); adjacent words all reached
   with `lui` are one unsized array. Three consecutive string pointers read in
@@ -57,16 +58,18 @@ maspsx. An access at `sym+N` into a small struct or array is `lui` anyway
 with `lui` (`D_800B83E8`, `D_800B8040`); or one function needs it sized and the
 others unsized.
 
-**Change it.** Declare it per unit, with a comment saying why, rather than in
-`variables.h`. A pair of pointers that one function reaches as a sized scalar
-(`$gp` for the first, `lui` for `(&x)[1]`) and others as an unsized array takes
-a block-scope `extern` in the function that differs. Within one function, use
-an asm-label view ([asm-label](#asm-label)).
+**Change it.** A pair whose first word is `$gp` and second `lui` is one
+two-word common (`int D_800B8040[2];` in `variables.h`): element 1 is
+`sym+4`, which is `lui`. A variable reached through `$gp` in one unit and with
+`lui` in another is `extern` in `variables.h` and a common in the unit that
+uses `$gp`, with a comment saying why (`D_800B8104` in `536B0.c`). Within one
+function, use an asm-label view ([asm-label](#asm-label)).
 
-*Earlier belief:* a symbol reached both ways in one unit needed
-`plain_externs.txt` or a unit split (`func_8008A1F4`); and `func_8008C2F0`
-"matches only with two globals sized, which breaks two other functions". Both
-were settled by the asm-label view.
+*Earlier belief:* a symbol reached both ways in one unit needed an exception
+list or a unit split (`func_8008A1F4`); and `func_8008C2F0` "matches only with
+two globals sized, which breaks two other functions". Both were settled by the
+asm-label view. Block-scope sized `extern`s for the pairs worked only while an
+assembler patch honoured `.extern` sizes; they are file-scope commons now.
 
 **Examples.** `func_8008A1F4` (dat00/70DCC), `func_8008C2F0` (dat00/70DCC).
 
@@ -84,14 +87,13 @@ address it later used for a copy; `extern int bd208[] __asm__("D_800BD208");`
 for the store alone gives retail's `lui at; sw` and the later `la`.
 
 An asm label cannot give `lui` for a symbol another function of the unit
-reaches through `$gp` (`D_800B8104` in `func_8006A290`): a sized view writes
-`.extern sym, 4` (file-wide `$gp`), an unsized one `la` for a
-read-modify-write, and a label with an offset (`"D_800B8100+4"`) writes an
-`.extern` line the assembler rejects.
-The two functions were in different files (`docs/toolchain.md`, "`$gp` only at
-offset zero of an external"); a tentative definition in the unit (`int
-D_800B8104;`) does not link. With the two names dropped from the `.extern`
-lines the draft is 4 words off.
+reaches through `$gp` (`D_800B8104` in `func_8006A290`): the unit's `.comm`
+makes every bare access `$gp`, an unsized view gives `la` for a
+read-modify-write. The two functions were in different files
+(`docs/toolchain.md`, "`$gp` only at offset zero of an external"), and the
+unit is split there. A tentative definition in a unit links now that maspsx
+keeps commons as commons (`--use-comm-section`); before that it gave the unit
+a private `.sbss` copy that the link discarded.
 
 **Examples.** `func_8008C2F0` (dat00/70DCC).
 

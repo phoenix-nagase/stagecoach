@@ -18,7 +18,7 @@ set -euo pipefail
 OLD_GCC_URL="https://github.com/decompals/old-gcc.git"
 OLD_GCC_REF="0.17"
 MASPSX_URL="https://github.com/mkst/maspsx.git"
-# Pinned to the commit tools/patches/maspsx-extern-sdata.patch was written for.
+# Used unmodified at this commit (docs/toolchain.md, "Small data and $gp").
 MASPSX_REF="4ffa8b5106f9780d5d4aa7609f184949433ddbbc"
 PERMUTER_URL="https://github.com/simonlindholm/decomp-permuter.git"
 PERMUTER_REF="860b6d95b5350c2677c89b0c195c7bf3bb6bad0b"
@@ -69,13 +69,13 @@ MASPSX="$ROOT/maspsx"
 if [ ! -d "$MASPSX/.git" ]; then
     echo "cloning maspsx"
     git clone -q "$MASPSX_URL" "$MASPSX"
-    git -C "$MASPSX" checkout -q "$MASPSX_REF"
-    # maspsx learns which symbols are small data from .comm and .sdata in the
-    # same file, and ignores the size on `.extern sym, size`. Every global here
-    # is extern, so it missed load-delay slots on $gp-relative accesses that the
-    # assembler does make single instructions. The patch also keeps `sym+N` of
-    # such an extern off $gp, as ASPSX did. See docs/toolchain.md.
-    git -C "$MASPSX" apply "$ROOT/patches/maspsx-extern-sdata.patch"
+fi
+# Unmodified at the pinned commit. A checkout from before the build declared
+# small globals as commons carries a local patch (maspsx-extern-sdata); drop it.
+if [ "$(git -C "$MASPSX" rev-parse HEAD)" != "$MASPSX_REF" ] \
+        || ! git -C "$MASPSX" diff --quiet; then
+    echo "resetting maspsx to $MASPSX_REF, unmodified"
+    git -C "$MASPSX" checkout -q -f "$MASPSX_REF"
 fi
 
 # decomp-permuter searches small rewrites of a near-matching C draft for the

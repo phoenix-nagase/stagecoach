@@ -23,7 +23,8 @@ import sys
 import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DECL = re.compile(r"^extern\s+(?!volatile)([\w ]+?)\s+(\*?\s*\w+)\s*;\s*$", re.M)
+# An extern or a common (`int x;`), kept as it is when made volatile.
+DECL = re.compile(r"^(extern\s+)?(?!volatile|typedef|return|extern\b)([A-Za-z_][\w ]*?)\s+(\*?\s*\w+)\s*;\s*$", re.M)
 
 
 def main():
@@ -36,10 +37,10 @@ def main():
     args = ap.parse_args()
 
     text = open(args.source).read()
-    decls = [(m.start(), m.end(), m.group(1), m.group(2)) for m in DECL.finditer(text)
-             if "(" not in m.group(0)]
+    decls = [(m.start(), m.end(), (m.group(1) or "") + m.group(2), m.group(3))
+             for m in DECL.finditer(text) if "(" not in m.group(0)]
     if not decls:
-        sys.exit("no single-variable extern declarations to vary")
+        sys.exit("no single-variable declarations to vary")
     names = [d[3].replace("*", "").strip() for d in decls]
     print(f"varying {len(decls)} variable(s): {', '.join(names)}")
 
@@ -49,7 +50,8 @@ def main():
             out = text
             for i in sorted(subset, reverse=True):
                 s, e, typ, name = decls[i]
-                out = out[:s] + f"extern volatile {typ} {name};" + out[e:]
+                ext, _, base = typ.rpartition("extern ")
+                out = out[:s] + f"{'extern ' if _ else ''}volatile {base} {name};" + out[e:]
             with tempfile.NamedTemporaryFile("w", suffix=".c", delete=False) as f:
                 f.write(out)
                 path = f.name

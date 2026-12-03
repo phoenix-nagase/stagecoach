@@ -22,14 +22,13 @@ each file explains it in full.
 
 | Tool | What it does |
 |---|---|
-| `get_toolchain.sh` | builds GCC 2.7.2 for the PlayStation from source (pinned old-gcc release) and checks out maspsx, with a patch, and decomp-permuter, all inside this directory |
+| `get_toolchain.sh` | builds GCC 2.7.2 for the PlayStation from source (pinned old-gcc release) and checks out maspsx (unmodified) and decomp-permuter, all inside this directory |
 | `extract.py` | extracts the boot executable and the two programs in `ACE2.DAT` from a disc image (`make setup`) |
 | `psxdisc.py` | reads files from a raw PlayStation disc image (MODE2/2352 or MODE1/2048) |
 | `ace2dat.py` | reads `ACE2.DAT`, Ace Combat 2's bulk archive |
 | `psxexe.py` | parses and rebuilds the 2048-byte PS-X EXE header |
 | `mkexe.py` | wraps a linked flat binary in a PS-X EXE header |
 | `ungpopt.py` | puts function bodies back in place after the compiler defers them under a non-zero `-G` |
-| `plainext.py` | the "plain extern" list: small variables the original assembler reached with `lui`, not `$gp` |
 | `verify.py` | compares the rebuilt images with the retail ones (`make`, `make diff`) |
 | `progress.py` | counts the functions in C, by number and by bytes, and the named ones (`make progress`) |
 
@@ -99,8 +98,8 @@ expect its layout:
   per-unit settings (the `SDATA_G` overrides, `EXPAND_DIV`, `SYNTAX_CHECK`)
   they read.
 - `config/<region>/`: the splat configurations, the symbol files
-  (`symbol_addrs.txt`, `symbol_addrs.<program>.txt`), `gp.ld` and
-  `plain_externs.txt`; `config/tags_allow.txt` for the tag lint.
+  (`symbol_addrs.txt`, `symbol_addrs.<program>.txt`) and `gp.ld`;
+  `config/tags_allow.txt` for the tag lint.
 - `src/`, `src/<program>/`: one C file per unit, with `INCLUDE_ASM` stubs for
   the functions still in assembly; `include/`, `include/<program>/`: the
   headers, including each program's `functions.h`, `variables.h` and
@@ -162,9 +161,7 @@ ones that need `clang` or the built compiler skip when it is missing.
 
 ## Licence
 
-MIT, see [`LICENSE`](LICENSE). Two files follow other projects' terms instead:
-`patches/maspsx-extern-sdata.patch` is a patch to
-[maspsx](https://github.com/mkst/maspsx) (MIT), and
+MIT, see [`LICENSE`](LICENSE). One file follows another project's terms instead:
 `patches/gcc-2.6.3-psx-macos.sh` is adapted from
 [old-gcc](https://github.com/decompals/old-gcc)'s build script. The tools that
 `get_toolchain.sh` downloads (maspsx, decomp-permuter, the compiler) and m2c

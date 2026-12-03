@@ -27,7 +27,10 @@ consumes it); anti and output dependences cost nothing. At equal priority a
 memory insn wins over an ALU insn ("insn N has a greater potential hazard"),
 also between two raised insns (a raised load is placed below a raised shift
 whatever their source order: `func_8002BB48` 0x21 block, where retail's order
-needs the load not raised), and only then does the original order (luid) decide: the insn that came
+needs the load not raised; with no natural twice-set form found, a
+hard-register variable `register int v __asm__("$2");` did it: a hard register
+is never single-set, so its load has ordinary priority, and local-alloc is not
+asked, tagged FAKE(asm)), and only then does the original order (luid) decide: the insn that came
 *last* in the original order is placed first, i.e. lowest, so equal
 priorities reproduce the source order. A load is placed at least one insn
 above its consumer when anything else can go between (the load-delay filling

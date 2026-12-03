@@ -40,8 +40,6 @@ sys.path.insert(0, os.path.join(REPO, "tools"))
 TOOLCHAIN = os.path.join(REPO, "tools", "toolchain", "gcc-2.7.2-psx")
 PERMUTER = os.path.join(REPO, "tools", "decomp-permuter")
 CROSS = "mipsel-linux-gnu-"
-AS = [CROSS + "as", "-EL", "-march=r3000", "-mabi=32", "-I" + REPO,
-      "-I" + os.path.join(REPO, "include"), "-no-pad-sections", "-O0"]
 
 
 def run(cmd, **kw):
@@ -53,31 +51,22 @@ def run(cmd, **kw):
     return r
 
 
-def compile_c(src, obj, g, expand_div, region="usa", unit=None):
+def compile_c(src, obj, g, expand_div):
     """Preprocessed C -> object, the way the Makefile builds a unit."""
+    import trycc
     s, masm = obj + ".s", obj + ".masm"
     r = subprocess.run([os.path.join(TOOLCHAIN, "cc1"), "-quiet", "-O2", f"-G{g}",
                         src, "-o", s], capture_output=True, text=True)
     if r.returncode != 0:
         sys.stderr.write(r.stderr)
         return 1
-    plain = os.path.join(REPO, "config", region, "plain_externs.txt")
-    if g != "0" and os.path.exists(plain):
-        from ungpopt import drop_externs
-        from plainext import names_for
-        prog, _, u = (unit or "").partition("/")
-        lines = drop_externs(open(s).readlines(), names_for(prog, u, region))
-        open(s, "w").writelines(lines)
     with open(masm, "w") as out:
-        r = subprocess.run(
-            [sys.executable, os.path.join(REPO, "tools", "maspsx", "maspsx.py"),
-             "--aspsx-version=2.34", "--dont-expand-li", f"-G{g}"]
-            + (["--expand-div"] if expand_div else []),
-            stdin=open(s), stdout=out, stderr=subprocess.PIPE, text=True)
+        r = subprocess.run(trycc.maspsx_cmd(g, expand_div),
+                           stdin=open(s), stdout=out, stderr=subprocess.PIPE, text=True)
     if r.returncode != 0:
         sys.stderr.write(r.stderr)
         return 1
-    r = subprocess.run(AS + [f"-G{g}", "-o", obj, masm], capture_output=True, text=True)
+    r = subprocess.run(trycc.AS_CMD + ["-o", obj, masm], capture_output=True, text=True)
     sys.stderr.write(r.stderr)
     for f in (s, masm):
         os.remove(f)
@@ -114,13 +103,14 @@ def prepare(program, func, draft, region="usa"):
     with open(tgt, "w") as f:
         f.write('.include "include/macro.inc"\n.set noat\n.set noreorder\n'
                 '.section .text\n' + open(hits[0]).read())
-    run(AS + [f"-G{g}", "-o", os.path.join(d, "target.o"), tgt], cwd=REPO)
+    import trycc
+    run(trycc.AS_CMD + ["-o", os.path.join(d, "target.o"), tgt], cwd=REPO)
 
     sh = os.path.join(d, "compile.sh")
     with open(sh, "w") as f:
         f.write("#!/bin/sh\n"
                 f'exec "{sys.executable}" "{os.path.abspath(__file__)}" --cc "$1" "$3" '
-                f'-G {g} --unit {program}/{unit}{" --expand-div" if expand_div else ""}\n')
+                f'-G {g}{" --expand-div" if expand_div else ""}\n')
     os.chmod(sh, 0o755)
     with open(os.path.join(d, "settings.toml"), "w") as f:
         f.write(f'func_name = "{func}"\ncompiler_type = "gcc"\n'
@@ -147,12 +137,11 @@ def main():
     ap.add_argument("--prepare", action="store_true", help="build the directory, do not search")
     ap.add_argument("--cc", nargs=2, metavar=("IN", "OUT"), help=argparse.SUPPRESS)
     ap.add_argument("-G", default="0", help=argparse.SUPPRESS)
-    ap.add_argument("--unit", help=argparse.SUPPRESS)
     ap.add_argument("--expand-div", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
 
     if args.cc:
-        sys.exit(compile_c(args.cc[0], args.cc[1], args.G, args.expand_div, unit=args.unit))
+        sys.exit(compile_c(args.cc[0], args.cc[1], args.G, args.expand_div))
     if not (args.program and args.func):
         ap.error("program and function are required")
     if not os.path.isdir(PERMUTER):

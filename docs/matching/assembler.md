@@ -13,23 +13,31 @@ differences no C change can reach.
 compiler decision ([jump-reorg.md](jump-reorg.md)), including a copy of the
 target's first instruction.
 
-## <a id="indexed-gp"></a>An indexed access of an extern small-data symbol
+## <a id="indexed-gp"></a>An indexed access of a small common
 
-**Seen.** One global reached by `$gp` in one function and by `lui` in another
-of the same unit; a 4-byte load-delay `nop` too many after an indexed load.
+**Seen.** A 4-byte load-delay `nop` too many before an indexed load or store
+(`lbu $4,sym($2)`) whose index the previous instruction loads, where `sym` is a
+small common of the unit.
 
-**Why.** An indexed access of an extern small-data symbol (`lbu $4,sym($2)`,
-`sw $v0, sym($v1)`) expands to `lui/addu/%lo` in ASPSX and never reads `$gp`;
-unpatched maspsx treated it as `$gp` and emitted a load-delay `nop`. Declaring
-`D_800B83E8` sized for `func_800889A0` made `func_80083944` 4 bytes long that
-way.
+**Why.** ASPSX expands an indexed access to `lui/addu/%lo`; the `lui` does not
+read the index, so no `nop` is needed and retail has none. maspsx counts the
+access as a `$gp` one when `sym` is small data of the file (what GNU as at
+`-G8` would make of it) and puts a `nop` before it. An `extern` symbol is not
+affected.
 
-**Change it.** Fixed: `_uses_gp()` returns False for such an access
-(`tools/patches/maspsx-extern-sdata.patch`; a full build stays byte-identical).
-After pulling a patch, delete `tools/maspsx` and run `make toolchain`. When one
-unit's functions disagree on `$gp`, suspect this before an object boundary.
+**Change it.** Declare the indexed view under an offset label, which maspsx does
+not take for the common and which assembles to the same `lui`/`%lo` pair:
+`extern unsigned char D_800B83E8[] __asm__("D_800B83E8+0");` tagged `ALIAS`,
+with the common under another C name for the `$gp` accesses
+(`unsigned char b83e8 __asm__("D_800B83E8");`). When one unit's functions
+disagree on `$gp`, suspect this before an object boundary.
 
-**Examples.** `func_800889A0` (dat00/6B530), `func_80083944` (dat00/6B530).
+*Earlier:* a patch to maspsx (`maspsx-extern-sdata`) made `_uses_gp()` return
+False for an indexed access of a small `.extern`; with commons and maspsx
+unmodified the label does the same job (`docs/toolchain.md`, "Small data and
+$gp").
+
+**Examples.** `func_80083944` (dat00/6B530), `func_8008977C` (dat00/70DCC).
 
 ## <a id="divide"></a>The divide check: `EXPAND_DIV`
 

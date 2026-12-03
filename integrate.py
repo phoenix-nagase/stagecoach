@@ -687,13 +687,31 @@ def apply(func, cand, files, notes, prog=None):
                 files.write(where_, t.replace(have.rstrip(";") + ";", new, 1))
             notes.append(f"{func}: made {name} volatile (`{twins.signature(new)}`)")
             continue
+        if have and not is_function(d, name) and have.startswith("extern ") \
+                and not d.startswith(("extern", "typedef")) \
+                and canon(have[len("extern "):]) == canon(d):
+            # The candidate declares it a common, which a -G 8 unit reaches
+            # through $gp where an extern gets lui (docs/toolchain.md, "Small
+            # data and $gp"): make the declaration one.
+            if hdrs:
+                h = hdrs["variables"] if hdrs["variables"].find(name) else None
+                if h:
+                    files.touch_header(h); h.replace(name, d)
+            else:
+                t = files.read(where_)
+                files.write(where_, t.replace(have.rstrip(";") + ";", d.rstrip(";") + ";", 1))
+            notes.append(f"{func}: made {name} a common (`{twins.signature(d)}`)")
+            continue
         if have:
             if canon(have) != canon(d) and not d.startswith("typedef"):
                 notes.append(f"{func}: kept {os.path.relpath(where_, REPO)}'s "
                              f"`{twins.signature(have)}` (candidate: `{twins.signature(d)}`)")
             continue
-        if not d.startswith(("extern", "typedef")) and "(" not in d:
-            d = "extern " + d      # a bare global would define it
+        if not d.startswith(("extern", "typedef")) and "(" not in d \
+                and (re.search(r"\[\s*\]", d) or "=" in d):
+            # A bare global is a common, kept as one; but an unsized array
+            # would become a one-element common, and an initialiser defines it.
+            d = "extern " + d
         if is_function(d, name):
             dn = draft_disagreement(prog, name, d)
             if dn:

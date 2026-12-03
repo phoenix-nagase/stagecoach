@@ -202,7 +202,7 @@ literal addresses).
 
 Scratchpad save, call, restore with absolute addresses: writing every scratchpad word as `*(int *)0x1F800004` (no pointer variables) is enough for `func_800915A0`, `func_80091274` and `func_80091F3C` (the `func_800918C8` shape with a callee in the middle): cse makes the `lui/ori` constants of the nine highest-priority words saved-register pseudos and spills the rest, as retail does; the two words with a zero low half (`0x1F800000`, `0x1F80001C`) stay inline. What made the spill reload temporary `a2` instead of `a1` was the callee taking the argument: `func_80092274(arg)` with no setup in between keeps `a0` live from entry (a function whose callee takes `(a, b, c)` passes all three through). An unused parameter gives the wrong temporary, and pointer variables the wrong saved order. `gte_stsxy3c(&s[0x100 / 4])` made a later `s[0x100 / 4]` read reuse the address register (`lw v0,0(a0)`); `(void *)0x1F800100` did not.
 
-**Examples.** `func_80031078` (dat00/19078), `func_8002BB48` (dat00/13970, still assembly), `func_8001FAA8` (dat00/3F24),
+**Examples.** `func_80031078` (dat00/19078), `func_8002BB48` (dat00/13970), `func_8001FAA8` (dat00/3F24),
 `func_8001F9DC` (dat00/3F24), `func_80020D08` (dat00/3F24), `func_8006EB0C` (dat00/55B4C).
 
 ## <a id="copy-swap"></a>cse swaps a parameter copy with the next copy
@@ -239,7 +239,27 @@ replaced `found` by `i` in the guard; a separate first-loop counter set before
 the guard (`k = 0; if (found < n) for (; k < n; k++)`) leaves `found` as the
 head.
 
-**Examples.** `func_800488E8` (dat00/30230), `func_80025F98` (dat00/3F24).
+The rule as cse applies it to a copy `new = old` (`make_regs_eqv`): `new`
+becomes the head only if it lives beyond the current extended block and its
+last use in the function (highest insn uid, i.e. source position) comes after
+the old head's. In a list walk `pv = nx; nx = nx->next;` retail read
+`lw v1,4(v1)` (through `nx`) and the build `lw v1,4(a0)` (through `pv`),
+because `pv` was last used in a later `case 2` and `nx` in `case 1`. Giving
+`nx` a later use (it is the node cursor of the output loop further down, where
+the draft had reused another node pointer) kept `nx` the head; that also took
+three weighted refs off `pv`, which put the loop counter ahead of it in
+global-alloc and fixed the `a0`/`a1` swap a parked row had described as an
+allocation-order problem (1049 words to 7). When a walk reads through the
+wrong one of two equal pointers, look for which variable is used last in the
+function before looking at priorities. The same rule decides a switch value
+against a constant's register after `case N:` (cse merges the two classes on
+the taken branch): with a variable `k = 1` used again in later cases the
+build compared with `k`'s register where retail kept the switch value;
+literal constants in every case (no `k`) gave retail's registers, cse carrying
+each constant register across the small `if`s by itself.
+
+**Examples.** `func_800488E8` (dat00/30230), `func_80025F98` (dat00/3F24),
+`func_800436D8` (dat00/2A064).
 
 ## <a id="keep-value"></a>Keeping a value, or forcing a reload
 
@@ -346,6 +366,25 @@ index the `if` uses read into a local before it (`idx = D_800B863C[21]; if
 (found == 1) G = T[idx];`); the counts read as `D_800BD290[i]` at each use. The
 draft's copies (`x = found; c = 1; if (x == c)`, a count local `n`) were what
 made the constant block-local in the wrong register.
+
+## <a id="shift-in-place"></a>A sign shift folded through a `(short)` cast
+
+**Seen.** `sra 9; sll 16; sra 16` (or `sll 16; sra 16` after any shift) where
+retail has one merged pair (`sll 7; sra 16`), and the sign of a following
+division taken from the half-shifted value instead of the result
+(`sra a0,t5,31` in retail).
+
+**Why.** `t = (short)x` is `tmp = x << 16; t = tmp >> 16` with a fresh `tmp`.
+cse's fold of `(t >> 31)`, the sign term of `t / K`, looks `t` up as an
+`ashiftrt` and rewrites it as `tmp >> 31`: `tmp` then has two uses and combine
+cannot merge the shifts into the one before them.
+
+**Change it.** Do the two shifts in the variable itself: `t = x << 16; t >>=
+16;`. The second set of `t` invalidates the `ashiftrt` entry that names the
+old `t`, so the sign shift stays on `t` and combine merges the shifts.
+
+**Examples.** `func_8003B700` (dat00/228B0, draft): `t5 = pv / 512 << 16;
+t5 >>= 16;` before `t5 / 34`.
 
 ## <a id="combine-arg"></a>combine folds a copy into a call argument or a use
 

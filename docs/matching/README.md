@@ -106,6 +106,7 @@ runs; most alias problems are a record that should be a struct.
 | Extra or missing `move` at entry | [frontend.md#entry-move](frontend.md#entry-move), [global-alloc.md#param-in-place](global-alloc.md#param-in-place) |
 | Stray `li a0`/`lw a3` before a `jal`; `andi 0xff` after every call | [frontend.md#prototypes](frontend.md#prototypes) |
 | Sign/zero extension dropped or added; `lhu` for `lh` | [frontend.md#widths](frontend.md#widths), [cse.md#combine-zext](cse.md#combine-zext) |
+| `sll 16; sra 16` kept apart from the shift before it; a division's sign from the half-shifted value | [cse.md#shift-in-place](cse.md#shift-in-place) |
 | `addu` operands in the other order | [frontend.md#add-order](frontend.md#add-order) |
 | A constant added to the other operand of a sum | [frontend.md#reassociation](frontend.md#reassociation) |
 | Shifts where retail has `mult`; a value in a fresh register instead of in place | [frontend.md#split-statements](frontend.md#split-statements) |
@@ -142,6 +143,8 @@ runs; most alias problems are a record that should be a struct.
 | A value in the register an argument arrived in | [local-alloc.md#preference](local-alloc.md#preference), [cse.md#copy-swap](cse.md#copy-swap), [global-alloc.md#entry-live](global-alloc.md#entry-live) |
 | A constant kept in a saved register | [global-alloc.md#constants](global-alloc.md#constants), [loop.md#hoisted-literals](loop.md#hoisted-literals) |
 | A test reads the other of two equal registers | [cse.md#class-head](cse.md#class-head) |
+| A list walk reads `p->next` through the copy (`lw v1,4(a0)` for `lw v1,4(v1)`) | [cse.md#class-head](cse.md#class-head) |
+| A stack argument stored before the jal where retail has it in the delay slot | [frontend.md#call-args](frontend.md#call-args) |
 | Address kept in an `s` register where retail recomputes it (or the reverse) | [cse.md#same-symbol-twice](cse.md#same-symbol-twice), [cse.md#recompute-address](cse.md#recompute-address), [cse.md#extended-block](cse.md#extended-block) |
 | `la sym+K` and offsets from it, or full `lui/addiu` pairs | [cse.md#extended-block](cse.md#extended-block), [cse.md#related-values](cse.md#related-values) |
 | `sw v0,0(a0)` where retail has `lui at; sw v0,K(at)` | [cse.md#constant-address-pseudo](cse.md#constant-address-pseudo) |

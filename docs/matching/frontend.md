@@ -469,6 +469,23 @@ value it gives plain `beq` tests.
 **Examples.** `func_80074C2C` (dat00/5BD60), `func_8005751C` (dat00/38640), `func_800708E8` (dat00/588E8),
 `cdld_request_count` (dat01/1CA4), `func_80052D58` (dat00/38640), `func_80053B18` (dat00/38640), `unpack_packet`.
 
+## <a id="call-args"></a>A memory argument is loaded after the stack arguments are stored
+
+**Seen.** `sw t7,16(sp)` (a fifth argument) above `lw a3,120(v0)` and the jal,
+with another argument in the delay slot, where retail has the load first and
+the store in the delay slot.
+
+**Why.** Outside a loop `expand_call` leaves a register argument that is a
+memory read as a `MEM` until the hard registers are filled, after the stack
+arguments are stored; the load then depends on the store and cannot rise
+above it.
+
+**Change it.** Read the value into a local before the call (`int rng =
+G->f78; f(a, b, c, rng, side)`): the load precedes the store, nothing holds
+the store and reorg puts it in the delay slot.
+
+**Examples.** `func_800436D8` (dat00/2A064).
+
 ## <a id="switch-on-call"></a>The switch selector and where it is loaded
 
 **Change it.** `i = 0; st = p->st[i]; switch (st)` loads the state into `a0`

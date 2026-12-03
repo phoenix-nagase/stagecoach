@@ -64,9 +64,6 @@ For the 70DCC pointer constants (`pB8 = (int *)0x1F8003B8; ...`), assigning only
   loop body and the tile loop as a plain `for` give retail's order if one
   min/max `(use)` goes; an `int` copy for one pair removes it but swaps that
   pair's two registers.
-- `func_800436D8`: retail's spill registers `t6`/`t7` against the build's
-  `t4`/`t5` (retail's loops keep two more values in `t` registers), and 16
-  unused frame bytes that follow from it.
 
 ## <a id="sdk"></a>SDK
 
@@ -92,10 +89,7 @@ These are in C but through a form the original probably did not have:
 Still assembly, with a lead but no record of what is left:
 `func_800273A0`, `func_80062118` (check the
 tag/colour order of its text-sprite siblings first), `func_80036F04` (needs `func_80036E14` made
-`inline` in its unit), `func_8003B700` (global-alloc order of cx/cy/b set by live length; pitch-ladder givs), `func_80032608`,
+`inline` in its unit), `func_8003B700` (global-alloc order of cx/cy/b set by sched1 live length, refs equal to retail; cse folding `t5 >> 31` into a shift at 0x17D4), `func_80032608`,
 `func_80096BD8`, `func_80090D58`,
-`func_8002BB48` (29 words, sched order only: the D_800B7DF4 loop body's
-record loads and stores and `li 1` of D_800B839C in the 0x21 block; its 0x21
-block still reads D_800B7D10 through a volatile cast),
 `func_8007C7A4` (2 words: b's spill slot
 below one of the min/max loop's dead `(use)` slots).

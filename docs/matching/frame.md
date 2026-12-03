@@ -158,7 +158,7 @@ second giv); the entry code cannot be fixed on its own. A frame 16 bytes larger
 with the same slots used is not a spill-register effect (corrected): see
 [unused slots](#use-slots) below.
 
-**Examples.** `func_800436D8` (dat00/2A064, parked).
+**Examples.** `func_800436D8` (dat00/2A064).
 
 ## <a id="use-slots"></a>Unused 8-byte slots above the spill slots
 
@@ -180,9 +180,19 @@ block (retail loads `[0]` with its own `lui/lw`); replacing that `[0]` (probe
 only) shrank the frame by 8. What removes both slots (frame as retail): reading `[0]` through a second
 declaration of the same symbol (`extern int *OBJS[] __asm__("D_800BC790");`,
 `OBJS[0] + 9`): the two `symbol_ref`s are different rtx, so CSE does not
-rename the register. That is an alias, not the source form; a table whose
+rename the register. That is an alias, not the source form. A table whose
 element type is a struct pointer with a member argument (`T[0]->pos`, no
-cast in between) is the untested natural candidate.
+cast in between) was tested and is the plain form again (frame +16). What
+matched without an alias is the other side: the indexed read written as an
+integer sum with a shift, `*(int **)((int)D_800BC790 + (best << 2))`. An
+`ARRAY_REF` (or `(char *)T + best * 4`) expands to `(plus (mult idx 4) sym)`,
+which is not a legitimate address, so the symbol is forced into a register
+(`la`) that the later `[0]` read is renamed to; with the shift already in a
+register the sum `(plus reg sym)` is legitimate as it stands, no symbol
+register exists, and `[0]` keeps its own `lui/lw` with no USE. A byte offset
+in a variable (`o = best * 4; *(int **)((char *)T + o)`) does the same; a
+table pointer stepped in two statements (`e = T; e += best; t = *e`) gives
+the code but leaves a USE of `e`. Tagged FAKE(expr) in `func_800436D8`.
 How the register arises: an rvalue `D_800BC790[0]` (call argument
 `D_800BC790[0] + 9`, modifier 0) goes through `change_address`, which calls
 `memory_address` and forces the constant address into a register (`(set R
@@ -209,7 +219,7 @@ and the variable declared in its loop body: four slots `[use, use, b, use]`
 at 0x18..0x30. An unused frame gap can be several USE slots and a smaller
 array rather than one array.
 
-**Examples.** `func_800436D8` (dat00/2A064, parked), `func_8007C7A4`
+**Examples.** `func_800436D8` (dat00/2A064), `func_8007C7A4`
 (dat00/62720).
 
 ## <a id="caller-saves"></a>Caller-save slots around a call

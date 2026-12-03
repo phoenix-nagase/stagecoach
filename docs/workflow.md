@@ -39,9 +39,11 @@ text, also when it has a jump table).
 `tools/asmdiff.py candidate.c <addr> <size> 8 dat00` an aligned diff against
 retail whose last line carries the same word count as `trycc.py` (`--diff`
 keeps only the differing lines and two around each). Both
-`trycc.py` and `asmdiff.py` drop the `.extern` lines of the unit's entries in
-`config/usa/plain_externs.txt`, finding the unit from the address
-(`docs/toolchain.md`). Both also run the host-compiler check of the Makefile's
+`trycc.py` and `asmdiff.py` run maspsx and GNU as as the Makefile does
+(`MASPSX_DIR`, `--use-comm-section`, gas at `-G0`), so a candidate reaches a
+variable through `$gp` only if it, or a header it includes, declares it a
+common (`docs/toolchain.md`,
+"Small data and $gp"). Both also run the host-compiler check of the Makefile's
 `SYNTAX_CHECK`: an undeclared variable or a wrong pointer type stops them, an
 implicit function declaration only prints a warning (cc1 compiles it, but
 `make` rejects it, so declare the callee before integrating). When cc1 or

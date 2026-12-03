@@ -19,55 +19,19 @@ emits before switching streams, followed by `.globl name` if the function is
 global. This puts each deferred body back after its marker, in order, and moves
 the `.extern` declarations to the top so they still precede every use.
 
-    tools/ungpopt.py in.s out.s [plain-externs.txt [program/unit | src/path]]
+    tools/ungpopt.py in.s out.s
 
 It refuses rather than guesses: if the markers and the bodies do not pair up
 one-to-one and by name, it exits with an error.
-
-The optional list names small variables whose `.extern sym, size` line is
-dropped, so the assembler reaches them with lui instead of $gp. ASPSX used
-$gp only for small data it saw defined or common in the same file; a variable
-defined with an initialiser in one unit and declared `extern` in the others was
-reached with lui from those others. This project declares every global
-`extern` and lets the `.extern` size decide, so the exceptions are listed. An
-entry can be limited to one unit (`name @dat00/51B54`); the optional fourth
-argument names the unit being compiled, as `dat00/51B54` or its source path
-(tools/plainext.py has the format and the one reader every tool shares).
 """
-import os
 import re
 import sys
 
 
-def read_names(path, program=None, unit=None):
-    """Symbol names from a list file that apply to the unit: the unscoped ones
-    and those scoped to program/unit (plainext.names_for)."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from plainext import names_for
-    return names_for(program, unit, path=path)
-
-
-def drop_externs(lines, names):
-    """Remove `.extern name, size` lines for the given names."""
-    if not names:
-        return lines
-    return [l for l in lines
-            if not ((m := re.match(r"\s*\.extern\s+([^,\s]+)", l)) and m.group(1) in names)]
-
-
 def main():
-    if len(sys.argv) not in (3, 4, 5):
-        sys.exit("usage: ungpopt.py in.s out.s [plain-externs.txt [program/unit]]")
+    if len(sys.argv) != 3:
+        sys.exit("usage: ungpopt.py in.s out.s")
     lines = open(sys.argv[1]).read().splitlines(keepends=True)
-    if len(sys.argv) >= 4:
-        program = unit = None
-        if len(sys.argv) == 5:
-            if re.fullmatch(r"(main|dat00|dat01)/\w+", sys.argv[4]):
-                program, unit = sys.argv[4].split("/")
-            else:
-                from plainext import unit_of_path
-                program, unit = unit_of_path(sys.argv[4])
-        lines = drop_externs(lines, read_names(sys.argv[3], program, unit))
 
     ent = [i for i, l in enumerate(lines) if re.match(r"\s*\.ent\s", l)]
     if not ent:

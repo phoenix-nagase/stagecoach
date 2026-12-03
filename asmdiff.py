@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Side-by-side disassembly of retail and a candidate, aligned by difflib.
 
-    tools/asmdiff.py cand.c 0x80051F30 0x568 [G=8] [program=dat00] [--unit 51B54] [--warnings] [--diff]
+    tools/asmdiff.py cand.c 0x80051F30 0x568 [G=8] [program=dat00] [--warnings] [--diff]
 
---unit names the unit's source file stem for the unit-scoped entries of
-config/usa/plain_externs.txt; by default it is the unit that holds the address.
 --warnings shows cpp/cc1's header warnings, which are left out by default.
 --diff prints only the lines marked * with two lines of context around each
 (`...` between stretches), then the summary line.
@@ -34,9 +32,6 @@ import _venv
 _venv.reexec()
 import trycc
 argv = sys.argv[:]
-unit = None
-if "--unit" in argv:
-    i = argv.index("--unit"); unit = argv[i+1]; del argv[i:i+2]
 diff_only = "--diff" in argv
 if diff_only:
     argv.remove("--diff")
@@ -74,12 +69,8 @@ with tempfile.TemporaryDirectory() as tmp:
     j=lambda n: os.path.join(tmp,n)
     trycc.run([os.path.join(trycc.TOOLCHAIN,"cpp"),"-lang-c","-undef","-D__GNUC__=2","-I"+REPO+"/include",src,j("t.i")])
     trycc.run([os.path.join(trycc.TOOLCHAIN,"cc1"),"-quiet","-O2","-G"+G,j("t.i"),"-o",j("t.s")])
-    from ungpopt import drop_externs
-    from plainext import names_for, resolve
-    lines=drop_externs(open(j("t.s")).readlines(), names_for(prog, resolve(prog, unit, addr)))
-    open(j("t.s"),"w").writelines(lines)
-    subprocess.run([sys.executable,REPO+"/tools/maspsx/maspsx.py","--aspsx-version=2.34","--dont-expand-li",f"-G{G}"]+(["--expand-div"] if os.environ.get("EXPAND_DIV") else []),stdin=open(j("t.s")),stdout=open(j("t.masm"),"w"),check=True)
-    trycc.run([CROSS+"as","-EL","-march=r3000","-mabi=32","-I"+REPO,"-I"+REPO+"/include","-no-pad-sections","-O0","-G"+G,"-o",j("t.o"),j("t.masm")])
+    subprocess.run(trycc.maspsx_cmd(G, bool(os.environ.get("EXPAND_DIV"))),stdin=open(j("t.s")),stdout=open(j("t.masm"),"w"),check=True)
+    trycc.run(trycc.AS_CMD+["-o",j("t.o"),j("t.masm")])
     trycc.run([CROSS+"objcopy","-O","binary","--only-section=.text",j("t.o"),j("t.bin")])
     got=open(j("t.bin"),"rb").read()
     elf=trycc.linked_symbols(prog,"usa")

@@ -147,8 +147,19 @@ the series can start from it. Details and evidence are in the documents named.
   table, no read-only data). In the game program that was 787 of 910 stubs.
 - ASPSX used `$gp` only for small data defined or common in the same file. A
   variable initialised in one unit and read from others is reached with `lui`
-  there, whatever its size; list such variables so the `.extern` size is
-  dropped (`config/<region>/plain_externs.txt`).
+  there, whatever its size.
+- For any PSX game built at `-G8`: declare each small global that `-G8` code
+  reaches through `$gp` from more than its own file as a common (`int x;`, no
+  `extern`, no initialiser) in the shared header, and keep `extern` for one
+  reached with `lui`. Run maspsx unmodified with `--use-comm-section`, and
+  GNU as at `-G0`, so maspsx alone decides what is `$gp`, by ASPSX's rule. The
+  linker resolves each common to the variable's address in the split data or
+  the generated symbol assignments and allocates nothing. No assembler patch
+  and no exception list are needed: here 845 declarations changed from
+  `extern` to common and the build stayed byte-identical. Watch for one gap:
+  maspsx puts a `nop` before an indexed access of a small common when the
+  previous instruction loads the index, where ASPSX did not
+  (`docs/toolchain.md`, "Small data and $gp").
 - Two conversions can run at once in separate worktrees; expect merge
   conflicts in each unit's declaration block and the symbol list,
   and in a function both converted.
