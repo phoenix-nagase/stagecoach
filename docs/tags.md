@@ -38,6 +38,23 @@ A run of consecutive lines with the same `volatile` or `__asm__` form needs one
 tag, on the first line. A `while (0)` is covered by a tag on the line of its
 `do {`. Lines inside a `#define` are not checked.
 
+## Assembly that was never C: `HASM`
+
+Some stubs stay assembly for good: Sony's hand-written library routines (BIOS
+call stubs, kernel patches, the GTE matrix routines, the MDEC decoder) and
+the data islands inside the code. Their `INCLUDE_ASM` line carries a comment,
+named after splat's `hasm` segment type:
+
+```c
+INCLUDE_ASM("asm/usa/main/nonmatchings/7C00", InitHeap); /* HASM: hand-written assembly */
+INCLUDE_ASM("asm/usa/main/nonmatchings/A014", func_801D78BC); /* HASM: data in the code, not a function */
+```
+
+It changes nothing in the build. `tools/objdiff_report.py` counts these
+functions as matched, as projects that split hand-written assembly into
+`hasm` segments do; every other `INCLUDE_ASM` is code still to convert. It is
+not a steering tag and `tools/tags.py` does not list it.
+
 ## Listing
 
 ```sh

@@ -30,7 +30,34 @@ class Measures(unittest.TestCase):
         self.assertEqual(od.measures([])["matched_code_percent"], 100.0)
 
 
+class Data(unittest.TestCase):
+    def test_data_counts_and_completeness(self):
+        m = od.measures([("a", 0, 8, True)], [(".rodata", 30, True), (".data", 10, False)])
+        self.assertEqual((m["total_data"], m["matched_data"]), (40, 30))
+        self.assertEqual(m["matched_data_percent"], 75.0)
+        self.assertEqual(m["complete_units"], 0)      # unmatched data keeps it incomplete
+        m = od.measures([], [(".data", 10, False)])  # a raw data split
+        self.assertEqual((m["total_code"], m["matched_code_percent"]), (0, 100.0))
+        s = od.add(od.measures([("a", 0, 8, True)], [(".rodata", 30, True)]), m)
+        self.assertEqual((s["total_data"], s["matched_data"], s["complete_data"]), (40, 30, 30))
+        self.assertEqual(s["complete_data_percent"], 75.0)
+
+
 class Parsing(unittest.TestCase):
+    def test_hasm_marker(self):
+        src = ('INCLUDE_ASM("asm/usa/main/nonmatchings/7C00", InitHeap); /* HASM: hand-written assembly */\n'
+               'INCLUDE_ASM("asm/usa/main/nonmatchings/7C00", Exec);\n'
+               'INCLUDE_REGION_ASM("asm/eur/main/nonmatchings/8F60", write); /* HASM: hand-written */\n'
+               '/* HASM: not on a stub line */\n')
+        self.assertEqual(od.HASM.findall(src), ["InitHeap", "write"])
+
+    def test_section_headers(self):
+        text = ("  [ 1] .text             PROGBITS        00000000 000040 0001a0 00  AX  0   0 16\n"
+                "  [ 3] .rodata           PROGBITS        00000000 0001e0 000024 00   A  0   0  8\n"
+                "  [ 4] .sbss             NOBITS          00000000 000204 000004 00 WAp  0   0  4\n")
+        got = [(m.group(1), int(m.group(3), 16), m.group(4)) for m in od.SECTION.finditer(text)]
+        self.assertEqual(got, [(".text", 0x1a0, "AX"), (".rodata", 0x24, "A"), (".sbss", 4, "WAp")])
+
     def test_include_lines(self):
         masm = ('.include "include/macro.inc"\n'
                 '.include "asm/usa/dat00/nonmatchings/3F24/_start.s"\n'

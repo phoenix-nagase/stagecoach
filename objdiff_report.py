@@ -3,23 +3,31 @@
 
     tools/objdiff_report.py [region] [-o FILE]   # default: usa, to stdout
 
-Progress trackers (decmp.dev, among others) read the report that
-`objdiff-cli report generate -f json` writes. This project does not use
-objdiff: every build already rebuilds the retail bytes, so the measure that
-matters is which functions are C and which are still assembly. This tool
-writes that measure in objdiff's format (report.proto in objdiff-core):
+Progress trackers (decmp.dev, ByteMatch) read the report that
+`objdiff-cli report generate -f json` writes. Every build here already
+rebuilds the retail bytes, so the report counts what splat-based projects
+that use objdiff count when they compare the matching build with itself
+(Silent Hill's and FF7's decompilations, for example), in objdiff's format
+(report.proto in objdiff-core, version 2):
 
-- a unit for each C file, named `<program>/<file>` (`dat00/3F24`), whose
-  functions are those its object defines; functions of the code region that
-  no C file defines go into a unit `<program>/asm`;
-- a function counts as matched (fuzzy match 100) when it is written in C and
-  as unmatched (0) while the file includes it as assembly (`INCLUDE_ASM`,
-  read from the file's preprocessed `.masm`, so a release's own assembly
-  under `#if` counts for that release only);
-- a unit is complete when all its functions are C;
-- one category per program (main, dat00, dat01); format version 2;
-- data is not measured (total_data 0): the data is rebuilt exactly whether
-  or not the code that owns it is C.
+- a unit for each C file, named `<program>/<file>` (`dat00/3F24`), with the
+  functions its object defines; functions of the code region that no C file
+  defines go into a unit `<program>/asm`;
+- a function is matched (fuzzy match 100) when it is written in C, and
+  unmatched (0) while the file includes it as assembly (`INCLUDE_ASM`, read
+  from the file's preprocessed `.masm`, so a release's own assembly under
+  `#if` counts for that release only);
+- except that assembly which was never C counts as matched, as splat's
+  `hasm` (hand-written assembly) segments do in those projects: Sony's
+  hand-written library routines and the data islands in the code, each
+  marked in the C file by a comment on its line,
+  `INCLUDE_ASM(...); /* HASM: hand-written assembly */`;
+- data is the allocated, non-code sections of each object: a C file's data is
+  matched; the raw data splits that splat still emits as assembly
+  (`asm/<region>/<program>/data/*.s`, not yet owned by a C file) are units of
+  their own, `<program>/data/<name>`, and count as unmatched data;
+- a unit is complete when all its code and data are matched;
+- one category per program (main, dat00, dat01).
 
 Needs a build of the release (`make REGION=<region>`); readelf from the
 MIPS binutils must be in PATH. The numbers agree with tools/progress.py.
@@ -42,6 +50,9 @@ CATEGORIES = {"main": "Boot module", "dat00": "dat00 (the game)", "dat01": "dat0
 # objdiff's report format version (2: unit counts in the measures). Readers
 # treat a report without one as the oldest format and recompute its measures.
 REPORT_VERSION = 2
+HASM = re.compile(r'^\s*INCLUDE(?:_REGION)?_ASM\(\s*"[^"]*"\s*,\s*(\w+)\s*\);\s*/\*\s*HASM:', re.M)
+# A section header of `readelf -SW`: name, type, size, flags.
+SECTION = re.compile(r"\]\s+(\S+)\s+(\S+)\s+[0-9a-f]+\s+[0-9a-f]+\s+([0-9a-f]+)\s+[0-9a-f]+\s+([A-Za-z]*)\s+\d+")
 INCLUDE = re.compile(r'^\s*\.include\s+"asm/[^"]*/nonmatchings/[^"]*/(\w+)\.s"', re.M)
 
 
@@ -59,6 +70,20 @@ def symbols(path):
     return out
 
 
+def data_sections(path):
+    """[(section, size)] of an object's allocated sections that are not code."""
+    r = subprocess.run([CROSS + "readelf", "-SW", path], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(r.stderr)
+    out = []
+    for m in SECTION.finditer(r.stdout):
+        name, typ, size, flags = m.group(1), m.group(2), int(m.group(3), 16), m.group(4)
+        if "A" in flags and "X" not in flags and typ in ("PROGBITS", "NOBITS") and size \
+                and not name.startswith((".reginfo", ".MIPS", ".pdr", ".gnu")):
+            out.append((name, size))
+    return out
+
+
 def unit_files(build, sources):
     """[(unit name, source path, object, masm)] for the C files of a program."""
     out = []
@@ -71,33 +96,45 @@ def unit_files(build, sources):
     return out
 
 
-def measures(funcs):
-    """objdiff Measures of [(name, address, size, in_c)], code only."""
-    total = sum(f[2] for f in funcs)
-    matched = sum(f[2] for f in funcs if f[3])
-    n, done = len(funcs), sum(1 for f in funcs if f[3])
-    pct = lambda a, b: 100.0 * a / b if b else 100.0
-    return {"fuzzy_match_percent": pct(matched, total), "total_code": total, "matched_code": matched,
-            "matched_code_percent": pct(matched, total), "total_data": 0, "matched_data": 0,
-            "matched_data_percent": 100.0, "total_functions": n, "matched_functions": done,
-            "matched_functions_percent": pct(done, n), "complete_code": total if done == n else 0,
-            "complete_code_percent": 100.0 if done == n else 0.0, "complete_data": 0,
-            "complete_data_percent": 100.0, "total_units": 1, "complete_units": 1 if done == n else 0}
+def pct(a, b):
+    return 100.0 * a / b if b else 100.0
+
+
+def percents(m):
+    """Fill in the percentages of Measures m from its counts."""
+    m["matched_code_percent"] = m["fuzzy_match_percent"] = pct(m["matched_code"], m["total_code"])
+    m["matched_data_percent"] = pct(m["matched_data"], m["total_data"])
+    m["matched_functions_percent"] = pct(m["matched_functions"], m["total_functions"])
+    m["complete_code_percent"] = pct(m["complete_code"], m["total_code"])
+    m["complete_data_percent"] = pct(m["complete_data"], m["total_data"])
+    return m
+
+
+def measures(funcs, data=()):
+    """objdiff Measures of one unit: funcs [(name, address, size, matched)],
+    data [(section, size, matched)]."""
+    code, done_code = sum(f[2] for f in funcs), sum(f[2] for f in funcs if f[3])
+    dat, done_dat = sum(d[1] for d in data), sum(d[1] for d in data if d[2])
+    complete = done_code == code and done_dat == dat
+    return percents({
+        "fuzzy_match_percent": 0.0, "total_code": code, "matched_code": done_code,
+        "matched_code_percent": 0.0, "total_data": dat, "matched_data": done_dat,
+        "matched_data_percent": 0.0, "total_functions": len(funcs),
+        "matched_functions": sum(1 for f in funcs if f[3]), "matched_functions_percent": 0.0,
+        "complete_code": code if complete else 0, "complete_code_percent": 0.0,
+        "complete_data": dat if complete else 0, "complete_data_percent": 0.0,
+        "total_units": 1, "complete_units": 1 if complete else 0})
 
 
 def add(a, b):
     """Sum of two Measures, percentages recomputed."""
-    out = {k: a[k] + b[k] for k in a if not k.endswith("percent")}
-    pct = lambda x, y: 100.0 * x / y if y else 100.0
-    out["matched_code_percent"] = out["fuzzy_match_percent"] = pct(out["matched_code"], out["total_code"])
-    out["matched_functions_percent"] = pct(out["matched_functions"], out["total_functions"])
-    out["complete_code_percent"] = pct(out["complete_code"], out["total_code"])
-    out["matched_data_percent"] = out["complete_data_percent"] = 100.0
-    return out
+    return percents({k: a[k] + b[k] for k in a if not k.endswith("percent")} |
+                    {k: 0.0 for k in a if k.endswith("percent")})
 
 
 def program_units(build, prog, text, sources):
-    """[(unit name, source path or None, [(name, address, size, in_c)])]."""
+    """[(unit name, source path or None, funcs, data)]: funcs
+    [(name, address, size, matched)], data [(section, size, matched)]."""
     elf = os.path.join(build, prog + ".elf")
     if not os.path.exists(elf):
         sys.exit("no linked ELF at %s; run make first" % os.path.relpath(elf, REPO))
@@ -111,17 +148,24 @@ def program_units(build, prog, text, sources):
         if not os.path.exists(obj):
             sys.exit("no object %s; run make first" % os.path.relpath(obj, REPO))
         asm = set(INCLUDE.findall(open(masm).read())) if os.path.exists(masm) else set()
+        hasm = set(HASM.findall(open(os.path.join(REPO, src)).read()))
         funcs = []
         for name, _, _ in symbols(obj):
             if name in by_name and by_name[name][0] not in seen:
                 addr, size = by_name[name]
                 seen.add(addr)
-                funcs.append((name, addr, size, name not in asm))
-        if funcs:
-            units.append((unit, src, sorted(funcs, key=lambda f: f[1])))
+                funcs.append((name, addr, size, name not in asm or name in hasm))
+        data = [(s, n, True) for s, n in data_sections(obj)]
+        if funcs or data:
+            units.append((unit, src, sorted(funcs, key=lambda f: f[1]), data))
     rest = sorted((addr, name, size) for addr, (name, size) in linked.items() if addr not in seen)
     if rest:
-        units.append((prog + "/asm", None, [(n, a, s, False) for a, n, s in rest]))
+        units.append((prog + "/asm", None, [(n, a, s, False) for a, n, s in rest], []))
+    region = os.path.basename(build)
+    for obj in sorted(glob.glob(os.path.join(build, "asm", region, prog, "data", "*.s.o"))):
+        data = [(s, n, False) for s, n in data_sections(obj)]
+        if data:
+            units.append(("%s/data/%s" % (prog, os.path.basename(obj)[:-len(".s.o")]), None, [], data))
     return units
 
 
@@ -133,8 +177,8 @@ def report(region):
         if prog != "main" and not os.path.exists(os.path.join(build, prog + ".elf")):
             continue
         m_prog = None
-        for unit, src, funcs in program_units(build, prog, text, sources):
-            m = measures(funcs)
+        for unit, src, funcs, data in program_units(build, prog, text, sources):
+            m = measures(funcs, data)
             m_prog = m if m_prog is None else add(m_prog, m)
             meta = {"complete": m["complete_units"] == 1, "module_name": prog,
                     "progress_categories": [prog]}
@@ -143,7 +187,9 @@ def report(region):
             else:
                 meta["auto_generated"] = True
             units.append({
-                "name": unit, "measures": m, "sections": [],
+                "name": unit, "measures": m,
+                "sections": [{"name": s, "size": n, "fuzzy_match_percent": 100.0 if ok else 0.0}
+                             for s, n, ok in data],
                 "functions": [{"name": n, "size": s, "fuzzy_match_percent": 100.0 if c else 0.0,
                                "metadata": {"virtual_address": a}} for n, a, s, c in funcs],
                 "metadata": meta})

@@ -31,7 +31,7 @@ each file explains it in full.
 | `ungpopt.py` | puts function bodies back in place after the compiler defers them under a non-zero `-G` |
 | `verify.py` | compares the rebuilt images with the retail ones (`make`, `make diff`) |
 | `progress.py` | counts the functions in C, by number and by bytes, and the named ones, then what is left: functions to convert, data to name, raw offsets and address-named structs, steering tags, other releases (`make progress`) |
-| `objdiff_report.py` | writes the same measure as a progress report in objdiff's JSON format, for trackers such as decmp.dev: a unit per C file, a function matched once it is C |
+| `objdiff_report.py` | writes progress as an objdiff report for trackers (decmp.dev, ByteMatch), counted as splat and objdiff projects do: a unit per C file, a function matched once it is C or marked `HASM` (assembly that was never C), data matched once a C file owns it |
 
 **Comparing a candidate with retail**
 
