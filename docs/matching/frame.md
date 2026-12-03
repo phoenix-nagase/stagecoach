@@ -23,35 +23,35 @@ searches backwards and on reaching a label inserts `(use (reg N))` there. The
 
 **Change it.** Match the loop form. A frame 8 bytes *short* with every block
 right points at a loop written as do-while that was a `for`: retail's 80 in
-`func_800962B4` came from the `for` form (the guard-plus-`do` rewrite matched
+`brief_map_draw` came from the `for` form (the guard-plus-`do` rewrite matched
 the code with 72). A zero-fill loop counting with a separate variable (`for (n
 = 0; n < width; n++)`) instead of `for (i = 0; ...)` removed an extra slot in
-`func_80060F3C`. `n = 16; for (; i < n; i++)` reproduced an extra slot
-(`func_8006D664`). Look for the loop form before padding the frame.
+`font_printf`. `n = 16; for (; i < n; i++)` reproduced an extra slot
+(`loadscr_load`). Look for the loop form before padding the frame.
 
 The combine kind comes from a three-insn combination whose first insn stays:
-`r = sym; a = i + r; load (a)` with `r` used again. In `func_80074CCC` the x
+`r = sym; a = i + r; load (a)` with `r` used again. In `keycfg_draw_label` the x
 and y halves of `D_800B97E8[idx]` were read as `sym + idx * 4` and `sym + 2 +
 idx * 4`; cse wrote the second base as `r + 2`, so `r` had two uses and the
 first address left a `(use)` (frame 0x38 for 0x30). Reading y through the
 symbol at +2 under its own name (`D_800B97EA + idx * 4`) gives each base one
 use and no slot; a struct array (`[idx].x`, `.y`) removes the slot too but
 makes one `la` base where retail has two `lui at` loads. The slot that stayed
-was the pointer table's (`D_800B8680[D_800B7E14]`), whose symbol register is
+was the pointer table's (`menu_tile_prims[disp_buf]`), whose symbol register is
 used again in the loop.
 
 *Earlier belief:* "a `for` or `while` loop in a function with stack arrays adds
 8 unused bytes; a `do`-`while` does not." That is this mechanism; it does not
 depend on stack arrays.
 
-In `func_8007C7A4` (dat00/62720, parked) the build had three such slots
+In `sndtest_draw` (dat00/62720, parked) the build had three such slots
 (two from `short` compares at labels in a min/max loop, one from a `for (i =
 0; i < cnt; i++)` tile loop): `i = 0; if (cnt > 0) do { ... i++; } while (i
 < cnt);` removed the third and gave retail's 0x60. Combine's slots are
 allocated after the spilled user variables (by pseudo number), so they also
 move a spilled local's offset.
 
-**Examples.** `func_800962B4` (dat00/70DCC), `func_80060F3C` (dat00/47220), `func_80074CCC` (dat00/5BD60), `func_8007C7A4` (dat00/62720, parked).
+**Examples.** `brief_map_draw` (dat00/70DCC), `font_printf` (dat00/47220), `keycfg_draw_label` (dat00/5BD60), `sndtest_draw` (dat00/62720, parked).
 
 ## <a id="dead-pseudo"></a>Dead pseudos that still get slots
 
@@ -60,12 +60,12 @@ that global-alloc gives a stack slot even though combine removes it; a dead
 sign-extension of a `short` compare costs one too.
 
 **Change it.** `x >> 1` (when `x` is known positive) gave retail's 64-byte frame
-in `func_80053868`. Where retail's frame was 8 bytes larger with no visible
+in `death_blast_column`. Where retail's frame was 8 bytes larger with no visible
 use, `char buf[8]` sized to the real buffer absorbed a dead sign-extension
-(`func_8009D22C`). Dropping a `t = G` local also removed 16 extra frame bytes
-(`func_80078700`).
+(`dmgcost_frame`). Dropping a `t = G` local also removed 16 extra frame bytes
+(`keycfg_draw_pad3`).
 
-**Examples.** `func_80053868` (dat00/38640), `func_8009D22C` (dat00/70DCC), `func_80078700` (dat00/5BD60).
+**Examples.** `death_blast_column` (dat00/38640), `dmgcost_frame` (dat00/70DCC), `keycfg_draw_pad3` (dat00/5BD60).
 
 ## <a id="unused-locals"></a>Unused locals and padding
 
@@ -79,9 +79,9 @@ comes out by itself.
 
 **Change it.** Declare the local that makes the frame, tagged `FAKE(pad)`
 ([../tags.md](../tags.md)): 16 bytes in
-`func_801CB6D0`; `int
-pad[2]` after the last array (`func_800545A4`); `int pad[4]` with
-`func_80078EF4`'s options struct; one oversize `int d[26]` with constant-vector
+`disp_present`; `int
+pad[2]` after the last array (`ai_fly_to_obj`); `int pad[4]` with
+`gamecfg_update`'s options struct; one oversize `int d[26]` with constant-vector
 copies; a stack local wider than the code uses (one record only ever had two
 fields written but needed four). Locals starting at 24 in a 176 frame whose
 saves start at 160 means an 8-byte local declared first and a smaller buffer
@@ -94,9 +94,9 @@ Do not pad an empty 8-byte frame (`addiu sp,sp,-8` with nothing stored): it
 came out by itself once the rest matched, and `int pad[2]` made it 16. A leaf
 function's frame adjustment in mid-function (`addiu sp,-8` before a loop, `+8`
 at its exit) is an 8-byte frame whose `addiu` the scheduler moved down; an
-unused `int pad[2]` gives 16, not 8 (`func_8008D2CC`).
+unused `int pad[2]` gives 16, not 8 (`sup_order_layout`).
 
-**Examples.** `func_801CB6D0` (main/3610), `func_800545A4` (dat00/38640), `func_8008D2CC` (dat00/70DCC).
+**Examples.** `disp_present` (main/3610), `ai_fly_to_obj` (dat00/38640), `sup_order_layout` (dat00/70DCC).
 
 ## <a id="slot-order"></a>Which local goes where
 
@@ -106,14 +106,14 @@ first taken, an array local at its declaration; an array declared at the top is
 allocated below the address-taken scalars, in an inner block after them. An
 address-taken scalar (`(void)&ap;`) gets an 8-byte-aligned slot.
 
-**Change it.** Order the declarations (`func_80064010`: the colour array at
+**Change it.** Order the declarations (`fog_clut_fade`: the colour array at
 0x10, then the `RECT`, then the pixel buffer). To put an array above scalars,
 make the scalars an array too. An unused `volatile` local declared first moves
 the others up by its size (`StCdInterrupt`'s status shorts at 0x22, 0x24). A
 local array initialised with addresses is built in a stack temporary, and a
 later block-local takes the temporary's slot.
 
-**Examples.** `func_80064010` (dat00/4BCA0), `func_8007E144` (dat00/62720), `StCdInterrupt` (dat01/A7A4).
+**Examples.** `fog_clut_fade` (dat00/4BCA0), `func_8007E144` (dat00/62720), `StCdInterrupt` (dat01/A7A4).
 
 ## <a id="spills"></a>Spill slots follow pseudo order
 
@@ -123,27 +123,27 @@ later block-local takes the temporary's slot.
 **Why.** reload gives the pseudos that got no register their stack slots in
 pseudo order, lowest first, and pseudo numbers follow declaration order. A
 hoisted constant that gets no hard register is given a stack slot too, and
-reload traffic through one temporary is spilling: in `func_80090D58` retail's
+reload traffic through one temporary is spilling: in `acsel_draw_gauges` retail's
 `lw/addiu/sw t5` on `0x30(sp)`/`0x38(sp)` and the `lui t5,0xFF00` at each use are
 two offsets and two hoisted constants that got no register. Written as plain
 `int` locals, they spill the same way.
 
 **Change it.** Declare the spilled locals in retail's slot order: in
-`func_80029780` declaring `i, f14, f18, flags` first put them at 16, 24, 32, 40
+`flt_init_player` declaring `i, f14, f18, flags` first put them at 16, 24, 32, 40
 as in retail. A loop indexing a local array (`p[i]` over a stack array) keeps
 the array's address in a pseudo that may be spilled; declaring `int *p = t`
 makes it a register instead (retail's choice shows as a stack reload of the
 address). Indexing the array directly instead of through a copied pointer
-changes which values are spilled (`func_801CBAC4`).
+changes which values are spilled (`boot_init_prims`).
 
 *Earlier belief:* declaration order did not move the spill slots of
-`func_80029780`; that draft had other pseudos in between.
+`flt_init_player`; that draft had other pseudos in between.
 
-**Unresolved.** In `func_80029780` retail also keeps values across a call in
+**Unresolved.** In `flt_init_player` retail also keeps values across a call in
 the argument registers of an earlier call and puts four spilled pseudos in the
 opposite slot order ([unsolved.md](unsolved.md#global-alloc)).
 
-**Examples.** `func_80029780` (dat00/3F24, still assembly), `func_80090D58` (dat00/70DCC, still assembly), `func_801CBAC4` (main/3610).
+**Examples.** `flt_init_player` (dat00/3F24, still assembly), `acsel_draw_gauges` (dat00/70DCC, still assembly), `boot_init_prims` (main/3610).
 
 ## <a id="spill-regs"></a>Reload's spill registers
 
@@ -158,7 +158,7 @@ second giv); the entry code cannot be fixed on its own. A frame 16 bytes larger
 with the same slots used is not a spill-register effect (corrected): see
 [unused slots](#use-slots) below.
 
-**Examples.** `func_800436D8` (dat00/2A064).
+**Examples.** `hud_update_targets` (dat00/2A064).
 
 ## <a id="use-slots"></a>Unused 8-byte slots above the spill slots
 
@@ -174,7 +174,7 @@ Each such pseudo is 8 bytes of frame. `ccdump insns lreg` lists them as
 `(use (reg:SI N))` with uids above the last insn's.
 
 **Change it.** Count the USE pseudos and find the one retail does not have:
-in `func_800436D8` one comes from CSE sharing a `la D_800BC790` between
+in `hud_update_targets` one comes from CSE sharing a `la D_800BC790` between
 `D_800BC790[best]` and a following `D_800BC790[0]` in the same extended
 block (retail loads `[0]` with its own `lui/lw`); replacing that `[0]` (probe
 only) shrank the frame by 8. What removes both slots (frame as retail): reading `[0]` through a second
@@ -192,7 +192,7 @@ register the sum `(plus reg sym)` is legitimate as it stands, no symbol
 register exists, and `[0]` keeps its own `lui/lw` with no USE. A byte offset
 in a variable (`o = best * 4; *(int **)((char *)T + o)`) does the same; a
 table pointer stepped in two statements (`e = T; e += best; t = *e`) gives
-the code but leaves a USE of `e`. Tagged FAKE(expr) in `func_800436D8`.
+the code but leaves a USE of `e`. Tagged FAKE(expr) in `hud_update_targets`.
 How the register arises: an rvalue `D_800BC790[0]` (call argument
 `D_800BC790[0] + 9`, modifier 0) goes through `change_address`, which calls
 `memory_address` and forces the constant address into a register (`(set R
@@ -211,7 +211,7 @@ so their offsets say where each pseudo was created: a variable declared in an
 inner block is numbered after the temporaries of all code before that block,
 and a pseudo made by a later pass (the duplicated exit test of a `for` loop)
 after everything. Before steering the number of USE slots, question the size
-of any local array above them: `func_8007C7A4` sat at 2 words (a spill slot
+of any local array above them: `sndtest_draw` sat at 2 words (a spill slot
 at sp+0x20 for retail's sp+0x28) with `char buf[16]` sized to fit the frame,
 a do-while with a hand-written guard to avoid the `for` loop's USE, and the
 spilled variable declared at the top. Retail was `char buf[8]`, a plain `for`
@@ -219,7 +219,7 @@ and the variable declared in its loop body: four slots `[use, use, b, use]`
 at 0x18..0x30. An unused frame gap can be several USE slots and a smaller
 array rather than one array.
 
-**Examples.** `func_800436D8` (dat00/2A064), `func_8007C7A4`
+**Examples.** `hud_update_targets` (dat00/2A064), `sndtest_draw`
 (dat00/62720).
 
 ## <a id="caller-saves"></a>Caller-save slots around a call
@@ -240,11 +240,11 @@ through every loop of the body and crosses calls it never meets in the source.
 the extra pseudo (`conflicts N` says "crosses 1 call"; `rank` gives its
 register). Retail keeping that value in an `s` register means it was not
 profitable there: fewer refs (a different variable or a recomputed value), or
-no carried life. In `func_80096BD8` (dat00/70DCC, parked) the extra spills
+no carried life. In `brief_terrain_draw` (dat00/70DCC, parked) the extra spills
 came from one `prim` pointer reused for two primitive lists (quads, then the
 colour triangles): a variable per list gave retail's size and spill count;
 the residue there is global-alloc order (`m` and `z` in each other's
 `fp`/`t8`).
 
-**Examples.** `func_80096BD8` (dat00/70DCC, parked).
+**Examples.** `brief_terrain_draw` (dat00/70DCC, parked).
 

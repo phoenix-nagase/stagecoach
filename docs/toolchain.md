@@ -191,7 +191,7 @@ declares each small variable the way the original source must have:
 - reached through `$gp` from a `-G8` unit: a common, `int x;` (no `extern`,
   no initialiser), in the program's `variables.h`, so every unit sees the same
   common, as a header of the period would have had it;
-- reached with `lui`: `extern int x;`. That covers `D_800B71A8`, the one
+- reached with `lui`: `extern int x;`. That covers `game_state`, the one
   initialised small variable that other units read (259 reads, all `lui`), and
   words of `.bss` objects that a unit reads as scalars;
 - reached through `$gp` in one unit and with `lui` in another: `extern` in the
@@ -238,8 +238,8 @@ the symbol is small data of the file (what GNU as at `-G8` would make of it,
 `addu $at,$2,$gp`), and puts a `nop` between. Its own expansion starts with
 `lui $at`, which does not read the index, and retail has no `nop`. Three
 places in dat00 have the pattern, all indexing `D_800B83E8`:
-`func_80083090` (`6991C.c`, where it is `extern`), `func_80083944`
-(`6B530.c`) and `func_8008977C` (`70DCC.c`). The last two units hold it as a
+`msel_init` (`6991C.c`, where it is `extern`), `msel_mission_init`
+(`6B530.c`) and `msel_map_frame` (`70DCC.c`). The last two units hold it as a
 common, so there the indexed view is declared under the label
 `D_800B83E8+0` (an `ALIAS`), which maspsx does not take for the common and
 which assembles to the same `lui`/`%lo` pair.
@@ -250,14 +250,14 @@ defined by the split data, so its field at an offset comes out as `lui`. None
 reached at an offset is converted yet; until a unit owns its `.sbss`, declare
 such a field as its own scalar common under its own name
 (`docs/matching/data.md`, "A `$gp` symbol at an offset needs its own name";
-`D_800B79FC`, `D_800B7BAC`).
+`hud_gauge_prims_1`, `sndtest_peak_r`).
 
 ### `$gp` only at offset zero of an external
 
 Retail reaches a small common or extern through `$gp` only as a bare symbol. A
 field or element at a constant offset, `sym+N`, gets `lui` and `%lo`: a RECT at
 `0x800B8390` has `x` through `$gp` and `y`, `w`, `h` through `lui`, and
-`&D_800B8390` is passed on. The counts over dat00's six game units (8,708 `$gp`
+`&title_wipe_rect` is passed on. The counts over dat00's six game units (8,708 `$gp`
 accesses; 330 direct `lui` loads and stores into `.sdata`/`.sbss`/small
 common, plus 183 indexed and 271 address-takings, which are `lui` under any
 rule):
@@ -268,36 +268,36 @@ rule):
   reached through `$gp`.
 - None of the 7,375 `$gp` accesses to small commons lands inside an object
   whose start the same function takes the address of or indexes.
-- The rest are `D_800B71A8` (259, the initialised variable above), two in
-  crt0, and six in `func_8006A290`: bare accesses (four of `0x800B8104`, one a
+- The rest are `game_state` (259, the initialised variable above), two in
+  crt0, and six in `demo_draw`: bare accesses (four of `0x800B8104`, one a
   store through `$at`, two of `0x800B8580`) through `lui`. Both variables are
-  used by no other function except `func_8006B6B0`, in the same unit, which
+  used by no other function except `demo_init`, in the same unit, which
   stores both through `$gp`.
 
 So a pair of words where the first is reached through `$gp` and the second with
-`lui` is one two-word common: `D_800B8040`, `D_800B8190`, `D_800B79F8` and
-`D_800B7BA8` are declared as two-element arrays.
+`lui` is one two-word common: `D_800B8040`, `hud_prims`, `hud_gauge_prims` and
+`sndtest_peak_l` are declared as two-element arrays.
 
 That pair fits ASPSX's rule: `$gp` only for a symbol it has seen as small data
-in the same file. `func_8006B6B0` sets both, so its file is the likely owner,
-with `int D_800B8104;` (a `.comm`); `func_8006A290` saw only an `extern`.
+in the same file. `demo_init` sets both, so its file is the likely owner,
+with `int D_800B8104;` (a `.comm`); `demo_draw` saw only an `extern`.
 Either the two functions were in different files, so `51B54` is more than one
 unit with a boundary between `0x8006A290` and `0x8006B6B0`, or the definition
 came between them in one file and the original toolchain emitted functions in
-source order (one pass, no `.comm` yet at `func_8006A290`). The second reading
+source order (one pass, no `.comm` yet at `demo_draw`). The second reading
 does not hold for this compiler: with a non-zero `-G` cc1 defers every function
 body to the end of its output, so the `.comm` and `.extern` lines of a file
 come before all of its code (checked: a function, then `int x;`, then a second
 function gives `.comm x,4` above both bodies). A one-pass assembler would have
-seen the `.comm` before `func_8006A290`, so the two functions were in
+seen the `.comm` before `demo_draw`, so the two functions were in
 different files, with the boundary at `0x8006B3CC`, `0x8006B5FC` or
-`0x8006B6B0`. Nothing says which: `func_8006B3CC` and `func_8006B5FC` touch
-neither variable (each reaches `D_800B8344` and `D_800B84E0` through `$gp` and
-`D_801F7EA0` through `lui` as any `-G 8` unit does), so the evidence allows
+`0x8006B6B0`. Nothing says which: `demo_texts_update` and `demo_texts_draw` touch
+neither variable (each reaches `demo_text_count` and `D_800B84E0` through `$gp` and
+`demo_texts` through `lui` as any `-G 8` unit does), so the evidence allows
 all three, and the latest, `0x8006B6B0`, is taken. The unit is split there:
 `51B54.c` ends at `0x8006B6B0` and `536B0.c` (file offset `0x536B0`) starts
-with `func_8006B6B0`. The read-only data (`0x800190D0`-`0x800191C4`, the jump
-tables of `func_8006C4E0` and later) is all after the boundary, so `536B0` owns
+with `demo_init`. The read-only data (`0x800190D0`-`0x800191C4`, the jump
+tables of `demo_init_objects` and later) is all after the boundary, so `536B0` owns
 it and `51B54` owns none; neither has data or `.bss` of its own. The two
 variables are `extern` in `dat00/variables.h` and common in `536B0.c`. If a
 later match shows one of the two moved functions needs the other side, move
@@ -306,8 +306,8 @@ the line in `config/usa/dat00.yaml` and the functions with it.
 The alternative, that these are fields of something too big for small data,
 does not hold: the small-common area holds only objects of at most 8 bytes
 (anything larger goes to `.bss`), and `x` of the RECT is reached through `$gp`.
-A RECT is exactly 8 bytes, so at `-G8` `cc1` writes `.comm D_800B8390, 8` and
-`sh $0,D_800B8390+2`, and maspsx gives the offset `lui`.
+A RECT is exactly 8 bytes, so at `-G8` `cc1` writes `.comm title_wipe_rect, 8` and
+`sh $0,title_wipe_rect+2`, and maspsx gives the offset `lui`.
 
 Statics are different. 37 `$gp` accesses in `.sbss` (13 objects) are at an
 offset into an array the function indexes or a RECT-like object whose address

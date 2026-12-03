@@ -50,6 +50,8 @@ the one you have (and their twins in the other programs); copying a matched
 sibling's form is the cheapest fix there is.
 `tools/dataref.py --structs -p dat00` proposes typedefs for strided records and
 runs; most alias problems are a record that should be a struct.
+`tools/structs.py offsets` maps a record the C reaches through raw offsets, and
+`retype` rewrites it to fields, keeping only what compiles the same.
 
 ## Which pass owns it
 

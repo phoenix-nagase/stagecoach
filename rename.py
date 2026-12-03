@@ -10,13 +10,17 @@ Programs are main (the boot module), dat00 and dat01. For each rename:
 
 - the symbol's line in config/usa/symbol_addrs*.txt of that program is
   rewritten, keeping its address, attributes and trailing comment; a symbol
-  that had no line gets one. A line inside the block tools/twins.py
+  that had no line gets one (`type:func` for a function, no type for data; a
+  symbol past the end of the image, a .bss object, also gets `segment:<name>`,
+  which splat wants for a symbol it cannot place). A line inside the block tools/twins.py
   --write-names generates moves out of it, above the block, since that block is
   rewritten from the source program's names and would otherwise lose it;
 - every whole-word use is rewritten in src/, include/, drafts/ (file names
   too, and the program's rows of parked.txt and tried.tsv; a draft of a
   function with a real name is drafts/<name>.<program>.c, see draft_path),
-  docs/ and README.md. An address name (func_XXXXXXXX, D_XXXXXXXX) is rewritten
+  docs/ and README.md, and in the regexes of config/tags_allow.txt whose
+  path is one of the files rewritten, and in the comments of the program's
+  split config (config/<region>/<program>.yaml). An address name (func_XXXXXXXX, D_XXXXXXXX) is rewritten
   everywhere when no other program uses the same name; any other name is
   rewritten only in the program's own files (src/<program>/,
   include/<program>/, its doc), and its uses in shared files are listed for a
@@ -40,6 +44,7 @@ tools use to get a function's address from the symbol files instead of its
 name.
 """
 import argparse
+import fnmatch
 import glob
 import os
 import re
@@ -202,7 +207,7 @@ def own_files(program):
 
 def all_files():
     pats = ["src/**/*.c", "src/**/*.h", "include/**/*.h", "include/**/*.inc",
-            "docs/*.md", "README.md", "drafts/*.c", "drafts/*.md",
+            "docs/*.md", "docs/matching/*.md", "README.md", "drafts/*.c", "drafts/*.md",
             "drafts/loop/*.c", "drafts/parked.txt", "drafts/tried.tsv"]
     out = set()
     for p in pats:
@@ -248,6 +253,73 @@ def unique_name(name, program, region):
 
 # ------------------------------------------------------------------ edits
 
+def image_range(program, region="usa"):
+    """[start, end) of the program's image as its split config lays it out
+    (the segment's vram, and the size the config's last line gives), or None."""
+    try:
+        text = open(os.path.join(REPO, "config", region, f"{program}.yaml")).read()
+    except OSError:
+        return None
+    v = re.search(r"^\s+vram:\s*(0x[0-9A-Fa-f]+)", text, re.M)
+    e = re.findall(r"^\s*-\s*\[(0x[0-9A-Fa-f]+)\]\s*$", text, re.M)
+    if not v or not e:
+        return None
+    start = int(v.group(1), 16)
+    return start, start + int(e[-1], 16)
+
+
+def outside_image(program, addr, region="usa"):
+    """Whether addr lies outside every segment of the program (a .bss object
+    past the end of the image): splat cannot place such a symbol and stops
+    with "Unable to determine a segment" """
+    r = image_range(program, region)
+    return r is not None and not r[0] <= addr < r[1]
+
+
+def with_segment(comment, program, addr, region="usa"):
+    """The `; // ...` tail of a symbol line, with `segment:<name>` added when
+    the address is outside the image and the line does not say it already.
+    Splat prints "Unable to determine a segment" for such a user symbol (an
+    object of .bss past the end of the image) otherwise; the symbol still
+    reaches the linker through undefined_syms_auto, as before. (`absolute:True`
+    would silence it too, but takes the symbol out of that file and the link
+    fails.)"""
+    if "segment:" in comment or "absolute:" in comment \
+            or not outside_image(program, addr, region):
+        return comment
+    body = comment.split("//", 1)[1].strip() if "//" in comment else ""
+    return "; // " + (body + " " if body else "") + f"segment:{segment_name(program, region)}"
+
+
+def segment_name(program, region="usa"):
+    """The name of the program's one top-level segment in its split config."""
+    try:
+        text = open(os.path.join(REPO, "config", region, f"{program}.yaml")).read()
+    except OSError:
+        return program
+    m = re.search(r"^segments:\s*\n\s*-\s*name:\s*(\S+)", text, re.M)
+    return m.group(1) if m else program
+
+
+def is_function(program, old, addr):
+    """Whether a symbol is code: an address name says so (func_ against D_ and
+    jtbl_), any other name by where the address is."""
+    if old.startswith("func_"):
+        return True
+    if old.startswith(("D_", "jtbl_")):
+        return False
+    lo, hi = TEXT[program]
+    return lo <= addr < hi
+
+
+def new_line(program, old, new, addr, region="usa"):
+    """The symbol file line for a symbol that had none. A function is
+    `type:func`; a data symbol carries no type, as every data line of the
+    files does."""
+    tail = "; // type:func" if is_function(program, old, addr) else ";"
+    return f"{new} = 0x{addr:08X}" + with_segment(tail, program, addr, region)
+
+
 def edit_symfile(program, old, new, addr, region, dry):
     path = symfile(program, region)
     lines = open(path).read().split("\n")
@@ -261,14 +333,15 @@ def edit_symfile(program, old, new, addr, region, dry):
             inside = False
         m = SYMLINE.match(line)
         if m and m.group(2) == old and int(m.group(4), 16) == addr:
-            line = m.group(1) + new + m.group(3) + m.group(4) + m.group(5)
+            line = m.group(1) + new + m.group(3) + m.group(4) + \
+                with_segment(m.group(5), program, addr, region)
             hits += 1
             if inside:
                 moved.append(line)
                 continue
         keep.append(line)
     if not hits:
-        moved.append(f"{new} = 0x{addr:08X}; // type:func")
+        moved.append(new_line(program, old, new, addr, region))
     if moved:
         keep = insert_section(keep, moved)
     if not dry:
@@ -343,10 +416,45 @@ def edit_texts(program, old, new, region, dry, notes):
         changed.append(f"{rel} -> {os.path.relpath(dst, REPO)}")
         if not dry:
             os.rename(path, dst)
-    for y in glob.glob(os.path.join(REPO, "config", region, "*.yaml")):
-        if re.search(rf"\b{re.escape(old)}\b", open(y).read()):
-            notes.append(f"{os.path.relpath(y, REPO)}: a comment names {old}; "
-                         "the split config is left as it is")
+    allow = os.path.join(REPO, "config", "tags_allow.txt")
+    if os.path.isfile(allow):
+        text = open(allow).read()
+        out = []
+        for l in text.split("\n"):
+            pat = l.split(":", 1)[0]
+            if not l.startswith("#") and ":" in l and (shared_ok or any(
+                    fnmatch.fnmatch(os.path.relpath(f, REPO), pat) for f in own)):
+                l = sub_word(l, old, new)
+            out.append(l)
+        nt = "\n".join(out)
+        if nt != text:
+            changed.append(os.path.relpath(allow, REPO))
+            if not dry:
+                open(allow, "w").write(nt)
+    for y in sorted(glob.glob(os.path.join(REPO, "config", region, "*.yaml"))):
+        text = open(y).read()
+        if not re.search(rf"\b{re.escape(old)}\b", text):
+            continue
+        rel = os.path.relpath(y, REPO)
+        if not shared_ok and os.path.basename(y) != f"{program}.yaml":
+            notes.append(f"{rel}: a comment names {old}, which other programs "
+                         "use too; not changed, edit by hand")
+            continue
+        out, kept = [], False
+        for l in text.split("\n"):
+            i = l.find("#") if "#" in l else len(l)
+            if re.search(rf"\b{re.escape(old)}\b", l[:i]):
+                kept = True     # outside a comment: a split setting
+            l = l[:i] + sub_word(l[i:], old, new)
+            out.append(l)
+        if kept:
+            notes.append(f"{rel}: names {old} outside a comment; that is left "
+                         "as it is")
+        nt = "\n".join(out)
+        if nt != text:
+            changed.append(rel)
+            if not dry:
+                open(y, "w").write(nt)
     return changed
 
 

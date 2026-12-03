@@ -30,7 +30,7 @@ each file explains it in full.
 | `mkexe.py` | wraps a linked flat binary in a PS-X EXE header |
 | `ungpopt.py` | puts function bodies back in place after the compiler defers them under a non-zero `-G` |
 | `verify.py` | compares the rebuilt images with the retail ones (`make`, `make diff`) |
-| `progress.py` | counts the functions in C, by number and by bytes, and the named ones (`make progress`) |
+| `progress.py` | counts the functions in C, by number and by bytes, and the named ones, then what is left: functions to convert, data to name, raw offsets and address-named structs, steering tags, other releases (`make progress`) |
 
 **Comparing a candidate with retail**
 
@@ -60,6 +60,7 @@ each file explains it in full.
 | `twins.py` | finds a function's twin in another program, and carries names and C across |
 | `funcsig.py` | recovers signatures from how each function uses the calling convention |
 | `dataref.py` | profiles how each data symbol is accessed, and proposes structs for strided records |
+| `structs.py` | maps the record offsets in C already written, rewrites them to struct fields keeping only what compiles the same, and finds structs defined twice |
 | `ghidra.py` | Ghidra's decompilation of a program, as a second reading next to m2c; `ghidra/` holds its scripts |
 | `integrate.py` | puts matched candidates into their units, headers and symbol files, building after each group and undoing a group that breaks the image |
 | `rehome.py` | moves each function into the C file of the unit that contains it |

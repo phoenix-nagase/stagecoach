@@ -2,6 +2,7 @@
 """Side-by-side disassembly of retail and a candidate, aligned by difflib.
 
     tools/asmdiff.py cand.c 0x80051F30 0x568 [G=8] [program=dat00] [--warnings] [--diff]
+                     [--region eur]   (another release's image and symbols)
 
 --warnings shows cpp/cc1's header warnings, which are left out by default.
 --diff prints only the lines marked * with two lines of context around each
@@ -35,6 +36,9 @@ argv = sys.argv[:]
 diff_only = "--diff" in argv
 if diff_only:
     argv.remove("--diff")
+region = "usa"
+if "--region" in argv:
+    i = argv.index("--region"); region = argv[i + 1]; del argv[i:i + 2]
 if "--warnings" in argv:
     argv.remove("--warnings"); trycc.SHOW_WARNINGS = True
 if len(argv) < 4:
@@ -43,7 +47,7 @@ src, addr, size = argv[1], int(argv[2],0), int(argv[3],0)
 G = argv[4] if len(argv)>4 else "8"
 prog = argv[5] if len(argv)>5 else "dat00"
 CROSS=trycc.CROSS
-want=open(f"{REPO}/disc/usa/{prog}.text","rb").read()[addr-trycc.PROGRAMS[prog]:][:size]
+want=open(f"{REPO}/disc/{region}/{prog}.text","rb").read()[addr-trycc.PROGRAMS[prog]:][:size]
 def dis(b, tmp, name, wrong=()):
     """Normalised instructions: branch targets masked, j/jal keep their target
     (so calls to different functions are different lines), a word relocated to
@@ -73,14 +77,14 @@ with tempfile.TemporaryDirectory() as tmp:
     trycc.run(trycc.AS_CMD+["-o",j("t.o"),j("t.masm")])
     trycc.run([CROSS+"objcopy","-O","binary","--only-section=.text",j("t.o"),j("t.bin")])
     got=open(j("t.bin"),"rb").read()
-    elf=trycc.linked_symbols(prog,"usa")
+    elf=trycc.linked_symbols(prog,region)
     resolved={}
-    rel=trycc.check_relocs(j("t.o"),want,got,addr,prog,trycc.program_symbols(prog,"usa",elf),resolved)
+    rel=trycc.check_relocs(j("t.o"),want,got,addr,prog,trycc.program_symbols(prog,region,elf),resolved,region=region)
     # The same word-by-word decision trycc.py makes.
     # Like trycc.py, count the alignment padding retail has after the function.
     nxt=trycc.next_function(addr,elf); pad=nxt-(addr+size) if nxt else 0
     full=want
-    if 0<pad<=64: full=open(f"{REPO}/disc/usa/{prog}.text","rb").read()[addr-trycc.PROGRAMS[prog]:][:size+pad]
+    if 0<pad<=64: full=open(f"{REPO}/disc/{region}/{prog}.text","rb").read()[addr-trycc.PROGRAMS[prog]:][:size+pad]
     rows,bad,wrongn,checked,unchecked=trycc.compare_words(full,got,rel)
     g=bytearray(got); wrong=set()
     for off,w,gw,kind,status,detail in rows:

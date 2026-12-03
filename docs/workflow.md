@@ -9,6 +9,13 @@ counting how many assembly stubs remain.
 make progress
 ```
 
+The report then lists the rest of the work per program: functions left to
+convert (stubs not parked as hand-written assembly or data), data addresses
+named, raw offset accesses left in the C and structs still named after an
+address, the steering tags (which a clean-up pass brings down), and the state
+of each other release with the number of its pieces that need a regional
+variant ([regions.md](https://github.com/phoenix-nagase/bellissima/blob/main/docs/regions.md)). `--brief` prints only the per-program lines.
+
 ## The loop
 
 `make split` produces one C file per code segment in which every function is a
@@ -64,7 +71,7 @@ counts as matching; one that does not is a differing word, printed with the
 symbol, the addend and what retail has there:
 
 ```
-   +24  ac0e838f  0000838f  <-- differs, wrong address: D_800B7F30 = 0x800B7F30, retail has 0x800B7F34 (D_800B7F34)
+   +24  ac0e838f  0000838f  <-- differs, wrong address: D_800B7F30 = 0x800B7F30, retail has 0x800B7F34 (flt_points)
 ```
 
 So `D_800AB520[i]` against `D_800AB520[i - 47]`, or the end symbol of a table
@@ -311,7 +318,7 @@ variable, a call with no prototype in scope, or a declaration that conflicts
 with a definition: each makes `cc1` 2.7.2 crash, naming a line but not the
 cause. So every C file is first checked by the host's `clang` in syntax-only
 mode, which says what is actually wrong — `use of undeclared identifier
-'D_801DEC60'` rather than a segfault. That runs as part of the build; set
+'cdq_fade_target'` rather than a segfault. That runs as part of the build; set
 `SYNTAX_CHECK=` to skip it.
 
 The same holds for a pointer passed where another pointer type or an integer
@@ -358,7 +365,9 @@ make split && make                         # or pass --split
 
 It rewrites the symbol line (or adds one, in its own section above the
 `twins.py` block), every whole-word use in `src/`, `include/`, `docs/`,
-`README.md` and any local drafts and their lists, and carries the name to the function's twins in the
+`README.md` and any local drafts and their lists, and in the
+`config/tags_allow.txt` entries for the files it rewrote and the comments
+in the program's `config/<region>/<program>.yaml`, and carries the name to the function's twins in the
 other programs (identical code, or the calls agreeing and the sizes equal;
 `--no-twins` to skip). An address name is unique to its program and is
 rewritten everywhere; a real name can be a function in all three programs,
@@ -441,8 +450,8 @@ open, since a rename touches every caller.
 
 What neither the signatures nor the stubs name keeps its address name.
 `tools/analysis/psyqsig.py <program> --raw` shows every hit at an address.
-main has 17 such functions in its SDK range (`0x801D0E20`-`0x801DCB38`),
-dat00 19 (`0x8009D5DC`-`0x800AA874`), dat01 12 (`0x8016421C`-`0x8016F938`):
+main has 12 such functions in its SDK range (`0x801D0E20`-`0x801DCB38`),
+dat00 15 (`0x8009D5DC`-`0x800AA874`), dat01 7 (`0x8016421C`-`0x8016F938`):
 
 | Program | Address | Best guess | Why not named |
 |---|---|---|---|
@@ -450,15 +459,84 @@ dat00 19 (`0x8009D5DC`-`0x800AA874`), dat01 12 (`0x8016421C`-`0x8016F938`):
 | main | `0x801D6080` | `memset` (libgpu's own copy) | main also has libc's `memset`, which has the name |
 | main, dat00, dat01 | `0x801DA304`, `0x800A73DC`, `0x8016C290` | `memcpy` (libcd's ISO9660 object's own copy) | a second `memcpy`, besides libc's |
 | dat00 | `0x800A2FF0` | `memcpy` (libc) | the game code uses the built-in `memcpy` (see above) |
-| main, dat00, dat01 | `0x801DBC44`, `0x800A888C`, `0x8016E75C` | `SetVideoMode` | libetc `VMODE.OBJ` matched once, but with no fixed word that is not generic |
-| main, dat00, dat01 | `0x801DBC5C`, `0x800A88A4`, `0x8016E774` | `GetVideoMode` | as `SetVideoMode`; the same bytes are libgs's `GsGetWorkBase` |
-| main, dat00, dat01 | `0x801DBC6C`, `0x800A95F8`, `0x8016E784` | `SpuInit` | libsnd's `SsUtReverbOff` matches the same bytes once too |
-| main, dat00 | `0x801DCA5C`, `0x800A9944` | `SpuRead` or `SpuWrite` | both objects match the same bytes |
-| main | `0x801DCB14` | `SpuSetTransferCallback` | matched, but only one fixed word that is not generic |
 | dat00 | `0x800A3DD4` | `SetGeomScreen` | libgte `REG13.OBJ`, one fixed word that is not generic |
-| dat01 | `0x8016456C` | `StopPAD` (libapi `PAD.OBJ`) | libsnd's `SsInit` and `SsInitHot` match the same 0x30 bytes once each |
-| dat01 | `0x8016CE38` | `StSetMask` | libcd `C_010.OBJ`, no fixed word that is not generic |
 | all | `0x801D2244`, `0x8009F178` and the other small functions after BIOS stubs and around the card and pad objects (`0x801D2324`, `0x801D23C0`, `0x801D78BC`, `0x801D78C4`, `0x801D79DC`, `0x801DB7A4`; `0x8009DD90`, `0x8009F258`, `0x8009F2F4`, `0x800A3264`, `0x800A326C`, `0x800A3480`, `0x800A4AB4`, `0x800A83EC`; `0x80164900`, `0x80165944`, `0x8016E2BC`) | hand-written kernel patches, padding and library statics | no signature hit at all |
+
+Where a signature is ambiguous, the code's use can settle it: `SetVideoMode`
+and `GetVideoMode` write and read the same mode word; `SpuInit` calls
+`_SpuInit(0)`; the game's one `SpuWrite` caller uploads sound data to SPU
+memory; dat01's `StopPAD` is main's; `SpuSetTransferCallback` sets the
+callback `_spu_FiDMA` calls; `StSetMask` is called by `StSetStream` with its
+start and end frames.
+
+## Other releases
+
+`make REGION=<tag>` builds another release (eur, fra, ger so far) from the
+same source, with the pieces that differ under `#if` on the region macros in
+`include/common.h`; `tools/regionmap.py <tag> --write` generates its
+`config/<tag>/`. Every change must keep `make` (USA) byte-identical as well as
+each configured release. See [regions.md](https://github.com/phoenix-nagase/bellissima/blob/main/docs/regions.md), "Building the European
+release".
+
+## Recovering a struct
+
+A record in C that is still spelled as raw offsets (`*(short *)(p + 0x1C)`,
+`((int *)p)[3]`) becomes a struct in three steps, with `tools/structs.py`.
+For records reached from data symbols in code still in assembly,
+`tools/dataref.py --structs` does the first two from the assembly instead.
+
+**Map the offsets.** `offsets` lists every access off each base expression,
+by function, with the offset, the width, the type and whether it is a load, a
+store, a read-modify-write or an address taken; `--merge` folds one base
+across the file into a single table and `--propose` writes a typedef from it
+(`fXX` fields, `padXX` gaps, a comment where widths or types disagree):
+
+```
+tools/structs.py offsets src/dat00/3F24.c                   # every base, by function
+tools/structs.py offsets src/dat00/3F24.c --base p --merge  # one table
+tools/structs.py offsets src/dat00/3F24.c --base p --merge --propose Actor
+```
+
+A base is matched by its source text, so `p` in two functions is one base
+only if it is the same record: check the callers before merging. Field
+accesses are listed too, so the table shows what is already named.
+
+**Write the type.** One definition per type, in the first of these that
+fits: an SDK type (libcd's `CdlFILE`, libspu's `SpuVolume`, libgpu's
+primitives) in `include/psyq/<library>.h`; a game type more than one program
+uses in `include/structs.h` (boot module files include it as `structs.h`);
+otherwise the program's `structs.h`. A global is declared with the type
+(`extern CdlFILE D_801E1538[];`), not with a struct defined inline. `tools/structs.py layout T -p dat00` (or `--file src/X.c` for a
+type a C file defines) prints its offsets as the compiler lays it out, to
+check against the table. Look for an existing type of the same shape first:
+`tools/structs.py dups --layout` lists them.
+
+**Rewrite and check.** `retype` turns each access off the base whose offset
+and width land on a field of the same type into `((T *)p)->field`, and with
+`--declare` declares a parameter or local whose every use was rewritten as
+`T *` and drops the casts. A retyped parameter's prototypes are listed
+for a hand edit (the unit alone compiles without them; `make`, which builds
+every caller, does not). It then compiles the unit through the period
+toolchain (make's own rule) and compares its assembly with the assembly
+before: all at once first, then function by function, then access by access,
+keeping only what leaves the assembly unchanged. A base name that is two
+variables in one function (a local in each of two blocks) is left alone and
+listed, since its text cannot tell them apart.
+
+```
+tools/structs.py retype src/dat00/3F24.c --type Actor --base p --dry-run
+tools/structs.py retype src/dat00/3F24.c --type Actor --base p --declare
+```
+
+What it lists as reverted is either a field of the wrong type or a steering
+form: an access that only matches in its raw form keeps it and gets a
+`FAKE(expr)` tag saying so ([tags.md](tags.md)). The CD loader's
+`CdldRequest` is an example: the list's entry stores stay word-indexed
+because `list[i].entry = r` is three instructions longer. What it leaves
+(no field of that width and type, an indexed access, a sign that differs) is
+listed too. Run `make` before landing. A struct name defined twice with
+different bodies fails `tools/tags.py --lint`; `tools/structs.py dups` lists
+every duplicate, identical ones included, to fold into one header.
 
 ## Finding batches
 
@@ -547,8 +625,8 @@ re-runnable: it only touches stubs, so run it again as the source gains C.
   read-only data it does not have; check the assembly and carry it by hand
   (dat01's `func_80163D5C`).
 - A function whose callees map to functions the target file declares or
-  defines with another prototype is kept (dat00's `func_80063A08`, since
-  converted by giving the wrappers `func_80062F04` and `func_8005EEAC` the
+  defines with another prototype is kept (dat00's `sys_shutdown`, since
+  converted by giving the wrappers `snd_quit` and `pad_stop` the
   `(void)` their callers use).
 - Run `make split` after `--write-names` and before `--transplant`; transplant
   takes names from the symbol file, so the C matches what the next split
@@ -683,9 +761,10 @@ output is. Three generated headers feed it, through `tools/ctx.c`:
   register. **Included only by the context**, never by the sources, so a
   recovered signature that is wrong misleads a draft rather than breaking the
   build.
-- `include/structs.h` — recovered structures. Types used in signatures have to
-  live in a header, or the context cannot resolve them and every draft fails
-  with a parse error.
+- `include/structs.h` — recovered structures the programs share, and
+  `include/psyq/*.h` the SDK's (see "Recovering a struct" for which goes
+  where). Types used in signatures have to live in a header, or the context
+  cannot resolve them and every draft fails with a parse error.
 
 This is worth keeping current. Filling it took unknown-type markers across
 twenty drafts from 35 to zero, and a function that had resisted three attempts
@@ -779,8 +858,8 @@ unit's flags and scores its assembly against the function's split assembly;
 0 is a match.
 
 ```
-tools/permute.py dat00 func_80052498 --time 1800     # the function's draft, 30 minutes
-tools/permute.py dat00 func_80052498 --prepare       # only build build/permute/dat00/<func>/
+tools/permute.py dat00 death_chain_blasts --time 1800     # the function's draft, 30 minutes
+tools/permute.py dat00 death_chain_blasts --prepare       # only build build/permute/dat00/<func>/
 ```
 
 Always give it `--time` and run it in the foreground: its worker processes
@@ -797,7 +876,7 @@ reading is which value's lifetime or position the compiler reacted to; write
 that the way a programmer would have and check with `tools/trycc.py`. It
 does not help a draft with a wrong type, a wrong structure or a missing
 block: fix those first, and use it when what differs is registers, a swap
-or scheduling. The first run here took `func_80052498` from a score of 290
+or scheduling. The first run here took `death_chain_blasts` from a score of 290
 to 160 in 90 seconds.
 
 A draft whose own declarations conflict with headers that changed after it
@@ -806,7 +885,7 @@ from (`base score: ?` with the error); 11 of the first sweep's 47 drafts were
 like that. Compile the drafts before a sweep.
 
 The permuter cannot start a draft that uses GTE opcodes in inline assembly
-(`func_800935F0`: its compile script's assembler rejects `rtpt`).
+(`mmdl_draw_gt`: its compile script's assembler rejects `rtpt`).
 
 ## Matching notes
 

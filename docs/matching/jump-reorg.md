@@ -11,7 +11,7 @@ noreorder`, and the assembler only adds a `nop` after the ones left bare
 `tools/asmdiff.py` does not compare branch targets (it prints `T`): a 0-line
 asmdiff can still differ by one word in `trycc.py`. A `beq` one word further
 than the build's means retail's reorg stole the target's first insn into the
-delay slot (`func_80037360`: folding the `x == 6 || ...` tests and a
+delay slot (`hud_update_alerts`: folding the `x == 6 || ...` tests and a
 following `(g & 0x100)` test into one condition with one `v = MAX` arm gave it).
 
 ## <a id="int-return"></a>An empty delay slot before the exit: the function returns `int`
@@ -35,14 +35,14 @@ explains a stray `li v0,1` in the slot of the last case compare. The slot is
 not always empty: in the last block reorg skips the `li v0,-1` and takes the
 next insn it can (`beqz v0,exit; li v1,1; li v0,-1; sw v0,..; sb v1,..` where
 a `void` draft has `li v0,-1` in the slot and `li v1,1` before its `sb`,
-`func_8008D730`, draft).
+`sup_choice_frame`, draft).
 
-**Examples.** `func_80075AE8` (dat00/5BD60), `func_80071E00` (dat00/588E8), `func_8009A988` (dat00/70DCC),
-`SpuIsTransferCompleted` (dat00/8D8F0), `func_80060E64` (dat00/47220, `main`'s exit test), `func_80062C84` (dat00/497F0),
-`func_8006D130` (dat00/536B0), `func_80048BCC` (dat00/30230), `func_80080C38` (dat00/68428), `func_80032B00` (dat00/19078),
-`func_8008F080` (dat00/70DCC), `func_80063CA0` (dat00/4BCA0), `func_8002FCB4` (dat00/13970), `func_800666A4` (dat00/4E5E0),
-`func_80022C7C` (dat00/3F24), `func_80065034` (dat00/4D034), `func_80062460` (dat00/497F0), `func_8008188C` (dat00/68428),
-`func_800767F0` (dat00/5BD60), `func_80047F14` (dat00/2FC60).
+**Examples.** `keycfg_response_update` (dat00/5BD60), `title_ending_update` (dat00/588E8), `debrief_draw_amount` (dat00/70DCC),
+`SpuIsTransferCompleted` (dat00/8D8F0), `main` (dat00/47220, its exit test), `snd_set_volume` (dat00/497F0),
+`sys_load_pack` (dat00/536B0), `ai_pick_attack_state` (dat00/30230), `menu_box_step` (dat00/68428), `wpn_spawn_missile` (dat00/19078),
+`acsel_frame` (dat00/70DCC), `dbg_win_pick` (dat00/4BCA0), `plr_crash` (dat00/13970), `dbg_menu_update` (dat00/4E5E0),
+`obj_draw_lines` (dat00/3F24), `func_80065034` (dat00/4D034), `font_print` (dat00/497F0), `win_update` (dat00/68428),
+`keycfg_custom_enter` (dat00/5BD60), `death_pick_fall` (dat00/2FC60).
 
 ## <a id="what-moves"></a>What can go into a delay slot
 
@@ -60,7 +60,7 @@ a slot insn from before a conditional branch, and `mark_target_live_regs`
 keeps a counter live at the loop's increment block.
 
 **Change it.** A poll flag set by a callback (`while (*(volatile int
-*)&D_800B8648 == 0)`) took its clear before the call as a volatile store too.
+*)&menu_load_done == 0)`) took its clear before the call as a volatile store too.
 
 A volatile *read* also stops reorg looking further down a thread: any
 volatile reference among the skipped insns counts as a conflict, so an insn
@@ -73,8 +73,8 @@ tail); through a plain `unsigned char *` both copies went.
 *Earlier belief:* maspsx refuses to move a volatile store into a `jal` slot.
 The slot is filled by the compiler's reorg, which does the refusing.
 
-**Examples.** `func_8007B95C` (dat00/62720), `func_8006D2D0` (dat00/536B0), `_exeque` (`D_801DCE10`
-clear), `func_800488E8` (dat00/30230).
+**Examples.** `viewer_load` (dat00/62720), `loadscr_init_prims` (dat00/536B0), `_exeque` (`D_801DCE10`
+clear), `tgt_rank_candidate` (dat00/30230).
 
 ## <a id="slot-source"></a>A delay-slot instruction names a source position
 
@@ -90,13 +90,19 @@ target's first instruction is reorg's fill from the target.
   `move s2,s0` in the slot came from `q = &p->f24;` at the top of the else arm.
   A copy of a just-loaded value in the slot of the `beqz` that skips an
   if-body is an else arm holding only that copy: `k = w[1]; v = w[0]; if (k <
-  v) { ... c = v - 1; ... c = v; } else c = k;` (`func_8007C7A4`); with `c =
+  v) { ... c = v - 1; ... c = v; } else c = k;` (`sndtest_draw`); with `c =
   w[1]` before the test the load goes straight into `c` and the slot stays
   empty.
+- A `j` whose slot holds the first store of the join, and whose target is
+  the store after it, is a jump to the join that reorg filled from its target
+  and advanced, not a `goto` past a store written in that arm: `if (a1 == 0)
+  y = A; else if (a1 == 1) y = B; else y = C; d->x0 = vx; d->y0 = y;` gave
+  retail's `lh v0; j L_y; sh x0` in the middle arm, which a draft had written
+  as `d->x0 = vx; goto L_y;` (`menu_box_band`).
 - A delay-slot instruction from before a call is source order: `p->fEC = 0x11`
-  in the first call's slot is written before the call (`func_80053868`); `sll
+  in the first call's slot is written before the call (`death_blast_column`); `sll
   s1,s2,7` in the `rand` slot means `span = n << 7` precedes it
-  (`func_800535A0`).
+  (`death_blast_spread`).
 - Computing a value before the test that guards its use lets it fill the slot
   (`filetab_entry`). `t = 0xA0 >> D_800B8398; cc = f; if (cc) f = cc - 1; else
   f = t;` gives the `srav` in the `beqz` slot and the `li` in the previous
@@ -108,24 +114,24 @@ target's first instruction is reorg's fill from the target.
   reaches) and deletes the fall-through's copy; the `j` slot stays empty
   because the join then starts at the load's delay. An index variable set
   before the choice gives the same size with other registers
-  (`func_80074CCC`).
+  (`keycfg_draw_label`).
 - The last store before a branch in the source is the one in its slot (`f14C`
   after `fEC`, not before), and with it the actor-field loads stayed in
-  retail's order (`func_800545A4`).
+  retail's order (`ai_fly_to_obj`).
 - A store in a branch delay slot is executed on both paths: it is
   unconditional and precedes the test (`p->w30 = f54 + 0x2000` in the slot of
-  `if (idx < 4)`, `func_80032B00`; `p->w = 0` stored before the state test, not
-  in one arm, `func_80080C38`).
+  `if (idx < 4)`, `wpn_spawn_missile`; `p->w = 0` stored before the state test, not
+  in one arm, `menu_box_step`).
 - A result set late: the `ret = 1;` the compiler put into two slots matched
   once written after the last call in the arm (`... = -1; ret = 1;`)
-  (`func_80059788`).
+  (`mnv_fire_missile`).
 - A delay slot holding a load whose result is used at once, or an `slt` feeding
   a `bgez`, usually means the value is a separate local: read the slot before
   changing the control flow.
 - `found = 1;` placed after both loop tests rather than inside the inner loop
-  fixed the one `nop` left in the inner loop's slot (`func_8008C2F0`).
+  fixed the one `nop` left in the inner loop's slot (`brief_info_frame`).
 - `if (f()) r = 0; else r = g();` puts `r = 0` in the `bnez` slot where `r =
-  0; if (!f()) r = g();` sets it before the call (`func_80048BCC`).
+  0; if (!f()) r = g();` sets it before the call (`ai_pick_attack_state`).
 
 *Earlier belief:* a delay slot holding a copy of the target's first
 instruction is the assembler's fill and no source clue. The assembler fills
@@ -140,18 +146,18 @@ target.
   cross-jump to one at the join, and reorg lifts it into the next branch's
   slot. A single `cy = y;` after the join is propagated by cse through the
   skipped `if` body and the build then has `a0` in the branch slot and `a2`
-  in the `jal` slot (`func_8006D664`, dat00/536B0). A temporary for the
+  in the `jal` slot (`loadscr_load`, dat00/536B0). A temporary for the
   first argument cannot reverse that order: loop.c substitutes a single-use
   invariant into its use in a loop with a call, and combine folds it
   otherwise.
 - `li s5,K` in the slot of the branch inside `if (c) s = A; else s = B;`
   is the statement after the `if`/`else` (reorg copies the join's first insn
   and deletes the redundant one); written before the `if` it gives the same
-  bytes but a longer life for that variable (`func_8006D664`: 8 insns, which
+  bytes but a longer life for that variable (`loadscr_load`: 8 insns, which
   swapped two saved registers).
 
-**Examples.** `func_80053868` (dat00/38640), `func_800535A0` (dat00/38640), `func_800545A4` (dat00/38640),
-`func_80032B00` (dat00/19078), `func_80059788` (dat00/38640).
+**Examples.** `death_blast_column` (dat00/38640), `death_blast_spread` (dat00/38640), `ai_fly_to_obj` (dat00/38640),
+`wpn_spawn_missile` (dat00/19078), `mnv_fire_missile` (dat00/38640).
 
 An insn both arms of an `if` start with ends up once, in the delay slot of the
 branch: reorg takes it from the target and deletes the fall-through copy as
@@ -160,9 +166,9 @@ run of stores is the same macro expanded in both arms (`SETUV(p, u, v, 0x1F,
 0x3F)` against `0x1F, 0x1F`), with cross-jumping merging the stores. The
 sums are then block-local and take `v0`/`v1` before the cross-block `u`, `v`
 are placed, which a `u1 = u + 0x1F` in front of the `if` cannot give
-(`func_8009BE7C`). The same deletion puts the `lui` of a constant that opens
+(`rank_grid_init_prims`). The same deletion puts the `lui` of a constant that opens
 a join block into the slot of the branch around the previous arm, with its
-`ori` after the label (`func_80085AF0`).
+`ori` after the label (`rec_sorties_draw_bar`).
 
 ## <a id="two-constants"></a>Two constants for one variable: `if/else`, not a default
 
@@ -193,11 +199,11 @@ assigned before the test (`lim = -3;` / `lim = 3;`).
 The same holds for a computed default: `u = D - 0x40; if (D == B - 1) u = B - 0x42;`
 kept `u` live across the compare's temporary and shifted `D`, `B` and `u` one
 register up; `if (D == B - 1) u = B - 0x42; else u = D - 0x40;` gave retail's
-`bne; addiu v0,v1,-64 (slot); addiu v0,a0,-66` (`func_8008F644`). For two
+`bne; addiu v0,v1,-64 (slot); addiu v0,a0,-66` (`acsel_draw`). For two
 constants stored to one field (`s2[14]`), the if/else of local sets became the
 default form again; the store in each arm matched and, being a real join,
 also stopped cse from folding a later `q + 4` into `s2 + 52`
-(`func_800336EC`, case 0).
+(`plr_land`, case 0).
 `bnez v0, Ljoin; lui a0,K` with the long arm falling into `Ljoin` (no `j` at
 its end) is the constant in the *then* arm: `if (y < MIN) lim = K; else {
 long arm }`. reorg puts the `lui` in the slot of the `j Ljoin` after it and
@@ -206,17 +212,17 @@ then inverts the branch around that jump, taking the slot. The default form
 above (it landed between a shift and its add and cost a load-delay `nop`),
 and cse deletes a second `lim = K` inside the arm as redundant, emptying
 that slot; the constant in the else arm leaves the slot empty and adds a `j`
-(`func_8002D3DC`).
+(`plr_update_attitude`).
 
 A chain of three such arms, each storing its own constant (`if (d < 4) p->clut
 = 0x7A8A; else if (d < 8) p->clut = 0x7A89; else p->clut = 0x7A88;` under `if
 (c1 && c2) ... else p->clut = 0x7A8F;`), gives `slti v0; bnez v0,store; li
 v0,K1; bnez t4,store; li v0,K2; j store; li v0,K3`; one variable assigned in
 the arms and stored once leaves `beqz; nop; j store; li` for the first arm,
-and nesting the two outer tests adds four words (`func_8008D730`).
+and nesting the two outer tests adds four words (`sup_choice_frame`).
 
-**Examples.** `func_8006D664` (dat00/536B0, still assembly), `func_80055118` (dat00/38640), `func_8008D730` (dat00/70DCC), `func_8008E4C0` (dat00/70DCC),
-`func_8008BD88` (dat00/70DCC), `func_80082FF4` (dat00/6991C), `func_801641C0` (dat01/3D5C), `func_8004F788` (dat00/35F98).
+**Examples.** `loadscr_load` (dat00/536B0, still assembly), `mnv_match_player_alt` (dat00/38640), `sup_choice_frame` (dat00/70DCC), `sup_draw_aircraft` (dat00/70DCC),
+`brief_menu_frame` (dat00/70DCC), `fmt_int_right` (dat00/6991C), `pad_set_act` (dat01/3D5C), `mnv_op8_step` (dat00/35F98).
 
 ## <a id="cross-jump"></a>Cross-jumping merges identical tails and keeps the later copy
 
@@ -236,7 +242,7 @@ both arms stays out of the join block during sched1. It also happens after
 register allocation, so arms written in full count their operands twice:
 `if (c) { r0 = 0x80; g0 = 0x80; b0 = 0; } else { r0 = 0; g0 = 0x80; b0 = 0; }`
 gave the hoisted 0x80 three refs and retail's `t3` in a loop
-(`func_80074CCC`), and one default arm reached from three places (a `goto`
+(`keycfg_draw_label`), and one default arm reached from three places (a `goto`
 here) instead of three copies took two refs off its index variable and
 swapped two saved registers back.
 
@@ -248,48 +254,78 @@ same (a `goto` shares all of it and comes out smaller).
   label in front of the final `return`) can usually be replaced by the target
   statements written again in the jumping arm, ending in the same `break` or
   `return`: cross-jumping merged them back byte for byte in seven functions
-  (`func_8005406C`, `func_80055A14`, `func_8005689C`, `func_8007203C`,
-  `func_800708E8`, `func_80070C38`, `func_8005D940`). Not when the tail holds
-  a long macro body (`func_8006A290`, not merged).
+  (`ai_loiter_at`, `mnv_op7`, `ai_approach_point`, `title_story_text_draw`,
+  `title_screen_update`, `title_game_update`, `ai_attack_maneuvers`). Not when the tail holds
+  a long macro body (`demo_draw`, not merged).
+  Seven more in a second pass (`msel_choice_input`, `menu_box_step`,
+  `hud_draw_markers`, `plr_orbit_view`, `brief_map_draw`, `plr_m21_accomplished`,
+  `menu_init`). Not merged: a copy whose operand cse turns into a
+  constant (`snd = 1; ... f(snd, ...)` in the copy became `li a0,1`,
+  `title_game_update`), a store copied into an arm that sched1 moves up before
+  the merge (`mnv_yaw_by`), and a long call block (`debrief_tally_log`). When
+  the copies merge but registers swap, count the references the copies add:
+  a variable set in each copied tail (`arg = 0` in a `NEXT_STATE` macro,
+  `return s2`) can rise above a neighbour in global-alloc (`save_menu_run`,
+  `ai_run_op`, both kept as gotos); two variables left at equal priority
+  fall back on pseudo order, so swapping their declarations
+  (`short b, a, c;`) settles it (`brief_map_draw`).
+- Which copy cross-jumping keeps follows the arm order: in `menu_init`
+  the two `menu_init_async()` / `menu_init_sync()` arms landed in retail's
+  shared blocks only with the inner test written `if (x >= 0)
+  menu_init_sync(); else menu_init_async();`, the call retail keeps elsewhere
+  in the later (else) arm.
+- A `goto` to a label in front of the `return` that follows a `switch` is
+  `break`: `goto ret; ... } ret: return 1;` and `break; ... } return 1;` are
+  the same, while `return 1;` in the case sets `v0` in that block and moves
+  the case's last constant to `v1` (`title_game_update`).
+- `if (a) goto fail; if (b) goto ok; fail: ...; return -1; ok: return 0;` is
+  `if (a || !b) { ...; return -1; } return 0;` (`get_alarm`), and `if (c)
+  goto fail; body; goto out; fail: r = 1; out: return r;` is `if (!c) { body
+  } else r = 1; return r;` (`brief_path_step`); `return 1` at the test instead
+  moves the fail block (see [return-block](#return-block)).
+- A `goto done` out of a loop past `if (i < N) ...;` when the jump is taken
+  because `i >= N` is `break`: -fthread-jumps skips the retest
+  (`CD_newmedia`); likewise `if (g) { ...; if (g != 0) goto L; } path; L:` for
+  a global `g` is `if (g) { ... } if (g == 0) { path }` (`acsel_draw`).
 - `if (a == 0) { if (g != 0) goto L; ...; } if (g != 0) { L: ... }` is the same
   as `if (a == 0 && g == 0) { ... } if (g != 0) { ... }` for a global `g`:
-  -fthread-jumps threads the second test (`func_8007BBA0`).
+  -fthread-jumps threads the second test (`viewer_list_update`).
 - Calls: `if (c) f(A, x, y); else f(B, x, y);` gave retail's `and; la a0,B;
   beqz; nop; la a0,A`, where a ternary or an `if`/`else` on a variable has jump1
-  put the address before the condition (`func_80025F98`); `if (...) f(0x26,
+  put the address before the condition (`pause_draw_toggle`); `if (...) f(0x26,
   ...); else if (...) f(0x2C, ...); else f(0x2D, ...)` for `li a0,K` in each
   arm before a jump to one call (a variable took `a1` and a `move`); two calls
   that differ in one argument avoid the store-flag form a `?:` argument gives
-  (`func_8008977C`); `if (c == 0) f(x, 0, h); else f(x, 0, 0);` gives two `move
+  (`msel_map_frame`); `if (c == 0) f(x, 0, h); else f(x, 0, 0);` gives two `move
   a1, zero` where `f(x, 0, c ? 0 : h)` gives `sltiu; negu; and`; `if (i == 0) b =
   f(&p[0]); else b = f(&p[2]);`. Identical call tails in different arms are
   merged, so write each arm's call separately with its own constants
-  (`func_80058F00`). When retail shows one call reached from two arms, write
+  (`ai_lift_off_step`). When retail shows one call reached from two arms, write
   the call with its argument setup in each arm (a macro); written once after
-  the `if` it gives a different block order (`func_8009A858`).
+  the `if` it gives a different block order (`debrief_draw_count`).
 - The same initialiser in both arms (`s4 = 0;` at the top of the then and else
   blocks) changed the allocation priority where one statement before the `if`
   did not.
 - Stores: `if (c) { A = B = C = 1; } else { A = B = C = 2; }` shows the two
   constants loaded in the arms and one copy of the stores after the join
-  (`func_8006C2F8`, `func_80084FA0`); stores written once after the `if` put
+  (`demo_init_light`, `rec_open`); stores written once after the `if` put
   the value in another register. `tp[6] = 0` at the end of both arms kept the
-  store ahead of `addiu i` in the join (`func_80073458`). `if (c) { v = A; s->f
+  store ahead of `addiu i` in the join (`title_draw_mission_pic`). `if (c) { v = A; s->f
   = v; } else { v = B; s->f = v; } s->g = v;` keeps one store per arm and one at
   the join. A store at the head of a join, before the next call's argument
   setup, is the same store written in both arms. Two branches storing
   different constants to one place cross-jump to a single store when each
   writes the constant into a local first (`int t = -1; ... x = t;`). A
-  block-local `void *ptr = X; <last stores>; D_800B7B68 = ptr;` per arm made a
-  shared `sw` tail merge (`func_800743CC`, 63 words from 87).
+  block-local `void *ptr = X; <last stores>; keycfg_rows = ptr;` per arm made a
+  shared `sw` tail merge (`keycfg_select_pad`, 63 words from 87).
 - Switch cases: when two cases end in the same statements, write the tail out
   in full in both; when cases end in the same `if (--x < 0) {...} return 0;`,
   retail's shared tail comes from `break` in each case and one `return 0`
   after the switch; cases that `break` to one `return 0;` cross-jump the shared
-  `jal; nop; move v0,zero` tail (`func_800570E8`). Two cases that end in `f(arg);
+  `jal; nop; move v0,zero` tail (`ai_engage`). Two cases that end in `f(arg);
   n++; return r;` match when each writes its own copy: cross-jumping merges them
   after the argument move has gone into the earlier branch's slot, where a
-  `goto` keeps the move after the label (`func_80087D18`).
+  `goto` keeps the move after the label (`save_menu_run`).
 - Fail blocks: retail's `j` into a shared `D_820C = 8; ...` tail with `li v0,8`
   in the slot came from separate copies of the block plus `return`, not a
   `goto`. `beqz L; nop; j L; sw` at the end of each arm means cross-jumping did
@@ -298,7 +334,7 @@ same (a `goto` shares all of it and comes out smaller).
   (R < o[k])`). A tail that is partly shared (retail loads `lw v1,0x128; ori
   v0,..0xF` before a `j` into the other arm's code) is the tail in full in both
   arms. The order of the two arms of an inner `if` decides which tail is kept
-  (`func_8002E32C`).
+  (`plr_steer_3axis`).
 - A macro is one expression: written as `if`/`else` with temporaries, the same
   logic lets cross-jumping merge a final `or` and comes out one word short
   (`GetTPage`, `SetDrawTPage`; [frontend.md](frontend.md#inline)).
@@ -315,16 +351,16 @@ same (a `goto` shares all of it and comes out smaller).
   the `beq` slot above it (stolen from the `j`, whose own slot is left a
   `nop`), and the load delays of the loop test are unfilled although
   increments stand right above them, because a label stood between them at
-  sched1 time (`func_8009A188`).
+  sched1 time (`debrief_draw_marks`).
 - Ending the cse path: two calls that cross-jumping merges back into one end
   cse's path at the join ([cse.md](cse.md#extended-block)).
 - `move v0,zero` in a load-delay slot at the end of a function means sched1
   hoisted the return value above the last statement; putting that statement
   into each arm of the preceding `if`/`else` (cross-jumped back into one tail)
-  keeps `return 0` in its own block (`func_8004D300`).
+  keeps `return 0` in its own block (`mnv_turn_by`).
 
-**Examples.** `func_800675F4` (dat00/4E5E0), `filetab_read` (dat01/1CA4), `func_80025F98` (dat00/3F24),
-`func_8009A858` (dat00/70DCC), `func_80073458` (dat00/5AF00), `func_800570E8` (dat00/38640), `func_8006C2F8` (dat00/536B0).
+**Examples.** `dbg_info_stats` (dat00/4E5E0), `filetab_read` (dat01/1CA4), `pause_draw_toggle` (dat00/3F24),
+`debrief_draw_count` (dat00/70DCC), `title_draw_mission_pic` (dat00/5AF00), `ai_engage` (dat00/38640), `demo_init_light` (dat00/536B0).
 
 ## <a id="keep-apart"></a>Keeping two identical tails apart
 
@@ -345,13 +381,13 @@ Two arms that look identical in retail also stay apart when the label they
 both jump to was made by cross-jumping in the same pass: jump2 tries a jump
 against the code falling into its label (one matching insn is enough) and
 against the other jumps to that label only for labels that existed when the
-pass began. `func_8003671C` (dat00/1DF40): cases 0 and 3 keep their own `j =
+pass began. `hud_banner_draw` (dat00/1DF40): cases 0 and 3 keep their own `j =
 age; if (j > 8) j = 8; c3 = j << 4;` because each arm of both cases ends in
 `c2 = c3; c1 = c3; c0 = c3;` written out (the merged tail's label is new);
 with those three stores once after case 3's `if`/`else` the label is the
 source's join and the two clamps merged, 3 words short.
 
-**Examples.** `func_800892EC` (dat00/70DCC).
+**Examples.** `save_load_slot` (dat00/70DCC).
 
 ## <a id="return-block"></a>Where a `return K` block goes
 
@@ -369,35 +405,35 @@ goto ret; v0 = -1;` unless the fall-through block is a label; sched1 then lifts
 **Change it.**
 - One result variable assigned in an if / else-if / else chain and a single
   `return r;` gave retail's `bnez ..., epilogue` with `lui v0,K` in the slot
-  (`func_800265A4`).
+  (`vec_distance`).
 - Nested `if (A) { if (B) return x; return -1; } return -1;` hoists `v0 = -1`
-  only inside the inner block, retail's form (`func_801CF0F4`).
+  only inside the inner block, retail's form (`cdq_get_stream_index`).
 - Make the `-1` block a branch target: `if (i >= 0) { ... if (c) return i; }
   return -1;`, the early `i < 0` test jumping to that block, gave `bnez v0,ret;
-  move v0,a0` (`func_8005A2AC`). Returning a re-read field does not help: cse
+  move v0,a0` (`tgt_tailer`). Returning a re-read field does not help: cse
   replaces it by the register before that jump pass.
 - An early `if (d == 0) return 2;` with the plain `return 1; return 2;` tail
   gave `beqz; li v0,1; li v0,2` and kept an argument copy that a nested form
-  lost (`func_800808A8`). `if (a >= 0x50) return 0;` followed by the body at
+  lost (`menu_print_nth_char`). `if (a >= 0x50) return 0;` followed by the body at
   top level has retail's `bnez ..; li v1,160; j ..; move v0,zero`; the nested
   `if (a < 0x50) { .. return 1; } return 0;` branches the other way
-  (`func_8005A6B0`, parked).
+  (`ai_fire_mounted_gun`, parked).
 - A bounded lookup written `if (i < n) return table[i]; return fallback;`
   puts the lookup on the fall-through; inverting it to `if (i >= n) return
   fallback; return table[i];` matched two functions three words out. If a
   draft differs by one word and it is a branch, the condition is probably
   written the wrong way round.
 - `if (cond) goto fail; ... fail: return K;` reproduces a layout with the body
-  placed last (`func_80026DDC`). `goto out; fail: ret = 1; out: return ret;`
+  placed last (`map_tile_height`). `goto out; fail: ret = 1; out: return ret;`
   gives `li s2,1; move v0,s2` before the epilogue and `j; move v0,s2` elsewhere
-  (`func_80095C14`).
+  (`brief_path_step`).
 - A case that skips the shared `move v0,zero` returns what its compare slot
   loaded: retail's `beq v1,2,L; li v0,1` with case 2 ending in `j epilogue`
   past `move v0,zero` is `return 1;`. `return 0;` in each case gives a `move
   v0,zero; j` per case.
 
-**Examples.** `func_800265A4` (dat00/3F24), `func_801CF0F4` (main/6E80), `func_8005A2AC` (dat00/41B2C),
-`func_800808A8` (dat00/68428), `func_80026DDC` (dat00/3F24), `func_80095C14` (dat00/70DCC).
+**Examples.** `vec_distance` (dat00/3F24), `cdq_get_stream_index` (main/6E80), `tgt_tailer` (dat00/41B2C),
+`menu_print_nth_char` (dat00/68428), `map_tile_height` (dat00/3F24), `brief_path_step` (dat00/70DCC).
 
 ## <a id="else-break"></a>A then-block moved below its else-chain: jump's "if (foo) bar; else break" swap
 
@@ -414,14 +450,14 @@ the loop qualifies (range1 is `v0 = 0; jump return_label`, the return label
 follows the latch's `j top`).
 
 **Change it.** Put something between range2's jump and the label: in
-`func_800993D0` `if (i > q) break;` in the body with `return 1;` after the
+`debrief_replay` `if (i > q) break;` in the body with `return 1;` after the
 loop, in place of `if (i > q) return 1;`, kept the return-0 block inline (reorg
 then steals `li v0,1` into the break's slot and deletes that block, so nothing
 of it shows).
 
 When retail keeps a then-arm above an else-chain whose arms all jump to one
 shared tail, suspect that the source repeated the tail in every arm. In
-`func_800993D0` the loop body ended `if (f(idx) == 0) return 0; cnt++; idx++;`
+`debrief_replay` the loop body ended `if (f(idx) == 0) return 0; cnt++; idx++;`
 and the `0x60` and `0x61/0x62` arms each held their own copy followed by
 `continue`. The else-if then leaves a label inside range2 (the swap tests
 `next_label(label1)` against range1's target, so it does not fire), and
@@ -438,7 +474,7 @@ leaves `NOTE_INSN_LOOP_BEG` between the else label and `call:`, so
 `mark_jump_label` does not merge them and the swap's label test fails. It
 stopped the swap in the same function (measured) but was not retail's form.
 
-**Examples.** `func_800993D0` (dat00/70DCC).
+**Examples.** `debrief_replay` (dat00/70DCC).
 
 ## <a id="store-flag"></a>Store-flag: `slt` into the result, or branches
 
@@ -448,14 +484,14 @@ destination.
 
 **Change it.** `if (p[6] > 0) return 1; return 0;` became `slt`; retail's
 `bgtz v0; li v0,1; move v0,zero` was a result variable holding the loaded word:
-`r = p[6]; if (r > 0) r = 1; else r = 0; return r;` (`func_80059B2C`). The
+`r = p[6]; if (r > 0) r = 1; else r = 0; return r;` (`tgt_alive`). The
 other way, `return (x & 4) != 0;` compiles to `srl/andi 1`, and retail's `andi
-4; sltu v0,zero,v0` is `if (x & 4) return 1; return 0;` (`func_8005406C`). `if
+4; sltu v0,zero,v0` is `if (x & 4) return 1; return 0;` (`ai_loiter_at`). `if
 (a & 1 && b & 1) return 1; return 0;` is folded into `andi` as the result;
 retail's `bnez; li v0,1` then `move v0,0` came from `if (a & 1) { if (b & 1)
 goto one; } return 0; one: return 1;` (`_IsVSync`).
 
-**Examples.** `func_80059B2C` (dat00/41B2C), `func_8005406C` (dat00/38640), `_IsVSync`.
+**Examples.** `tgt_alive` (dat00/41B2C), `ai_loiter_at` (dat00/38640), `_IsVSync`.
 
 ## <a id="threading"></a>Jump threading and skip blocks
 
@@ -467,10 +503,10 @@ before falling into the second test, the source had two `if`s, `if (a < lim)
 {...} if (lim < o) {...}`, not `else if`: jump threading then skips the second
 test only on the path without a reload. `if (v < 0) t = -t; if (v < 0) v = -v;`
 is merged by threading; `v = v >= 0 ? v : -v;` as the second statement keeps
-two tests and places the mult between them (`func_8004D300`). Writing a max
+two tests and places the mult between them (`mnv_turn_by`). Writing a max
 with the loads in the arms, `if (T[b0] > T[b1]) v = T[b0]; else v = T[b1];`,
 stops jump making it a skip block, and reorg then turns `beqz ELSE; ...; j JOIN`
-into `bnez JOIN` with the then-arm in the slot (`func_800930E0`). `if
+into `bnez JOIN` with the then-arm in the slot (`mmdl_draw_dark_ft3`). `if
 (spec.l) val = va_arg(ap, long); else val = va_arg(ap, int);` has identical
 arms, merged late with the test deleted: a load that sched does not move past
 the next load marks such a removed block boundary.
@@ -480,9 +516,9 @@ the second test's branch, just past its reload, with a `nop` in its own slot
 because the loaded register is live there) had something between the two
 `if`s when jump ran: threading walks back from both branches in step and gives
 up on an insn that has no partner. A dead store to a variable that is used
-elsewhere does it and leaves no code (`s = 0;` before `if (D_800B7B3C == 0)`
-in `func_80074CCC`; a store to a never-used variable is deleted too early).
+elsewhere does it and leaves no code (`s = 0;` before `if (keycfg_custom_edit == 0)`
+in `keycfg_draw_label`; a store to a never-used variable is deleted too early).
 Without it the first branch goes straight to the else arm, which then has two
 users and reorg cannot take its first insn for the slot.
 
-**Examples.** `func_8004D300` (dat00/3296C), `func_800930E0` (dat00/70DCC), `func_80074CCC` (dat00/5BD60).
+**Examples.** `mnv_turn_by` (dat00/3296C), `mmdl_draw_dark_ft3` (dat00/70DCC), `keycfg_draw_label` (dat00/5BD60).

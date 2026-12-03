@@ -30,6 +30,11 @@ there counts; so does an earlier line of a run of volatile or __asm__ lines), or
 `while (0)` also counts a tag on the line of its `do {`.  Lines inside a
 #define are skipped.  config/tags_allow.txt lists the rest:
 `path-glob:regex  # reason`, matched against the line's text.
+
+--lint also fails on a struct name defined in more than one place with
+different bodies (tools/structs.py dups lists every duplicate; only this
+case is always a mistake, since which body a file sees depends on its
+includes).
 """
 import argparse
 import fnmatch
@@ -450,6 +455,14 @@ def lint(args):
                 warn.append(row)
                 continue
             print(row)
+            bad += 1
+    if not args.program:
+        import structs
+        _, names, differ = structs.find_dups(REPO)
+        for name in sorted(differ):
+            where = ", ".join("%s:%d" % (f, line) for f, line, _ in names[name])
+            print("%s: struct-redefined: %s is defined with different bodies (%s); "
+                  "see tools/structs.py dups" % (names[name][0][0], name, where))
             bad += 1
     if warn:
         print("WARN: %d unprototyped declaration(s) of named (non func_*) functions without a "

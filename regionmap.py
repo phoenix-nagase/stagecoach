@@ -1,0 +1,569 @@
+#!/usr/bin/env python3
+"""Map the USA build's addresses onto another release, and write that
+release's configuration from it.
+
+    tools/regionmap.py eur                    # per program: what maps, what does not
+    tools/regionmap.py eur --pieces           # the pieces that need a regional variant
+    tools/regionmap.py eur --lookup NAME|ADDR # one symbol's address in both builds
+    tools/regionmap.py eur --write            # config/eur/: yaml, symbol files, gp.ld
+
+A subsegment start the mapping gets wrong is fixed in
+config/<region>/regionmap.txt, which can also name the release's own data
+after another release's split (see region_config).
+
+The pieces of both builds are aligned as in tools/analysis/regions.py. Code
+maps through the aligned pieces: an address in a piece paired with an
+identical one keeps its offset, one in a changed piece is carried through the
+instruction alignment. Data maps through the relocated fields of paired
+instructions (tools/twins.py's masking): each pair of instructions that reach
+an address gives a USA address and its counterpart. A data address no
+instruction reaches takes the offset of the nearest reached address below it,
+when the nearest above agrees; where they disagree, the bytes decide
+(the offset under which the word at the address and its neighbours are equal
+in both images), and failing that the address is reported as unmapped.
+
+--write turns config/usa/<program>.yaml into config/<region>/<program>.yaml
+by mapping every subsegment's start, and writes symbol_addrs.<program>.txt for
+the release: every symbol of the USA ELF (the names in config/usa's symbol
+files with their attributes, and the func_/D_ names the C reaches), at its
+address in the release, so the shared C links against the release's split
+under the same names. Reads build/usa/*.elf: run `make` first.
+"""
+import argparse
+import bisect
+import collections
+import difflib
+import glob
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(HERE, "analysis"))
+sys.path.insert(0, HERE)
+import regions  # noqa: E402
+import twins  # noqa: E402
+
+CROSS = "mipsel-linux-gnu-"
+SYMFILE = {"main": "symbol_addrs.txt", "dat00": "symbol_addrs.dat00.txt",
+           "dat01": "symbol_addrs.dat01.txt"}
+OWN_MARKER = "// --- own symbols of this release ---"
+LINKER_NAME = re.compile(r"^(main|dat00|dat01)_[A-Z_]+$")
+ADDRESS_NAME = re.compile(r"^(D|func)_[0-9A-Fa-f]{8}$")
+SYMLINE = re.compile(r"^\s*([A-Za-z_.$][\w.$]*)\s*=\s*(0x[0-9A-Fa-f]+)\s*;(.*)$")
+
+
+def elf_symbols(prog):
+    """[(addr, name, type, size)] of the USA ELF's global symbols that lie in
+    the program's address space (image and cleared data)."""
+    elf = os.path.join(REPO, "build", "usa", f"{prog}.elf")
+    if not os.path.exists(elf):
+        sys.exit(f"no {os.path.relpath(elf, REPO)}; run make first")
+    r = subprocess.run([CROSS + "readelf", "-sW", elf], capture_output=True, text=True)
+    out = []
+    for line in r.stdout.splitlines():
+        c = line.split()
+        if len(c) < 8 or c[4] != "GLOBAL" or c[3] not in ("FUNC", "OBJECT", "NOTYPE"):
+            continue
+        name = c[7]
+        if name.endswith(".NON_MATCHING") or name.startswith(("_gp", "__")):
+            continue
+        out.append((int(c[1], 16), name, c[3], int(c[2], 0)))
+    return out
+
+
+class Mapping:
+    """USA -> release addresses for one program."""
+
+    def __init__(self, region, prog, base="usa"):
+        self.region, self.prog = region, prog
+        self.usa = regions.Build(base, prog)
+        self.other = regions.Build(region, prog)
+        self.rows = regions.compare(self.usa, self.other)
+        self.code = {}           # usa piece index -> (other piece index, kind)
+        for kind, ui, oj, _ in self.rows:
+            if ui is not None and oj is not None and kind in ("same", "gp", "changed", "moved"):
+                self.code[ui] = (oj, kind)
+        self.ustarts = [a for a, _ in self.usa.pieces]
+        self._shapes = {}
+        self.pairs = collections.defaultdict(collections.Counter)
+        self._collect()
+        self._data_keys = sorted(a for a in self.pairs if not self.in_code(a))
+
+    # --- code ---------------------------------------------------------------
+
+    def in_code(self, a):
+        return self.usa.code_start <= a < self.usa.code_end
+
+    def shape(self, build, piece):
+        key = (id(build), piece)
+        if key not in self._shapes:
+            start, size = build.pieces[piece]
+            self._shapes[key] = twins.analyse(regions._Shim(build), start, size)
+        return self._shapes[key]
+
+    def piece_of(self, a):
+        i = bisect.bisect_right(self.ustarts, a) - 1
+        if i < 0:
+            return None
+        start, size = self.usa.pieces[i]
+        return i if a < start + size else None
+
+    def align(self, ui, oj):
+        """{usa instruction index: other instruction index} for a pair."""
+        us, ot = self.shape(self.usa, ui)[0], self.shape(self.other, oj)[0]
+        if us == ot:
+            return {k: k for k in range(len(us))}
+        sm = difflib.SequenceMatcher(None, us, ot, autojunk=False)
+        out = {}
+        for blk in sm.get_matching_blocks():
+            for k in range(blk.size):
+                out[blk.a + k] = blk.b + k
+        return out
+
+    def code_addr(self, a):
+        """The release's address of USA code address a, or None."""
+        ui = self.piece_of(a)
+        if ui is None or ui not in self.code:
+            return None
+        oj, kind = self.code[ui]
+        ustart = self.usa.pieces[ui][0]
+        ostart = self.other.pieces[oj][0]
+        if a == ustart:
+            return ostart
+        k = (a - ustart) // 4
+        m = self.align(ui, oj).get(k)
+        return None if m is None else ostart + 4 * m + (a - ustart) % 4
+
+    # --- data ---------------------------------------------------------------
+
+    def _collect(self):
+        for ui, (oj, kind) in self.code.items():
+            m = self.align(ui, oj)
+            urel = self.shape(self.usa, ui)[3]
+            orel = self.shape(self.other, oj)[3]
+            # A changed piece's alignment can pair two different variables;
+            # an identical piece's cannot, so its pairs outvote any number of
+            # those.
+            weight = 1 if kind == "changed" else 1000
+            for k, j in m.items():
+                if urel[k] is not None and orel[j] is not None and urel[k][0] != "func":
+                    self.pairs[urel[k][1]][orel[j][1]] += weight
+
+    def direct(self, a):
+        c = self.pairs.get(a)
+        return c.most_common(1)[0][0] if c else None
+
+    def bytes_agree(self, a, b, n=4):
+        """Words around a (USA) and b (release) equal: n words from each."""
+        ua, ob = self.usa, self.other
+        if not (ua.load <= a < ua.load + 4 * len(ua.words)) or \
+                not (ob.load <= b < ob.load + 4 * len(ob.words)):
+            return False
+        i, j = (a - ua.load) // 4, (b - ob.load) // 4
+        return ua.words[i:i + n] == ob.words[j:j + n]
+
+    def data_addr(self, a):
+        """(address, how) for USA data address a: how is 'direct', 'offset',
+        'bytes' or None when unmapped."""
+        d = self.direct(a)
+        if d is not None:
+            return d, "direct"
+        keys = self._data_keys
+        i = bisect.bisect_left(keys, a)
+        below = keys[i - 1] if i > 0 else None
+        above = keys[i] if i < len(keys) else None
+        deltas = []
+        for k in (below, above):
+            if k is not None:
+                deltas.append(self.direct(k) - k)
+        if deltas and all(x == deltas[0] for x in deltas):
+            return a + deltas[0], "offset"
+        image_end = self.usa.load + 4 * len(self.usa.words)
+        if a < image_end:
+            for dl in deltas:
+                if self.bytes_agree(a & ~3, (a + dl) & ~3):
+                    return a + dl, "bytes"
+            return None, None
+        # cleared data: no bytes to compare; the offset of the nearer side.
+        if below is not None and above is not None:
+            near = below if a - below <= above - a else above
+            return a + self.direct(near) - near, "nearer"
+        return (a + deltas[0], "nearer") if deltas else (None, None)
+
+    def addr(self, a):
+        if self.in_code(a):
+            b = self.code_addr(a)
+            return b, ("code" if b is not None else None)
+        return self.data_addr(a)
+
+
+# --- yaml ---------------------------------------------------------------------
+
+SUBSEG = re.compile(r"^(\s*- \[)(0x[0-9A-Fa-f]+)(.*)$")
+
+
+def region_config(region):
+    """config/<region>/regionmap.txt, # comments allowed:
+    `subsegment <program> <usa offset> <offset here>` fixes a subsegment
+    start the mapping gets wrong; `names-from <release>` names this release's
+    data that USA lacks after that release's split (both built from one C)."""
+    out = {"subsegment": {}, "names-from": None}
+    path = os.path.join(REPO, "config", region, "regionmap.txt")
+    if os.path.exists(path):
+        for line in open(path):
+            c = line.split("#", 1)[0].split()
+            if len(c) == 4 and c[0] == "subsegment":
+                out["subsegment"][(c[1], int(c[2], 16))] = int(c[3], 16)
+            elif len(c) == 2 and c[0] == "names-from":
+                out["names-from"] = c[1]
+    return out
+
+
+def subsegment_overrides(region, prog):
+    """{USA offset: release offset} for program prog (region_config)."""
+    return {off: b for (p, off), b in region_config(region)["subsegment"].items() if p == prog}
+
+
+def base_names(base, region, prog, problems, taken, named):
+    """[(name, address here)] for the data labels the split of release base
+    makes up (D_<its address>, not in its symbol file), mapped to this
+    release through the two builds' code. taken: the addresses here that
+    have a name already; named: the names given already."""
+    def split_labels(rel):
+        """The D_<address> names the release's last split made up, and the
+        addresses its symbol file names."""
+        known = {}
+        path = os.path.join(REPO, "config", rel, SYMFILE[prog])
+        if os.path.exists(path):
+            for line in open(path):
+                m = SYMLINE.match(line)
+                if m:
+                    known[m.group(1)] = int(m.group(2), 16)
+        labels = set()
+        for path in glob.glob(os.path.join(REPO, "asm", rel, prog, "**", "*.s"), recursive=True):
+            labels.update(re.findall(r"^dlabel (D_[0-9A-F]{8})\b", open(path).read(), re.M))
+        # Cleared data is outside the split: splat lists what the code reaches.
+        auto = os.path.join(REPO, "config", rel, f"undefined_syms_auto.{prog}.txt")
+        if os.path.exists(auto):
+            labels.update(re.findall(r"^(D_[0-9A-F]{8})\s*=", open(auto).read(), re.M))
+        addrs = set(known.values())
+        return {n for n in labels if n not in known and int(n[2:], 16) not in addrs}, known
+
+    labels, known = split_labels(base)
+    # Addresses here that the split labels: the only ones a name can collide at.
+    own, own_known = split_labels(region)
+    labelled = {int(n[2:], 16) for n in own} | set(own_known.values())
+    fwd = Mapping(region, prog, base=base)
+    image_end = fwd.other.load + 4 * len(fwd.other.words)
+    rev = None
+    out = {}                # address here -> name
+    names = set(named)
+
+    def add(name, b):
+        if b in taken or b in out or name in names:
+            return False
+        out[b] = name
+        names.add(name)
+        return True
+
+    todo = []
+    for name in sorted(labels):
+        a = int(name[2:], 16)
+        if fwd.in_code(a):
+            continue        # a label inside a function: the split names its own
+        b, how = fwd.addr(a)
+        if b is None:
+            problems.append(f"{SYMFILE[prog]}: {base}'s {name} unmapped")
+        elif b == a:
+            pass            # at the same address the split names it so
+        elif b in taken:
+            pass            # named in this release's own symbols
+        elif b >= image_end and a in labelled:
+            # Cleared data: splat names every address the code reaches
+            # D_<address>, whatever the symbol file says, so this name
+            # would be defined twice. Give the variable a name of its own
+            # in both releases.
+            problems.append(f"{SYMFILE[prog]}: {base}'s {name} (here 0x{b:08X}) "
+                            f"collides with this release's own {name}")
+        elif add(name, b):
+            todo.append(a)
+    # A name moved off its address leaves that address here to the split's
+    # own D_ name, the same name: name what lies there as base's split does,
+    # and so on along the chain.
+    while todo:
+        f = todo.pop()
+        if f in taken or f in out or f not in labelled:
+            continue
+        if rev is None:
+            rev = Mapping(base, prog, base=region)
+        if rev.in_code(f) or f >= image_end:
+            continue
+        g, how = rev.addr(f)
+        if g is not None and g != f and add(f"D_{g:08X}", f):
+            todo.append(g)
+    return [(n, b) for b, n in sorted(out.items())]
+
+
+def write_yaml(mp, out_dir, problems):
+    prog, region = mp.prog, mp.region
+    src = os.path.join(REPO, "config", "usa", f"{prog}.yaml")
+    load = mp.usa.load
+    other_end = mp.other.load + 4 * len(mp.other.words)
+    lines = []
+    prev = None                   # (usa address, release address) of the last start
+    fixed = subsegment_overrides(region, prog)
+    for line in open(src):
+        m = SUBSEG.match(line)
+        if m:
+            off = int(m.group(2), 16)
+            a = load + off
+            if off == 4 * len(mp.usa.words):
+                b = other_end
+            elif off == 0:
+                b = mp.other.load
+            elif off in fixed:
+                b = mp.other.load + fixed[off]
+            else:
+                b, how = mp.addr(a)
+                if b is None and prev is not None:
+                    # Unmapped (text of its own in this release): it starts
+                    # where the subsegment before it ends, that one taken to
+                    # be USA's size.
+                    b = prev[1] + (a - prev[0])
+                    problems.append(f"{prog}.yaml: subsegment 0x{off:X} placed "
+                                    f"0x{a - prev[0]:X} after the one before (check it)")
+                if b is None:
+                    problems.append(f"{prog}.yaml: subsegment 0x{off:X} unmapped")
+                    b = a
+            prev = (a, b)
+            line = f"{m.group(1)}0x{b - mp.other.load:X}{m.group(3)}\n"
+        else:
+            line = line.replace("config/usa/", f"config/{region}/") \
+                       .replace("asm/usa/", f"asm/{region}/") \
+                       .replace("build/usa", f"build/{region}") \
+                       .replace("disc/usa/", f"disc/{region}/") \
+                       .replace(f"ac2_usa_", f"ac2_{region}_")
+            if line.strip().startswith("asm_path:"):
+                # Every function's assembly, not only the stubs': a function
+                # this release changes is included by INCLUDE_REGION_ASM,
+                # which splat does not look for.
+                line += ("  disassemble_all: true\n"
+                         "  matchings_path: nonmatchings\n")
+            if line.startswith("sha1:"):
+                line = f"sha1: {regions.sha1(bytes(mp.other_image()))}\n"
+            elif line.strip().startswith("gp_value:"):
+                line = re.sub(r"0x[0-9A-Fa-f]+", f"0x{mp.other.gp:08X}", line)
+        lines.append(line)
+    text = "".join(lines)
+    # Comments carry USA addresses; say so once at the top.
+    head = (f"# Generated by tools/regionmap.py {region} --write from config/usa/{prog}.yaml:\n"
+            f"# the same units, their starts mapped to this release. The comments below\n"
+            f"# are USA's and give USA addresses.\n")
+    open(os.path.join(out_dir, f"{prog}.yaml"), "w").write(head + text)
+
+
+def other_image(self):
+    import struct
+    return struct.pack(f"<{len(self.words)}I", *self.words)
+
+
+regions.Build.other_image = lambda self: other_image(self)
+Mapping.other_image = lambda self: other_image(self.other)
+
+
+# --- symbols ------------------------------------------------------------------
+
+def usa_symbol_lines(prog):
+    """{name: attribute text after the `;`} from config/usa's symbol file."""
+    out = {}
+    for line in open(os.path.join(REPO, "config", "usa", SYMFILE[prog])):
+        m = SYMLINE.match(line)
+        if m:
+            out[m.group(1)] = m.group(3).rstrip()
+    return out
+
+
+_WORDS = None
+
+
+def c_words():
+    """Every identifier in the C sources and headers."""
+    global _WORDS
+    if _WORDS is None:
+        _WORDS = set()
+        for pat in ("src/**/*.c", "include/**/*.h"):
+            for path in glob.glob(os.path.join(REPO, pat), recursive=True):
+                _WORDS.update(re.findall(r"\b[A-Za-z_]\w*\b", open(path, errors="replace").read()))
+    return _WORDS
+
+
+def write_symbols(mp, out_dir, problems):
+    prog = mp.prog
+    attrs = usa_symbol_lines(prog)
+    seen = {}
+    rows = []
+    labels = []
+    unmapped = []
+    syms = elf_symbols(prog)
+    # Names in the symbol file that the ELF lacks (unreferenced) still carry.
+    have = {n for _, n, _, _ in syms}
+    for line in open(os.path.join(REPO, "config", "usa", SYMFILE[prog])):
+        m = SYMLINE.match(line)
+        if m and m.group(1) not in have:
+            syms.append((int(m.group(2), 16), m.group(1), "", 0))
+    space_end = mp.usa.end
+    other_image_end = mp.other.load + 4 * len(mp.other.words)
+    for a, name, typ, size in sorted(syms):
+        if not (mp.usa.load <= a < space_end):
+            continue
+        if re.match(r"^(jtbl|jumptable|L)_?[0-9A-Fa-f]{8}$", name) or LINKER_NAME.match(name):
+            continue
+        b, how = mp.addr(a)
+        if b is None:
+            unmapped.append((a, name))
+            continue
+        if name in seen:
+            continue
+        seen[name] = b
+        if mp.in_code(a) and name not in attrs and not (typ == "FUNC" and size > 0):
+            # A label inside a function (USA's undefined_syms_auto gives it
+            # as an absolute address). In the symbol file splat would start
+            # a function there; the linker gets it instead, if the C uses
+            # it. The split's own assembly names it after its address in
+            # this release, and that name can be another USA label's.
+            if name in c_words():
+                labels.append((b, name))
+            continue
+        attr = attrs.get(name, "")
+        if b >= other_image_end and "segment:" not in attr and "absolute" not in attr:
+            # Cleared data, outside the split: splat needs the segment named.
+            attr = (attr + " " if attr else " // ") + f"segment:{prog}"
+        rows.append((b, name, attr, a))
+    # Data of this release that USA lacks or leaves unnamed: the names the
+    # split of the release named by `names-from` gives it, so that C shared
+    # by the two links against either (config/<region>/regionmap.txt).
+    base = region_config(mp.region)["names-from"]
+    if base:
+        taken = {r[0] for r in rows}
+        named = {r[1] for r in rows}
+        # and those below the own-symbols marker
+        path = os.path.join(out_dir, SYMFILE[prog])
+        if os.path.exists(path) and OWN_MARKER in open(path).read():
+            for line in open(path).read().split(OWN_MARKER, 1)[1].splitlines():
+                m = SYMLINE.match(line)
+                if m:
+                    taken.add(int(m.group(2), 16))
+                    named.add(m.group(1))
+        for name, b in base_names(base, mp.region, prog, problems, taken, named):
+            seg = f" segment:{prog}" if b >= other_image_end else ""
+            rows.append((b, name, f" //{seg} {base}'s name", b))
+    # One name per address, as splat wants: a name from the symbol file over
+    # an address name (USA's undefined_syms_auto keeps a D_ name beside the
+    # real one for some variables; nothing uses those).
+    best = {}
+    for row in rows:
+        b, name = row[0], row[1]
+        rank = (name not in attrs, bool(ADDRESS_NAME.match(name)), name)
+        if b not in best or rank < best[b][0]:
+            best[b] = (rank, row)
+    dropped = len(rows) - len(best)
+    rows = sorted(r for _, r in best.values())
+    path = os.path.join(out_dir, SYMFILE[prog])
+    own = ""
+    if os.path.exists(path):
+        text = open(path).read()
+        if OWN_MARKER in text:
+            own = text.split(OWN_MARKER, 1)[1].lstrip("\n")
+    with open(os.path.join(out_dir, SYMFILE[prog]), "w") as f:
+        f.write(f"// Symbols of the {mp.region} release's {prog}, under the USA build's names:\n"
+                f"// generated by tools/regionmap.py {mp.region} --write from config/usa/{SYMFILE[prog]}\n"
+                f"// and build/usa/{prog}.elf. A name's address (func_/D_ included) is USA's;\n"
+                f"// the value is this release's. Regenerate rather than edit, and add a symbol\n"
+                f"// of this release's own below the marker.\n\n")
+        for b, name, attr, a in rows:
+            f.write(f"{name} = 0x{b:08X};{attr}\n")
+        f.write("\n" + OWN_MARKER + "\n" + own)
+    lab = SYMFILE[prog].replace("symbol_addrs", "code_labels")
+    with open(os.path.join(out_dir, lab), "w") as f:
+        f.write(f"/* USA names of labels inside functions, at their address in the {mp.region}\n"
+                f" * release: generated by tools/regionmap.py; the Makefile links them with\n"
+                f" * undefined_syms_auto. */\n")
+        for b, name in sorted(labels):
+            f.write(f"{name} = 0x{b:08X};\n")
+    for a, name in unmapped:
+        problems.append(f"{SYMFILE[prog]}: {name} (usa 0x{a:08X}) unmapped")
+    return len(rows), len(unmapped)
+
+
+def write_gp(mp, out_dir):
+    with open(os.path.join(out_dir, "gp.ld"), "w") as f:
+        f.write("/* Small-data anchor: crt0 loads $gp with this value (config/usa/gp.ld). */\n"
+                f"_gp = 0x{mp.other.gp:08X};\n")
+
+
+# --- commands -------------------------------------------------------------------
+
+def differing_pieces(mp, names):
+    out = []
+    for kind, ui, oj, d in mp.rows:
+        if kind in ("changed", "gp") or (kind == "only"):
+            un = names[ui] if ui is not None else "-"
+            ua = mp.usa.pieces[ui] if ui is not None else None
+            ob = mp.other.pieces[oj] if oj is not None else None
+            out.append((kind, un, ua, ob, d))
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("region")
+    ap.add_argument("-p", "--prog", choices=regions.PROGRAMS)
+    ap.add_argument("--pieces", action="store_true")
+    ap.add_argument("--lookup")
+    ap.add_argument("--write", action="store_true")
+    args = ap.parse_args()
+    progs = [args.prog] if args.prog else regions.PROGRAMS
+    out_dir = os.path.join(REPO, "config", args.region)
+    problems = []
+    for prog in progs:
+        mp = Mapping(args.region, prog)
+        if args.lookup:
+            syms = elf_symbols(prog)
+            for a, name, *_ in syms:
+                if name == args.lookup or f"0x{a:08X}".lower() == args.lookup.lower():
+                    b, how = mp.addr(a)
+                    print(f"{prog} {name} usa 0x{a:08X} -> "
+                          + (f"0x{b:08X} ({how})" if b is not None else "unmapped"))
+            continue
+        funcs = regions.usa_functions(prog)
+        names = regions.piece_names(mp.usa, funcs)
+        if args.pieces:
+            for kind, un, ua, ob, d in differing_pieces(mp, names):
+                us = f"0x{ua[0]:08X} {ua[1]:>5}" if ua else "-" + " " * 16
+                os_ = f"0x{ob[0]:08X} {ob[1]:>5}" if ob else "-"
+                print(f"{prog:<6} {kind:<8} {us}  {os_:<16} {d:>4}  {un}")
+            continue
+        if args.write:
+            os.makedirs(out_dir, exist_ok=True)
+            write_yaml(mp, out_dir, problems)
+            n, bad = write_symbols(mp, out_dir, problems)
+            if prog == "main":
+                write_gp(mp, out_dir)
+            print(f"{prog}: {n} symbols written, {bad} unmapped")
+            continue
+        syms = elf_symbols(prog)
+        hows = collections.Counter()
+        for a, name, *_ in syms:
+            if mp.usa.load <= a < mp.usa.end:
+                hows[mp.addr(a)[1]] += 1
+        print(f"{prog}: {len(mp.pairs)} data addresses paired; symbols by how mapped: "
+              + ", ".join(f"{k}={v}" for k, v in hows.most_common()))
+    for p in problems:
+        print("  " + p)
+
+
+if __name__ == "__main__":
+    main()

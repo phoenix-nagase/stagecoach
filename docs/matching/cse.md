@@ -25,8 +25,8 @@ it. The same decides whether scalar globals are reloaded after a branch:
 `s4 = A; if (f) s4 = B;` keeps every global loaded before it, while `if (f)
 s4 = A; else s4 = B;` (one `bnez` with `A` in its slot after jump2, so the
 asm looks like the first form) makes cse reload them after the join
-(`func_8003B700`, draft: `D_800B8728`, `D_800B8074`, `D_800B8720`,
-`D_800B8218` re-read around the sprite stores as retail).
+(`hud_draw_main`, draft: `D_800B8728`, `hud_data`, `D_800B8720`,
+`hud_flags` re-read around the sprite stores as retail).
 
 **Change it.** Put a label between the uses. Write the body in each arm (a
 macro), so the arms are merged only later by cross-jumping and cse starts
@@ -49,14 +49,14 @@ A global reloaded after an `||` chain's first group (`if ((G < 15 && !(G &
 chain written as `if / else if / else if`, each arm calling `f` with the same
 arguments: both exits of the first test jump to the next label, so cse cannot
 follow into it, and cross-jumping merges the three calls into one
-(`func_800336EC`, dat00/19078, since matched).
+(`plr_land`, dat00/19078, since matched).
 
 Reorg then gives `bnez; move m,z0 (slot); move m,z1` for that max; the skip form ties `m` to a load register instead.
 
-**Examples.** `func_80028904` (dat00/3F24), `func_8005F1C4` (dat00/46A68), `func_8001FBD0` (dat00/3F24),
-`func_8001FEDC` (dat00/3F24), `func_800200E4` (dat00/3F24), `func_800203FC` (dat00/3F24), `func_80020628` (dat00/3F24, all
+**Examples.** `flt_init_light` (dat00/3F24), `pad_set_act` (dat00/46A68), `mdl_draw_ft3` (dat00/3F24),
+`mdl_draw_ft4` (dat00/3F24), `mdl_draw_gt3` (dat00/3F24), `mdl_draw_gt4` (dat00/3F24), `mdl_draw_lit_gt3` (dat00/3F24, all
 recomputing `w + i*4` before later stores; frame 24 to 32 against retail's 8
-until then), `func_8002A8B8` (dat00/3F24).
+until then), `flt_draw` (dat00/3F24).
 
 ## <a id="cse2-loop-notes"></a>cse2 ignores loop notes
 
@@ -70,15 +70,15 @@ symbol's register; a phony loop between two loads of one array makes cse base
 the second load on the address register (`lw t0,8(a3)`). cse2 also rewrites
 loads that loop.c hoisted into copies of values already in registers:
 retail's `move a3,v0` (the bound) and `move a2,v1` (the base) in a preheader
-were the global re-read inside the loop (`i < D_800B8318`,
-`D_800B8248 + p[i + 2]`).
+were the global re-read inside the loop (`i < viewer_model_count`,
+`viewer_buf + p[i + 2]`).
 
 **Change it.** Use a real join: `if (v < c) { v = c; v >>= 4; } else v >>= 4;`
 keeps the label, and reorg turns it back into retail's `beqz L; srl (delay);
 move; srl`. After a phony loop reach the next record through its own symbol.
 
-**Examples.** `func_800930E0` (dat00/70DCC), `func_80083E0C` (dat00/6B530), `func_80095F6C` (dat00/70DCC),
-`func_8007B95C` (dat00/62720).
+**Examples.** `mmdl_draw_dark_ft3` (dat00/70DCC), `shop_open` (dat00/6B530), `brief_path_frame` (dat00/70DCC),
+`viewer_load` (dat00/62720).
 
 ## <a id="related-values"></a>Related values and the second cse pass
 
@@ -98,8 +98,8 @@ five-word packet and passes its start, and `D_801DCEB8[0..2]` with
 `D_801DCEB8 - 2` as the argument (splat labels the first stored word)
 reproduces retail's one base register. Write every access as an offset from
 one symbol (`(int *)((char *)&D_800BC5A0 + 0x2C)`); separate symbols gave
-three `la`s and a different size. Conversely `((int *)D_800AF1B0)[i - 6]` for
-an element of `D_800AF180` stops cse reusing an `AF180+20` register.
+three `la`s and a different size. Conversely `((int *)acsel_path_eye)[i - 6]` for
+an element of `acsel_path_start` stops cse reusing an `AF180+20` register.
 
 A record whose first symbol is in its middle (`la a1,D_800B8782`, `sb
 -2(a1)`, absolute addresses for the other bytes, `addiu a1,a1,-2` for the
@@ -110,7 +110,7 @@ the first access is `sym+2`, which goes into a register, and cse reaches
 symbol exists at the start, an unsized asm-label declaration names it
 without a split: `extern UvQuad D_800B8780[] __asm__("D_800B8781-1");` (a
 sized one writes an `.extern` line the assembler rejects)
-(`func_80032608`).
+(`fx_spawn_shadow`).
 
 When retail keeps reg+offset addresses that cse2 would fold back (a
 non-volatile access whose base register is a known constant), hide the base
@@ -136,28 +136,28 @@ in a block is. An indexed access forces the symbol into a pseudo too.
 
 **Change it.** Name the same address through a neighbouring symbol for one
 of the accesses, which is the same bytes but another constant for cse:
-`D_800BC130[6]` for `D_800BC148`; load `D_800BC134[0]`, store
-`D_800BC130[1]` or `D_800BC138[-1]`; `D_800BC130[5] = r[1];` for
-`D_800BC144`; `D_800BD108[11]` for `D_800BD134`; `((u32 **)D_800BC0F0)[1] =
+`cam_obj[6]` for `D_800BC148`; load `D_800BC134[0]`, store
+`cam_obj[1]` or `D_800BC138[-1]`; `cam_obj[5] = r[1];` for
+`D_800BC144`; `hud_alert_counts[11]` for `D_800BD134`; `((u32 **)D_800BC0F0)[1] =
 ...` for a store to `D_800BC0F4[0]` before a call. A separate asm-label
 declaration for the one access also works
 ([data.md](data.md#asm-label)). Declaring an object with a size of 8 bytes or
 less (`char X[8]`) keeps each use at its own `lui`. A struct copy repeated in
-a skip block (`CAM[0].pos = *(V16 *)D_800BD1F8; if (CAM[0].n == 0)
-CAM[0].tgt = *(V16 *)D_800BD1F8;`) shares one `la`; naming the second through
-the next vector, `((V16 *)D_800BD208)[-1]`, gave retail's second `lui/addiu`
-(`func_80089E04`). Constant-address stores
+a skip block (`CAM[0].pos = *(V16 *)cam_view_eye; if (CAM[0].n == 0)
+CAM[0].tgt = *(V16 *)cam_view_eye;`) shares one `la`; naming the second through
+the next vector, `((V16 *)cam_view_at)[-1]`, gave retail's second `lui/addiu`
+(`msel_cam_to_point`). Constant-address stores
 (`*(short *)0x1F800092 = x`) each put the address in a pseudo, so two in one
 extended block share a saved register; retail's `lui $at` per store came from
 a block-scoped base, `short *s = (short *)0x1F800000; s[0x49] = x;`, and a
 base kept in a saved register for the offset-0 store only is one block-scoped
 `short *sv = (short *)0x1F800090;` per store group, used as `sv[0]`,
-`sv[1]`, `sv[2]`. Conversely a base used several times (`D_800BC130 + 4`,
+`sv[1]`, `sv[2]`. Conversely a base used several times (`cam_obj + 4`,
 `+ 25`, `+ 43`) is kept in `s0` by cse, and *making* it a pointer variable let
 cse fold `p[4]` back to `lui at`.
 
-**Examples.** `func_80031078` (dat00/19078), `func_800630F8` (dat00/497F0), `func_80088B50` (dat00/6B530),
-`func_8008A1F4` (dat00/70DCC).
+**Examples.** `plr_m21_accomplished` (dat00/19078), `sys_init_data_block` (dat00/497F0), `menu_draw_confirm` (dat00/6B530),
+`msel_grid_init` (dat00/70DCC).
 
 ## <a id="constant-address-pseudo"></a>Constant addresses go through a pseudo first
 
@@ -179,7 +179,7 @@ with four temporaries, and `move t0,a2` in the preheader of a loop that copies
 to it again, is the same copy with the symbol not small for cc1 (loop.c hoists
 the second copy's address, cse2 makes it a copy of the first). `D_800BEBB8`
 (four `int` globals in the headers) needed a 16-byte declaration
-(`func_800336EC`, matched with an asm-label alias).
+(`plr_land`, matched with an asm-label alias).
 
 **Change it.** A `*(int *)K = f(rand() / 16 ...)` store crosses the `bgez`
 branches of the signed division and stays register-based; retail's `lui at`
@@ -200,10 +200,10 @@ first block, `0x3D8(s5)` after the first loop label, with loop.c hoisting
 `u8 *sc = (u8 *)0x1F800000` (the save and restore copies around it still use
 literal addresses).
 
-Scratchpad save, call, restore with absolute addresses: writing every scratchpad word as `*(int *)0x1F800004` (no pointer variables) is enough for `func_800915A0`, `func_80091274` and `func_80091F3C` (the `func_800918C8` shape with a callee in the middle): cse makes the `lui/ori` constants of the nine highest-priority words saved-register pseudos and spills the rest, as retail does; the two words with a zero low half (`0x1F800000`, `0x1F80001C`) stay inline. What made the spill reload temporary `a2` instead of `a1` was the callee taking the argument: `func_80092274(arg)` with no setup in between keeps `a0` live from entry (a function whose callee takes `(a, b, c)` passes all three through). An unused parameter gives the wrong temporary, and pointer variables the wrong saved order. `gte_stsxy3c(&s[0x100 / 4])` made a later `s[0x100 / 4]` read reuse the address register (`lw v0,0(a0)`); `(void *)0x1F800100` did not.
+Scratchpad save, call, restore with absolute addresses: writing every scratchpad word as `*(int *)0x1F800004` (no pointer variables) is enough for `mmdl_render_ft`, `mmdl_render_f` and `mmdl_render_dark` (the `mmdl_render_gt` shape with a callee in the middle): cse makes the `lui/ori` constants of the nine highest-priority words saved-register pseudos and spills the rest, as retail does; the two words with a zero low half (`0x1F800000`, `0x1F80001C`) stay inline. What made the spill reload temporary `a2` instead of `a1` was the callee taking the argument: `mmdl_draw_ft(arg)` with no setup in between keeps `a0` live from entry (a function whose callee takes `(a, b, c)` passes all three through). An unused parameter gives the wrong temporary, and pointer variables the wrong saved order. `gte_stsxy3c(&s[0x100 / 4])` made a later `s[0x100 / 4]` read reuse the address register (`lw v0,0(a0)`); `(void *)0x1F800100` did not.
 
-**Examples.** `func_80031078` (dat00/19078), `func_8002BB48` (dat00/13970), `func_8001FAA8` (dat00/3F24),
-`func_8001F9DC` (dat00/3F24), `func_80020D08` (dat00/3F24), `func_8006EB0C` (dat00/55B4C).
+**Examples.** `plr_m21_accomplished` (dat00/19078), `flt_update` (dat00/13970), `map_mark_line_x` (dat00/3F24),
+`map_mark_line` (dat00/3F24), `obj_draw_all` (dat00/3F24), `title_init_slots` (dat00/55B4C).
 
 ## <a id="copy-swap"></a>cse swaps a parameter copy with the next copy
 
@@ -223,7 +223,7 @@ declared before `p`, with `n` given its real value later (the first value has
 uses as far as cse can tell; flow deletes it afterwards). A dead `int sum = 0`
 gap does not work: cse1 deletes it.
 
-**Examples.** `func_8007F860` (dat00/62720), `func_8007F0F4` (dat00/62720).
+**Examples.** `save_sys_set_sum` (dat00/62720), `save_slot_set_sum` (dat00/62720).
 
 ## <a id="class-head"></a>The class head is the longest-lived register
 
@@ -258,8 +258,8 @@ build compared with `k`'s register where retail kept the switch value;
 literal constants in every case (no `k`) gave retail's registers, cse carrying
 each constant register across the small `if`s by itself.
 
-**Examples.** `func_800488E8` (dat00/30230), `func_80025F98` (dat00/3F24),
-`func_800436D8` (dat00/2A064).
+**Examples.** `tgt_rank_candidate` (dat00/30230), `pause_draw_toggle` (dat00/3F24),
+`hud_update_targets` (dat00/2A064).
 
 ## <a id="keep-value"></a>Keeping a value, or forcing a reload
 
@@ -280,31 +280,31 @@ reloads.
   with only when the constant store is in the guarded block.
 - A value loaded, stored through a `char *` and loaded again takes two
   pointer locals, one before the store and one after; reusing one variable
-  moves the register (`func_80085ED4`, `func_800832E0`).
-- All accesses through macros `B(o)`/`W(o)` = `*(T *)((char *)D_800B863C +
+  moves the register (`rec_sorties_panel_init`, `msel_panel_init`).
+- All accesses through macros `B(o)`/`W(o)` = `*(T *)((char *)save_slot_rec +
   o)` make the compiler reload the global pointer each time as retail does;
   a second read of a global that cse merges with the first goes through a
-  local assigned after the store (`k = D_800B8428[0];`) (`func_8009AF30`).
+  local assigned after the store (`k = debrief_bonus_ac[0];`) (`debrief_commit_campaign`).
 - A pointer variable keeps the global across a cast store: retail's one
-  `D_800B7CA0` load for `sh 0(v1)` and `sb 7(v1)`, then a reload, was `p =
-  D_800B7CA0; *(short *)p = 6; p[7] = 1;`. Through the global a cast store
+  `menu_boxes` load for `sh 0(v1)` and `sb 7(v1)`, then a reload, was `p =
+  menu_boxes; *(short *)p = 6; p[7] = 1;`. Through the global a cast store
   makes cse reload it (three loads); as struct fields the halfword store has
   no dependence and sinks below the reload. `q[5] = 0 ... q[15] = q[5]`
   through an `unsigned short *` kept retail's real read-backs
-  (`func_800867B8`).
+  (`rec_log_panel_init`).
 - A word store through a cast pointer may alias the global pointer it was
   computed from, so cse reloads the global after it; as a struct field
-  (`D_800B8074->ent[0].w`) one load serves the next byte store
-  (`func_80035D00`).
+  (`hud_data->ent[0].w`) one load serves the next byte store
+  (`hud_init_packets`).
 - One load serving two values (`q = *D_800BC0F4; n = *q; p = q + 1;`) against
   two loads (`n = *D_800BC0F8[0]; p = D_800BC0F8[0] + 1;`, because the word
-  load may alias the global) (`func_800630F8`).
+  load may alias the global) (`sys_init_data_block`).
 - A one-load-per-group block-local copy of a global pointer for member
   stores, with reloads before and after: `{ Slot6A8 *q = SL; q->env[1].isbg =
   0; ... }`.
 
-- A loaded global pointer carried into a loop: `bp = D_800B8778; t = bp[i] >> 17 & 1; if (t == 1) do { w = bp[i]; ...` gives retail's body starting with `addu a2,s1,v1` on the pointer loaded by the test; separate pointer locals for two clear loops and the counter set before the pointer (`j = 15; p = ...; for (; j >= 0; ...)`) gave the loops' registers (`func_80099B2C`).
-- A loop writing through `D_800B863C` takes a local `d = BP + (c * 12 + 0xB4); d[i] = ..;` so the base stays out of the loop (`func_8009AF30`).
+- A loaded global pointer carried into a loop: `bp = debrief_log; t = bp[i] >> 17 & 1; if (t == 1) do { w = bp[i]; ...` gives retail's body starting with `addu a2,s1,v1` on the pointer loaded by the test; separate pointer locals for two clear loops and the counter set before the pointer (`j = 15; p = ...; for (; j >= 0; ...)`) gave the loops' registers (`debrief_tally_log`).
+- A loop writing through `save_slot_rec` takes a local `d = BP + (c * 12 + 0xB4); d[i] = ..;` so the base stays out of the loop (`debrief_commit_campaign`).
 - A global pointer re-read after each struct copy: the callee's argument taken from the field just stored (`D->f54 = K; f(..., D->f54)`) gives retail's two separate `lui/ori` of `K`.
 
 ## <a id="recompute-address"></a>Recomputing an address at each call
@@ -314,7 +314,7 @@ CatPrim(sp - 1, sp);`) gives retail's mix: the current record in a saved
 register while it has two or more value uses, the previous one recomputed as
 `base + K` for the link call (the variable no longer holds it), and field
 stores folded to `K(base)`. A value kept in a register for both calls is a
-second variable (`func_800403B8`). Likewise `y = a; ..; y = a + 0x9D; ..; y =
+second variable (`hud_init_radar`). Likewise `y = a; ..; y = a + 0x9D; ..; y =
 a; ..; y = a + 0x9D;` recomputes `a + 0x9D` into the same register twice.
 
 **Seen.** Retail's `addiu a0,sp,N` or `addiu a0,s1,68` at every call where
@@ -336,9 +336,9 @@ two calls: `pv = (int *)&v;` after a `do { } while (0);` (its own local)
 gave `addiu a0,sp,16` in the `beqz` slot; without the `do` cse shares the
 address with a struct copy and each arm gets `move a0,a2`.
 
-Addresses as `global + constant` at each call: `func_8006BF70` matched once `SetDefDispEnv` took `D_800BC250 + 0x18` and `D_800BC250` (as the converted `func_8007E398` writes them) and the loop pointer started from `D_800BC250` in the `for` header; a stepped `p -= 0x18` moved the counter init and the decrement. A block-local offset (`int o = E14 * 0x28 + 0x38`) used for two prims stops cse folding `(g + 0xCC) + o` into `g + (E14 * 0x28 + 0x104)`.
+Addresses as `global + constant` at each call: `demo_init_gfx` matched once `SetDefDispEnv` took `D_800BC250 + 0x18` and `D_800BC250` (as the converted `menu_init_gfx` writes them) and the loop pointer started from `D_800BC250` in the `for` header; a stepped `p -= 0x18` moved the counter init and the decrement. A block-local offset (`int o = E14 * 0x28 + 0x38`) used for two prims stops cse folding `(g + 0xCC) + o` into `g + (E14 * 0x28 + 0x104)`.
 
-**Examples.** `func_8003F50C` (dat00/228B0), `func_8005A6B0` (dat00/41B2C, parked), `func_80051BB8` (dat00/38640).
+**Examples.** `hud_init_map` (dat00/228B0), `ai_fire_mounted_gun` (dat00/41B2C, parked), `death_spiral` (dat00/38640).
 
 ## <a id="combine-zext"></a>combine drops a zero-extend when the other operand is narrow
 
@@ -358,12 +358,12 @@ fits the narrow one. A `u8` variable filled from an `int` table (`k =
 T[i]`: `lw` plus a truncation that combine later turns into `lbu` at `T + i *
 4`) is a wide set; the same read hand-written as `((u8 *)T)[i * 4]` is a
 narrow one and loses the `andi`. An `lbu` from `sym + n * 4` is the sign of an
-`int` array read into a byte (`func_800993D0`).
+`int` array read into a byte (`debrief_replay`).
 
-**Examples.** `func_8009ADEC` (dat00/70DCC): matched with the plain form,
+**Examples.** `debrief_check_unlocks` (dat00/70DCC): matched with the plain form,
 `unsigned char found` tested as `if (found == 1)` with a literal 1, and the
-index the `if` uses read into a local before it (`idx = D_800B863C[21]; if
-(found == 1) G = T[idx];`); the counts read as `D_800BD290[i]` at each use. The
+index the `if` uses read into a local before it (`idx = save_slot_rec[21]; if
+(found == 1) G = T[idx];`); the counts read as `debrief_kills[i]` at each use. The
 draft's copies (`x = found; c = 1; if (x == c)`, a count local `n`) were what
 made the constant block-local in the wrong register.
 
@@ -383,7 +383,7 @@ cannot merge the shifts into the one before them.
 16;`. The second set of `t` invalidates the `ashiftrt` entry that names the
 old `t`, so the sign shift stays on `t` and combine merges the shifts.
 
-**Examples.** `func_8003B700` (dat00/228B0, draft): `t5 = pv / 512 << 16;
+**Examples.** `hud_draw_main` (dat00/228B0, draft): `t5 = pv / 512 << 16;
 t5 >>= 16;` before `t5 / 34`.
 
 ## <a id="combine-arg"></a>combine folds a copy into a call argument or a use
@@ -405,4 +405,4 @@ block-local `int m = 0x480;` with `x * m`. When combine deletes the insn that
 held a REG_DEAD note, it can leave a `(use (reg N))` that costs a frame slot
 ([frame.md](frame.md#use-reg)).
 
-**Examples.** `func_8008EC0C` (dat00/70DCC, parked), `cdvol_set` (dat00/4FDA8), `func_800274A4` (dat00/3F24).
+**Examples.** `acsel_init` (dat00/70DCC, parked), `cdvol_set` (dat00/4FDA8), `flt_init` (dat00/3F24).

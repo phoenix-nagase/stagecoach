@@ -37,7 +37,7 @@ False for an indexed access of a small `.extern`; with commons and maspsx
 unmodified the label does the same job (`docs/toolchain.md`, "Small data and
 $gp").
 
-**Examples.** `func_80083944` (dat00/6B530), `func_8008977C` (dat00/70DCC).
+**Examples.** `msel_mission_init` (dat00/6B530), `msel_map_frame` (dat00/70DCC).
 
 ## <a id="divide"></a>The divide check: `EXPAND_DIV`
 

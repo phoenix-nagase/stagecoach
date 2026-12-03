@@ -286,7 +286,20 @@ def next_function(addr, elf_syms):
     return min(starts) if starts else None
 
 
-def check_relocs(obj, want, got, addr, program, table, resolved=None):
+def gp_value(program, region="usa"):
+    """The program's $gp in a release: config/<region>/gp.ld for the boot
+    module, the split file's gp_value for the others."""
+    if region == "usa":
+        return GP_VALUE[program]
+    if program == "main":
+        path, pat = os.path.join(REPO, "config", region, "gp.ld"), r"_gp\s*=\s*(0x[0-9A-Fa-f]+)"
+    else:
+        path, pat = os.path.join(REPO, "config", region, f"{program}.yaml"), r"gp_value:\s*(0x[0-9A-Fa-f]+)"
+    m = re.search(pat, open(path).read()) if os.path.exists(path) else None
+    return int(m.group(1), 16) if m else GP_VALUE[program]
+
+
+def check_relocs(obj, want, got, addr, program, table, resolved=None, region="usa"):
     """Resolve each .text relocation of the candidate as the linker would and
     compare the result with the retail word.
 
@@ -298,7 +311,7 @@ def check_relocs(obj, want, got, addr, program, table, resolved=None):
     the built code can show the real operand instead of the object's `0(gp)`.
     """
     secs, syms, relocs = read_elf(obj)
-    gp = GP_VALUE[program]
+    gp = gp_value(program, region)
     text = next(i for i, s in enumerate(secs) if s["name"] == ".text")
 
     def sym_addr(si):
@@ -480,7 +493,7 @@ def main():
         got = open(j("t.bin"), "rb").read()
         elf_syms = linked_symbols(args.program, args.region)
         table = program_symbols(args.program, args.region, elf_syms)
-        relocs = check_relocs(j("t.o"), want, got, addr, args.program, table)
+        relocs = check_relocs(j("t.o"), want, got, addr, args.program, table, region=args.region)
         inline_asm = in_function_asm(open(j("t.s")).read())
 
     # Bytes retail has between this function's end and the next function's

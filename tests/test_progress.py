@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""Checks of tools/progress.py's text measures (no build needed):
+python3 tools/tests/test_progress.py"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import progress  # noqa: E402
+
+
+class Measures(unittest.TestCase):
+    def test_raw_offsets(self):
+        src = ("*(short *)(p + 0x1C) = 1; x = *(int *)(a->b + 4); y = ((int *)p)[3];"
+               " z = ((unsigned char *)q)[0x10]; w = p->f; v = buf[3]; u = *(int *)p;")
+        self.assertEqual(len(progress.RAW_OFFSET.findall(src)), 4)
+
+    def test_names(self):
+        self.assertTrue(progress.DATA_ADDRESS_NAME.match("D_800B9498"))
+        self.assertTrue(progress.DATA_ADDRESS_NAME.match("jtbl_80018000"))
+        self.assertFalse(progress.DATA_ADDRESS_NAME.match("cdld_request"))
+        for n in ("Unk9D72C", "T8009FD20", "unk_80166664", "struct Rec31C9C_"):
+            self.assertTrue(progress.ADDRESS_TYPE.search(n), n)
+        for n in ("CdldRequest", "SpriteIn", "Vec3S", "B4", "MdlFaceFT3", "Decade"):
+            self.assertFalse(progress.ADDRESS_TYPE.search(n), n)
+
+
+if __name__ == "__main__":
+    unittest.main()

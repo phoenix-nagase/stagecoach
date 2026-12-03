@@ -18,7 +18,7 @@ DIR`.
 **Why.** Within each block local-alloc takes quantities in descending
 `floor_log2(refs) * refs / span`, where span is counted in insns of the block
 in the order sched1 left them; ties go to the value born first; each takes the
-lowest free register. In `func_8008BC18` the 0x28 constant had 11 refs over 49
+lowest free register. In `brief_menu_init` the 0x28 constant had 11 refs over 49
 (0.67), the 0x50 constant 8 over 39 (0.62), a read-back 3 over 11 (0.27), and
 they came out exactly in that order. A constant that cse shares lives from
 its first use in the source.
@@ -28,16 +28,16 @@ sooner: usually the expansion order of two operands, the statement order, or
 whether loop.c or the source computes them. Writing `p->s1C = 0x50` before the
 `w28` store instead of after lengthened the constant's life and moved it
 below the read-back, as in retail. When two priorities are close, count the
-insns in the span before changing the source: in `func_8009C8C4` `&u` had 5
+insns in the span before changing the source: in `rank_draw_ac_model` `&u` had 5
 refs over about 33 insns against `&m`'s 3 over 10, just below; the prototype's
-second argument of `func_80093C60` added an `a1 = x` copy inside `&u`'s span,
+second argument of `cam_look_at` added an `a1 = x` copy inside `&u`'s span,
 and called with one argument (as the cast already used beside it in the unit
 does) the span lost an insn and the order came out as retail's.
 
 Constants that cse shares between two runs of stores (`-800, 1800, -100,
 100` stored to one record pair and again to another) are each 3 refs, so
 only the spans order them, and the span ends at the second run's store: in
-`func_8008EC0C` writing the second run in record order (`x, y, z` of record
+`acsel_init` writing the second run in record order (`x, y, z` of record
 0, then of record 1, each x as its own expression) put an insn between the
 1800 and -100 stores in sched1's order and swapped `a3`/`t0` to retail's,
 though sched1 leaves the final code in the same order either way.
@@ -48,11 +48,11 @@ T[k]; ... T[k][14]`) the mask joins the index quantity (`k`, `k << 2`,
 `&T[k]`), whose refs then put it above a 0x81000 constant tied to its
 `subu; sra` (about 1.13 against 1.12): the address took `a3` and the constant
 `t0` as in retail, and the flags' global pseudo followed into `a3`
-(`func_8002BB48`, D_800B7DF4 loop, 46 to 35 words).
+(`flt_update`, map_objs loop, 46 to 35 words).
 
 A load that retail has above a store and the build below it can be this
 ranking and not scheduling: sched2 lifts any load whose register is free, so
-the question is which register the value got. In `func_8002BB48`'s record loop
+the question is which register the value got. In `flt_update`'s record loop
 retail has `lw a1,64(t1)` and `lw a0,44(t1)` above `sra; sw t[6]`; the build
 loaded `t[0x10]` into `v0`, still busy with the `t[6]` value. `d = t[0xB] -
 t[0xA]` written after the `t[6]` store (not at the top of the block, and not
@@ -62,7 +62,7 @@ shorter span inside the `t[0x10]` temporary's life, takes `v0` first, and
 `t[0x10]` gets the dead record pointer's `a1` (29 to 2 words).
 
 The span is sched1's, not the final order: sched2 can lift a store or a sum
-far above where local-alloc saw it. In `func_80079848` each quad's colour
+far above where local-alloc saw it. In `gamecfg_draw_volume` each quad's colour
 was written after its corners (`setXYWH(...); p->r0 = 0; if (sel) p->g0 = A;
 else p->g0 = B; p->b0 = 0;`); with `r0` written first (where the final code
 has it, sched2 lifts it) the selector load (2 refs over 5) ranked just below
@@ -82,16 +82,16 @@ hand-written `& 0xFFFFFF` form has 5 + 2 and loses. Retail loading the mask
 ahead of the colour bytes needed it in a variable set there and used once,
 `m = 0xFFFFFF; ...; setaddr(p, getaddr(ot) & m); setaddr(ot, p);`: cse makes
 every later mask that variable, so it keeps the bit-field references
-(`func_80085AF0`).
+(`rec_sorties_draw_bar`).
 
-**Examples.** `func_8008BC18` (dat00/70DCC), `func_8009C8C4` (dat00/70DCC), `func_80061D14` (dat00/497F0, the load of
+**Examples.** `brief_menu_init` (dat00/70DCC), `rank_draw_ac_model` (dat00/70DCC), `font_put_char` (dat00/497F0, the load of
 `d` written after a cast-pointer store stayed below it and so had the shorter
 life).
 
 *Earlier belief:* the order is `refs / (death - birth)`. The `floor_log2`
 factor was measured later and matters as soon as refs differ.
 
-In `func_800622D0` (dat00/497F0) two block-local loads tied (2 refs, equal
+In `font_print_ascii` (dat00/497F0) two block-local loads tied (2 refs, equal
 spans) and the first-born took the dying base's `v1` where retail gives it to
 the second. The fix was a third load: reading the clut base (`0x1F80001C`)
 *after* the node statement instead of with the other scratchpad reads gave it
@@ -108,7 +108,7 @@ overlaps it in sched1's order went past it. sched2 afterwards lifts a `subu`
 or `addu` into a load delay, so the overlap is not visible in the final
 order. It means the short value's statement comes before the long values'
 last uses in the source: write the stores in plain field order first
-(`func_8008C078`: `w[0] = a + b; w[1] = k; w[2] = d - f;` and the two count
+(`brief_info_init`: `w[0] = a + b; w[1] = k; w[2] = d - f;` and the two count
 stores last, 32 words to 7).
 
 ## <a id="which-pseudos"></a>Which pseudos local-alloc takes
@@ -127,13 +127,13 @@ register before global-alloc ranks anything. So does any
 block-local value that crosses calls: an inline helper's argument computed at
 the call (`Helper(a, v, &G[idx]->pos)`) is one, where `idx = (int)G[idx]; idx
 += 0x24;` on the multi-block index kept it global and let the higher-ranked
-actor pointer take `s0` (`func_8005A6B0`).
+actor pointer take `s0` (`ai_fire_mounted_gun`).
 
 **Change it.** A pointer reassigned several times (`q = p + 0x390`, then
 `q = p + 0x44`, ...) dies several times and is global; a separate block-local
 pointer for the first group (`u = p + 0x390`) dies once, local-alloc gives
 it `s0`, `p` then conflicts with `s0` and takes `s1`, and the later pointers
-get `s0`, as in retail. In `func_8005950C` one variable was both a zero index
+get `s0`, as in retail. In `ai_vertical_launch_step` one variable was both a zero index
 (case 0) and a buffer pointer (case 1): one global pseudo ranked below the
 actor pointer, so the actor got `s0`; as two variables the buffer pointer
 (`int *b` inside the `if`) is block-local and gets `s0`, the actor takes
@@ -152,7 +152,7 @@ so a block boundary lies between their sets and their uses that the final
 code no longer shows. Flow deletes a dead store but leaves the branch around
 it, and jump only removes that branch after reload, so `if (sn < 0) t = 0;`
 (`t` reassigned before its next use) between the sets and the uses leaves no
-instruction and makes both values global (`func_8003F860`: 262 to 114 words in
+instruction and makes both values global (`hud_draw_map`: 262 to 114 words in
 one compile; the real statement there is unknown, the stand-in is commented).
 Reusing a variable to make such a value "die twice" moves cse's class head
 instead ([cse.md#class-head](cse.md#class-head)) when the reused variable is
@@ -161,13 +161,13 @@ the copy of another.
 A record pointer reassigned per record (`p = &s[1]; ... p = &s[3]; ...`) is
 such a global even when cse rewrites every `p->field` to the base register:
 only the stores of `p` itself keep it, it is allocated after every local and
-takes the last free register (`a3` in `func_80027BC4`, where three separate
+takes the last free register (`a3` in `flt_init_slots`, where three separate
 `&s[n]` temporaries each took `v1` first and pushed the constants and loaded
 values up a register). A draft with one address temporary per record in `v1`
 where retail has them all in a late register is this.
 
-**Examples.** `func_8003F50C` (dat00/228B0), `func_8005950C` (dat00/38640), `func_80030898` (dat00/13970),
-`func_8007C188` (dat00/62720, still assembly), `func_80089664` (dat00/70DCC, parked).
+**Examples.** `hud_init_map` (dat00/228B0), `ai_vertical_launch_step` (dat00/38640), `plr_orbit_view` (dat00/13970),
+`viewer_draw_model` (dat00/62720, still assembly), `msel_choice_boxes_init` (dat00/70DCC, parked).
 
 ## <a id="one-per-role"></a>One variable per role keeps values block-local
 
@@ -184,16 +184,16 @@ every local. A fresh single-set variable per use is a local and takes
   ...`) are locals. A chained `p->s20 = p->s4 = EN(0)->s18;` gives one short
   temporary per value where a reused `t` was one global.
 - Each loaded value in its own single-set variable (two `char *` for the two
-  reads of `D_800B8670`, `v` beside `w`); a separate pointer for a second read
-  of `D_800B71A8` instead of reusing `q`.
-- A block-local pointer per arm: `func_80067A7C` loads its entry pointer in
+  reads of `save_sys_rec`, `v` beside `w`); a separate pointer for a second read
+  of `game_state` instead of reusing `q`.
+- A block-local pointer per arm: `dbg_info_camera` loads its entry pointer in
   both arms of an `if` and reads `p[6]` after the join; `int *q = ..; s1 =
   q[6];` inside each arm (cross-jumping merges the duplicate load) gives
   retail's `v0`. One block-local primitive pointer per arm (GT4 and F4 arms)
   gave each arm its own register.
 - Temporaries declared inside each `case` (`{ int t = ...; }`) instead of at
   function level changed the allocation of a whole state machine to retail's
-  (`func_8004DF98`), fixed a register swap (`func_8004F3D8`), and a
+  (`mnv_loop_step`), fixed a register swap (`mnv_op7_step`), and a
   block-local `int *pv;` declared inside `case 0: {` moved a pointer. Doing it
   for one case can reshuffle the whole function, so test each case alone.
 - Repeated sections (three colour channels, four triangles, "approach a
@@ -206,30 +206,30 @@ every local. A fresh single-set variable per use is a local and takes
   subset of the shared names finds this quickly.
 - A nested block reusing the enclosing block's temporaries makes them live
   across the inner block's pointer and pushes that pointer up a register;
-  give the nested block its own `u0, u1, k` (`func_8008D730`, draft).
+  give the nested block its own `u0, u1, k` (`sup_choice_frame`, draft).
 - A flag (`{ int f = 0; ... if (f) }`) or a read-modify-write in place
   (`g -= 0xC; if (g < 0) g = 0;`) as block-local temporaries instead of a
   shared function-level `v` moved them into retail's `v1`/`v0`.
 - A word read back in two blocks: a block-local copy each instead of one
-  function-level `t` (`func_80035574`).
-- A pointer written twice (`r = D_800B7A00` again after the byte stores) took
-  `t0` from `z` until it was split into two pointers (`func_8005C718`). A value
+  function-level `t` (`hud_frame`).
+- A pointer written twice (`r = debrief_log_end` again after the byte stores) took
+  `t0` from `z` until it was split into two pointers (`debrief_log_kill`). A value
   stored through a later global gets its own fresh local (`z`) when the other
   locals sit in the wrong register (`filetab_read`).
 - Where a variable is declared decides this: a pointer or count declared at
   function level and used in both arms of an `if`, or in several switch
   cases, lives across all of them and gets a register from global-alloc;
   declared inside each block it is allocated locally. Either can be retail's
-  shape; try both (`func_801CC038`, `func_801CB994`).
+  shape; try both (`boot_screen2_step`, `sys_load_tim_at`).
 
 The opposite direction, sharing to make something global, is in
 [reuse-to-globalise](#reuse-to-globalise) and
 [global-alloc.md](global-alloc.md#reuse).
 
-**Examples.** `func_8008D020` (dat00/70DCC), `func_8008319C` (dat00/6991C), `func_800646DC` (dat00/4BCA0, here the
+**Examples.** `sup_choice_layout` (dat00/70DCC), `msel_tabs_init` (dat00/6991C), `font_kanji_glyph16` (dat00/4BCA0, here the
 reverse: one `p` for eight pixel blocks, 32 refs, outranked `src`, where a
-`p` per block did not), `func_80073150` (dat00/5AF00), `func_80070540` (dat00/55B4C), `func_80067A7C` (dat00/4E5E0),
-`func_800209A8` (dat00/3F24), `func_80023584` (dat00/3F24).
+`p` per block did not), `save_apply_settings` (dat00/5AF00), `title_init_state` (dat00/55B4C), `dbg_info_camera` (dat00/4E5E0),
+`mdl_draw_lit_quads` (dat00/3F24), `map_draw_rows_high` (dat00/3F24).
 
 ## <a id="reuse-to-globalise"></a>Reuse a variable to make a temporary global
 
@@ -241,15 +241,15 @@ temporary that must come second can be made global (so allocated after the
 locals) by giving it uses in other blocks.
 
 **Change it.** Use the function's result variable as the temporary
-(`func_80026EA8`); reuse a block temporary later for a call result (`t =
-*(int *)(c + 0x20)`, later `t = func_8006452C(...)`, `func_80035834`); assign
+(`map_ground_height`); reuse a block temporary later for a call result (`t =
+*(int *)(c + 0x20)`, later `t = sys_heap_alloc(...)`, `hud_init_state`); assign
 a quotient to a local that is also assigned in the other arm of the `if`, so
 it lives in more than one block (fixes `subu a1,a1,v0` where retail has
 `subu v0,a1,v0` after a division by a constant: local-alloc ties the quotient
 to its first operand). The converse: a base pointer that was also the loop
 pointer (`p += 0xE4B; for (..; p--)`) lived across blocks and got `a2`; a
 separate loop pointer `r = p + 0xE4B` leaves `p` local to the first block and
-it gets `v0` (`func_8007AC68`).
+it gets `v0` (`save_init`).
 
 A prim pointer assigned once per primitive (`t = (u32 *)(p + 0x78);
 addPrim(ot, t); t = (u32 *)(p + 0x88); addPrim(ot, t); ...`) dies once per
@@ -259,10 +259,10 @@ computed after the tag store and in `v1` with `*ot` in `v0` (`sw v1,K(p);
 addiu v1,p,K; lw v0,0(ot); and v1,v1,m; and v0,v0,M; or v0,v0,v1`), and the
 last link's `and` landing in the dying mask's register (`and a0,v1,a0`): the
 address cannot be tied to the result, the mask can, which also gives the mask
-two more refs and puts it before the OT pointer (`func_8003EDB4`, 164 words to
+two more refs and puts it before the OT pointer (`hud_draw_range_bar`, 164 words to
 0 with that one variable).
 
-**Examples.** `func_80026EA8` (dat00/3F24), `func_80035834` (dat00/1CEC8), `func_8007AC68` (dat00/62720), `func_8003EDB4` (dat00/228B0).
+**Examples.** `map_ground_height` (dat00/3F24), `hud_init_state` (dat00/1CEC8), `save_init` (dat00/62720), `hud_draw_range_bar` (dat00/228B0).
 
 ## <a id="ties"></a>Ties: dying constants and user variables
 
@@ -292,7 +292,7 @@ the source. Store the test back into the parameter to avoid
 a set of `c`), and set the counter before `c = k;` after the join. Give a
 constant pseudo two uses (`out` passed to two calls) to keep it in a register.
 
-**Examples.** `func_800646DC` (dat00/4BCA0), `func_8009A004` (dat00/70DCC), `func_8009A858` (dat00/70DCC).
+**Examples.** `font_kanji_glyph16` (dat00/4BCA0), `debrief_target_slot` (dat00/70DCC), `debrief_draw_count` (dat00/70DCC).
 
 ## <a id="store-runs"></a>Constants in a run of stores
 
@@ -307,7 +307,7 @@ order does not show the source order.
 stores per entry, or with `x + 14` and `y + 0x16` temporaries the stores
 `x1, y2, x3, y3`.
 
-**Examples.** `func_8003A8B0` (dat00/228B0), `func_800809E0` (dat00/68428).
+**Examples.** `hud_init_prims` (dat00/228B0), `menu_draw_button` (dat00/68428).
 
 ## <a id="preference"></a>Register preferences from copies
 
@@ -325,9 +325,9 @@ removed that preference.
 The same merge puts a variable in an argument register: `t = D * D >> 3;
 t = (t & 0x7F) + ((t & 0xFFF80) << 1); f(0x18, t + 0x2100);` gave retail's
 `sra a1,t4,3` (t in `a1`, the argument), where the whole expression as the
-argument left `t` in `v1` (`func_8008F644`).
+argument left `t` in `v1` (`acsel_draw`).
 
-**Examples.** `func_80027280` (dat00/3F24, parked: the `d = vol - t` preference is what is
+**Examples.** `snd_play_at` (dat00/3F24, parked: the `d = vol - t` preference is what is
 left).
 
 ## <a id="short-draft"></a>One instruction short: two values coalesced

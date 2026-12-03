@@ -4,7 +4,7 @@ Functions of 0x400 bytes and more fail differently from small ones: the logic
 of a loop draft is usually nearly right, and what is missing is a way to see
 which block is off and why a register was chosen. Three dat00 functions of
 0x494 to 0x5E8 bytes that the cheap-model loop had left 200 to 260 words off
-(`func_80064010`, `func_80051F30`, `func_8001CC28`) each matched in 12 to 25
+(`fog_clut_fade`, `death_roll`, `map_draw_quad_fan`) each matched in 12 to 25
 directed compiles, plus a scripted sweep or two.
 
 ## <a id="see-blocks"></a>See blocks, not words
@@ -33,7 +33,7 @@ inserted lines: they are the ones `asmdiff` marks with offset 0.
 m2c's draft gives the block order of a large function reliably; types, loop
 forms and macros (`addPrim`, struct copies) still come from reading the
 assembly. In a first trial of the two-pass cap on four nearly straight-line
-functions over 2 KB (one Sonnet pass each), `func_8006EB0C` matched in about
+functions over 2 KB (one Sonnet pass each), `title_init_slots` matched in about
 12 compiles from the loop draft (asmdiff 465 to 0); the other three stayed 340
 to 850 lines off.
 
@@ -43,15 +43,15 @@ to 850 lines off.
   address (`buf + idx*16` as `t5 + 0x108 + idx*32`) came from a 2-D array, `u16
   buf[16][16]`, indexed `buf[idx][j]`; a separate `u16 *o` or `buf[idx*16 + j]`
   did not. Indexing `col[j]` instead of stepping a `Col *` kept one pointer
-  where retail has one (`func_80064010`).
-- In `func_80051F30` one variable is the loop index of state 0, a mask in
+  where retail has one (`fog_clut_fade`).
+- In `death_roll` one variable is the loop index of state 0, a mask in
   state 1 and the wrapped angle after it ([global-alloc.md](global-alloc.md#reuse)).
 - A ternary assigned to a variable and stored once is not the same as storing
   in each arm: `if (x < 0) p->f = -1; else p->f = 1;` in both branches let
   cross-jumping leave one store at the join, as retail has.
 - Repeated sections (three colour channels, four triangles) matched with
   their temporaries declared inside each section's block.
-- `func_8006EB0C`: a block-local variable per section for a global that
+- `title_init_slots`: a block-local variable per section for a global that
   several sections load (one shared variable took a different register); a
   derived address as its own variable (`e1 = a1 + 0x48`) for retail's
   constant order; loops indexed (`cp[i*16 + 0x18C]`), not stepping a pointer;
@@ -71,9 +71,9 @@ placeholders and compile every assignment: set partitions of five or six roles
 are 50 to 200 compiles, a few minutes with six running at once. One sweep
 settled what eight hand edits had not. The same works for: every subset of the
 names two similar blocks share (`func_80065CFC`); the 24 declaration orders of a
-macro's locals (`func_8002E32C`); statement positions of a few global stores
+macro's locals (`plr_steer_3axis`); statement positions of a few global stores
 (a permutation search over five statements); store orders, found by simulating
-sched's backward list schedule in a twenty-line script (`func_801CBAC4`).
+sched's backward list schedule in a twenty-line script (`boot_init_prims`).
 
 ## <a id="generate"></a>Generate a mechanical function from its assembly
 
