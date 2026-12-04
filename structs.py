@@ -14,6 +14,8 @@ them into fields of a struct, and finds structs defined twice.
     tools/structs.py layout CdldRequest -p dat00           # offsets and sizes of a struct's fields
     tools/structs.py retype FILE --type Actor --base p [--func F ...] [--declare] [--dry-run]
     tools/structs.py dups [--layout]                       # structs defined twice, or the same shape twice
+    tools/structs.py rename-field HudData f38 msg_frames -p dat00 [--dry-run] [--check]
+    tools/structs.py rename-field --table names.txt [--check]   # `program Struct old new` lines
 
 The C is read by the host clang (the Makefile's syntax pass: mipsel target,
 gnu89, -Iinclude), from its JSON AST and its record-layout dump, so types,
@@ -52,6 +54,26 @@ listed: it is a steering form (tag it, docs/tags.md) or a sign the field's
 type is wrong. The unit's assembly being identical means its object is; run
 make before landing anyway. --dry-run lists the rewrites without writing or
 compiling.
+
+rename-field renames one field of one struct, in its definition and at
+every member access to it, and no other struct's field of the same name: the
+accesses are clang's MemberExprs whose referenced field is the one declared
+at that place, read from the AST of every unit and draft in all six
+releases (a file with an #if is read once per release; one with none, once).
+A struct is found by its typedef or tag name among those the program's C
+sees (-p), the program's own definition first; a field of a nested anonymous
+record is named by its path (`in.f4`) when the bare name is ambiguous. An
+access spelled in a macro body is renamed there only if every field that
+macro reaches is renamed to the same name; otherwise the rename is refused.
+The new name must be lower snake_case, not an offset placeholder, not
+another field's at its level of the struct, and not a macro's. Comments
+inside the struct's definition that name the old field follow it; a
+declaration's trailing comment keeps its column where there is room. With
+--table every line is renamed in one pass (lines `program Struct old new`,
+`#` comments, the form a naming run writes). --check runs
+tools/allregions.sh --no-map afterwards and undoes the renames unless all six
+releases rebuild byte-identical. Names do not reach the object code, so they
+should; the check is for a macro or #if the AST did not see.
 
 dups reads every struct typedef and tagged struct definition in include/
 and src/ (by text; they are plain), a tag keyed `struct T` since tags are a
@@ -1035,6 +1057,530 @@ def cmd_dups(args):
         print("  " + ", ".join(sorted(set(where[k]))))
 
 
+# ---------------------------------------------------------------- fields
+
+# A field still named after its offset: f1C, pad56, unk_20, field_8 (upper
+# case hex, the house style; `fade` or `face` are words).
+PLACEHOLDER = re.compile(r"^(?:f|pad|unk|field)_?[0-9A-F]+$")
+REGIONS = ("usa", "eur", "fra", "ger", "jpn1", "jpn")
+PROGRAM_DIRS = (("main", "src"), ("dat00", "src/dat00"), ("dat01", "src/dat01"))
+FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+C_KEYWORDS = set("""auto break case char const continue default do double else
+enum extern float for goto if int long register return short signed sizeof
+static struct switch typedef union unsigned void volatile while asm inline
+typeof __asm__ __inline__ __typeof__""".split())
+
+
+def c_files(root=None, drafts=True):
+    """[(program, path)] of every C file a field rename has to follow: the
+    units, then the drafts (whose program is in their name, `x.dat01.c`;
+    None when it is not)."""
+    root = root or REPO
+    out = []
+    for prog, d in PROGRAM_DIRS:
+        for name in sorted(os.listdir(os.path.join(root, d))) if os.path.isdir(os.path.join(root, d)) else ():
+            if name.endswith(".c"):
+                out.append((prog, f"{d}/{name}"))
+    if drafts:
+        for dirpath, _, files in sorted(os.walk(os.path.join(root, "drafts"))):
+            for name in sorted(files):
+                if name.endswith(".c"):
+                    m = re.search(r"\.(dat0[01])\.c$", name)
+                    out.append((m.group(1) if m else None,
+                                os.path.relpath(os.path.join(dirpath, name), root)))
+    return out
+
+
+def regions_for(text, regions):
+    """A file with no conditional compiles the same in every release."""
+    return regions if re.search(r"^\s*#\s*if", text, re.M) else regions[:1]
+
+
+PROGRAM_HEADERS = {"main": ["common.h", "structs.h", "variables.h", "functions.h"],
+                   "dat00": ["common.h", "structs.h", "dat00/structs.h", "dat00/variables.h",
+                             "dat00/functions.h"],
+                   "dat01": ["common.h", "structs.h", "dat01/structs.h", "dat01/variables.h",
+                             "dat01/functions.h"]}
+
+
+def header_probe(prog):
+    """A C file (under build/) that includes a program's headers."""
+    os.makedirs(os.path.join(REPO, "build"), exist_ok=True)
+    rel = f"build/fields_probe_{prog}.c"
+    with open(os.path.join(REPO, rel), "w") as f:
+        for h in PROGRAM_HEADERS[prog]:
+            if os.path.exists(os.path.join(REPO, "include", h)):
+                f.write(f'#include "{h}"\n')
+    return rel
+
+
+class Fld:
+    def __init__(self, key, name, path, record, rkey, type_):
+        self.key, self.name, self.path, self.record = key, name, path, record
+        self.rkey, self.type = rkey, type_
+
+
+class Rec:
+    def __init__(self, key, begin, end):
+        self.key, self.begin, self.end = key, begin, end
+        self.names = []          # typedef names and `struct Tag`
+        self.fields = []         # field keys, in order, nested records' too
+        self.parent = None       # the record an anonymous one is nested in
+        self.progs = set()       # the programs whose C sees it
+
+
+class Ref:
+    def __init__(self, key, pos, exp, unit, func, how):
+        self.key, self.pos, self.exp, self.unit = key, pos, exp, unit
+        self.func, self.how = func, how
+
+
+class FieldIndex:
+    """The struct fields defined in the C (headers and units) and every
+    member access to them, from clang's AST of each file, so a field is
+    known by where it is declared and not by its name: f1C of one struct is
+    not f1C of another. Positions are (file, byte offset) of the token, the
+    file relative to REPO; an access spelled in a macro is at its spelling."""
+
+    def __init__(self, files, regions=("usa",), jobs=4, keep=None):
+        self.fields, self.records = {}, {}
+        self.refs = collections.defaultdict(list)
+        self.at = collections.defaultdict(set)        # spelling position -> field keys
+        self.funcs = {}                                # (file, func) -> (begin, end)
+        self.files = []
+        seen = set()
+        work = []
+        for prog, path in files:
+            with open(os.path.join(REPO, path), encoding="latin-1") as f:
+                text = f.read()
+            if keep is not None and not keep(text):
+                continue
+            self.files.append((prog, path))
+            for r in regions_for(text, regions):
+                work.append((prog, path, r))
+        # every header-defined struct, whether or not a unit read here uses it
+        for prog in sorted({p for p, _ in files if p}):
+            work.insert(0, (prog, header_probe(prog), regions[0]))
+        from concurrent.futures import ThreadPoolExecutor
+
+        def dump(w):
+            return clang(["-Xclang", "-ast-dump=json", f"-DREGION_{w[2].upper()}"], w[1])
+        with ThreadPoolExecutor(jobs) as ex:
+            for (prog, path, region), out in zip(work, ex.map(dump, work)):
+                try:
+                    tu = next(json_objects(out), None)
+                except ValueError:
+                    tu = None
+                if tu is None:
+                    sys.exit(f"{path}: clang wrote no AST")
+                _TuWalk(self, tu, prog, path, seen)
+
+    def record_named(self, name, prog=None):
+        """The records a type name (`T`, or a tag `T` or `struct T`) stands
+        for; with prog, those that program's C sees, and of those the one
+        defined in that program's own headers or units if there is one."""
+        out = []
+        for r in self.records.values():
+            if (name in r.names or f"struct {name}" in r.names or f"union {name}" in r.names) \
+                    and (prog is None or prog in r.progs):
+                out.append(r)
+        if prog and len(out) > 1:
+            own = [r for r in out if program_of(r.key[0]) == prog]
+            if len(own) == 1:
+                return own
+        return out
+
+    def field(self, rec, old):
+        """The key of field `old` (a name, or a dotted path through nested
+        anonymous records) of rec, or None; ValueError if the name is two."""
+        hits = [k for k in rec.fields if self.fields[k].path == old]
+        if not hits:
+            hits = [k for k in rec.fields if self.fields[k].name == old]
+        if len(hits) > 1:
+            raise ValueError(f"{old} is {len(hits)} fields of {rec.names[0]}: give its path "
+                             f"({', '.join(self.fields[k].path for k in hits)})")
+        return hits[0] if hits else None
+
+
+def _how(parents):
+    """read, write, update or address, for a member access at the end of
+    parents (its ancestors, nearest last; the access itself is last)."""
+    child = parents[-1]
+    for p in reversed(parents[:-1]):
+        k = p.get("kind")
+        first = p.get("inner", [None])[0] is child
+        if k == "ImplicitCastExpr" and p.get("castKind") == "LValueToRValue":
+            return "read"
+        if k in ("ParenExpr", "ImplicitCastExpr") or \
+                (k == "ArraySubscriptExpr" and first) or \
+                (k == "MemberExpr" and not p.get("isArrow")):
+            child = p
+            continue
+        if k == "BinaryOperator" and p.get("opcode") == "=" and first:
+            return "write"
+        if k == "CompoundAssignOperator" and first:
+            return "update"
+        if k == "UnaryOperator" and p.get("opcode") in ("++", "--"):
+            return "update"
+        if k == "UnaryOperator" and p.get("opcode") == "&":
+            return "address"
+        return "read"
+    return "read"
+
+
+class _TuWalk:
+    """One translation unit's AST, walked in dump order: clang writes a
+    location's file only where it changes from the last location written."""
+
+    def __init__(self, index, tu, prog, path, seen):
+        self.ix, self.prog, self.path = index, prog, path
+        self.cur = None
+        self.norm = {}
+        self.ids = {}            # FieldDecl id -> key (ids are per TU)
+        self.rids = {}           # RecordDecl id -> record key
+        self.func = None
+        self.seen = seen         # (unit, region-independent) refs already listed
+        sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
+        for d in tu.get("inner", ()):
+            self.walk(d, [], [])
+
+    def file(self, f):
+        if f not in self.norm:
+            p = os.path.normpath(os.path.relpath(os.path.join(REPO, f), REPO))
+            self.norm[f] = p
+        return self.norm[f]
+
+    def bare(self, l):
+        if not l:
+            return None
+        if "file" in l:
+            self.cur = l["file"]
+        if "offset" not in l or self.cur is None:
+            return None
+        return (self.file(self.cur), l["offset"])
+
+    def loc(self, l):
+        """(spelling, expansion) of a location."""
+        if not l:
+            return None, None
+        if "spellingLoc" in l or "expansionLoc" in l:
+            s = self.bare(l.get("spellingLoc"))
+            return s, self.bare(l.get("expansionLoc"))
+        p = self.bare(l)
+        return p, p
+
+    def walk(self, n, parents, recs):
+        kind = n.get("kind")
+        here = self.loc(n.get("loc"))
+        r = n.get("range") or {}
+        begin = self.loc(r.get("begin"))
+        end = self.loc(r.get("end"))
+        ix = self.ix
+        if kind == "RecordDecl" and n.get("completeDefinition") and here[0]:
+            key = here[0]
+            rec = ix.records.get(key)
+            if rec is None:
+                rec = ix.records[key] = Rec(key, begin[0][1] if begin[0] else key[1],
+                                            end[0][1] if end[0] else key[1])
+                if n.get("name"):
+                    rec.names.append(f"{n.get('tagUsed', 'struct')} {n['name']}")
+                elif recs:
+                    rec.parent = recs[-1]
+            if self.prog:
+                rec.progs.add(self.prog)
+            self.rids[n["id"]] = key
+            # an anonymous record's fields are its parent's, after the member
+            # that has its type: `struct { short a; } in;` gives in.a
+            prefix = ""
+            if not n.get("name") and recs and parents:
+                sib = parents[-1].get("inner", [])
+                i = next((j for j, c in enumerate(sib) if c is n), None)
+                if i is not None:
+                    nxt = next((c for c in sib[i + 1:] if c.get("kind") == "FieldDecl"), None)
+                    qt = (nxt or {}).get("type", {}).get("qualType", "")
+                    if nxt is not None and ("unnamed" in qt or "anonymous" in qt):
+                        prefix = (nxt.get("name") or "") + "."
+            for c in n.get("inner", ()):
+                self.walk(c, parents + [n], recs + [(key, prefix)])
+            return
+        if kind == "TypedefDecl":
+            for t in self.decls_in(n):
+                if t in self.rids:
+                    rec = ix.records[self.rids[t]]
+                    if n["name"] not in rec.names:
+                        rec.names.insert(0, n["name"])
+        if kind == "FieldDecl" and recs and here[0] and n.get("name"):
+            key = here[0]
+            self.ids[n["id"]] = key
+            if key not in ix.fields:
+                # the field belongs to the outermost record reached through
+                # anonymous ones
+                path = n["name"]
+                rkey = recs[-1][0]
+                j = len(recs) - 1
+                while j > 0 and ix.records[recs[j][0]].parent is not None:
+                    path = recs[j][1] + path
+                    j -= 1
+                top = ix.records[recs[j][0]]
+                ix.fields[key] = Fld(key, n["name"], path, top, rkey,
+                                     n.get("type", {}).get("qualType", ""))
+                top.fields.append(key)
+        if kind == "FunctionDecl" and not parents:
+            body = any(c.get("kind") == "CompoundStmt" for c in n.get("inner", ()))
+            self.func = n.get("name") if body else None
+            if body and begin[0] and end[0] and begin[0][0] == end[0][0]:
+                ix.funcs[(begin[0][0], n["name"])] = (begin[0][1], end[0][1])
+        if kind == "MemberExpr" and not n.get("isImplicit"):
+            key = self.ids.get(n.get("referencedMemberDecl"))
+            if key is not None and end[0]:
+                ix.at[end[0]].add(key)
+                exp = end[1] or end[0]
+                mark = (key, end[0], exp)
+                if mark not in self.seen:
+                    self.seen.add(mark)
+                    ix.refs[key].append(Ref(key, end[0], exp, self.path, self.func,
+                                            _how(parents + [n])))
+        for c in n.get("inner", ()):
+            self.walk(c, parents + [n], recs)
+
+    def decls_in(self, n):
+        """The record a typedef names (`typedef struct {...} T`, not
+        `typedef struct S *P`), as [decl id] or []."""
+        c = (n.get("inner") or [{}])[0]
+        if c.get("kind") == "ElaboratedType":
+            c = (c.get("inner") or [{}])[0]
+        if c.get("kind") == "RecordType" and "decl" in c:
+            return [c["decl"].get("id")]
+        return []
+
+
+def macro_names(root=None):
+    """Every name a #define in include/ or src/ defines."""
+    root = root or REPO
+    out = set()
+    for top in ("include", "src"):
+        for dirpath, _, files in os.walk(os.path.join(root, top)):
+            for fname in files:
+                if fname.endswith((".h", ".c")):
+                    with open(os.path.join(dirpath, fname), encoding="latin-1") as f:
+                        out.update(re.findall(r"^\s*#\s*define\s+(\w+)", f.read(), re.M))
+    return out
+
+
+def program_of(file):
+    """The program a header or unit belongs to: dat00 or dat01 by its
+    directory, main otherwise (include/*.h is every program's)."""
+    m = re.match(r"(?:include|src)/(dat0[01])/", file)
+    return m.group(1) if m else "main"
+
+
+def record_name(rec):
+    """The name a table gives a record: its typedef, else its tag."""
+    return re.sub(r"^(?:struct|union) ", "", rec.names[0]) if rec.names else None
+
+
+def check_field_name(new, old, siblings, macros):
+    """"ok", or why `new` cannot replace field `old` among siblings (the
+    record's other field names, as they will be)."""
+    if not FIELD_NAME.match(new) or new in C_KEYWORDS or \
+            re.match(r"^(?:f|pad|unk|field)_?[0-9a-fA-F]*\d[0-9a-fA-F]*$", new):
+        return "bad form"
+    if new == old:
+        return "unchanged"
+    if new in siblings:
+        return "field in use"
+    if new in macros:
+        return "a macro's name"
+    return "ok"
+
+
+def read_table(path):
+    """[(program, struct, old, new)] from `program Struct old new  # why` lines."""
+    out = []
+    with open(path) as f:
+        for n, line in enumerate(f, 1):
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            if len(parts) != 4:
+                sys.exit(f"{path}:{n}: want `program Struct old new`, got {line!r}")
+            out.append(tuple(parts))
+    return out
+
+
+def line_of(file, off, cache={}):
+    if file not in cache:
+        with open(os.path.join(REPO, file), encoding="latin-1") as f:
+            cache[file] = f.read()
+    return cache[file].count("\n", 0, off) + 1
+
+
+def plan_renames(index, renames, macros):
+    """Edits {file: {offset: (old, new)}} for [(program, struct, old, new)],
+    and the refused renames with the reason."""
+    want, refused = {}, []
+    for prog, sname, old, new in renames:
+        recs = index.record_named(sname, prog)
+        if len({r.key for r in recs}) != 1:
+            refused.append(((prog, sname, old, new),
+                            f"{len(recs)} definitions of {sname} seen from {prog}"))
+            continue
+        try:
+            key = index.field(recs[0], old)
+        except ValueError as e:
+            refused.append(((prog, sname, old, new), str(e)))
+            continue
+        if key is None:
+            refused.append(((prog, sname, old, new), f"{sname} has no field {old}"))
+            continue
+        if key in want:
+            refused.append(((prog, sname, old, new), "asked twice"))
+            continue
+        want[key] = (prog, sname, old, new)
+    # against the names the record's fields will have, until no refusal
+    # changes them
+    while True:
+        names = {k: (want[k][3] if k in want else f.name) for k, f in index.fields.items()}
+        bad = []
+        for key in want:
+            f = index.fields[key]
+            sib = {names[k] for k in f.record.fields
+                   if k != key and index.fields[k].rkey == f.rkey}
+            why = check_field_name(want[key][3], f.name, sib, macros)
+            if why != "ok":
+                bad.append((key, why))
+        if not bad:
+            break
+        for key, why in bad:
+            refused.append((want.pop(key), why))
+    edits = collections.defaultdict(dict)
+    for key, r in list(want.items()):
+        f = index.fields[key]
+        mine = {key: (f.key, f.name)}
+        bad = None
+        spots = {f.key}
+        for ref in index.refs[key]:
+            spots.add(ref.pos)
+        for pos in spots:
+            others = index.at.get(pos, set()) - {key}
+            clash = [o for o in others if o not in want or want[o][3] != r[3]]
+            if clash:
+                o = index.fields[clash[0]]
+                bad = (f"{pos[0]}:{line_of(*pos)} spells it in a macro that also reaches "
+                       f"{o.record.names[0] if o.record.names else '?'}.{o.path}")
+                break
+        if bad:
+            refused.append((want.pop(key), bad))
+            continue
+        for pos in spots:
+            edits[pos[0]][pos[1]] = (f.name, r[3], pos == f.key)
+    return want, edits, refused
+
+
+def apply_renames(index, want, edits):
+    """Write the edits, and in each renamed field's struct body the comments
+    that name an old field. Returns {file: count}."""
+    comments = collections.defaultdict(dict)
+    for key, r in want.items():
+        rec = index.fields[key].record
+        comments[rec.key[0]].setdefault((rec.begin, rec.end), {})[index.fields[key].name] = r[3]
+    done = {}
+    for file in sorted(set(edits) | set(comments)):
+        full = os.path.join(REPO, file)
+        with open(full, encoding="latin-1") as f:
+            src = f.read()
+        spots = edits.get(file, {})
+        for off, (old, new, _) in spots.items():
+            if src[off:off + len(old)] != old or re.match(r"\w", src[off + len(old):off + len(old) + 1] or " "):
+                sys.exit(f"{file}:{line_of(file, off)}: expected {old} there, found "
+                         f"{src[off:off + len(old) + 8]!r}; nothing written")
+        out, delta = src, {}
+        for off in sorted(spots, reverse=True):
+            old, new, decl = spots[off]
+            end = off + len(old)
+            m = re.match(r"(\s*(?:\[[^\]\n]*\]\s*)*;)( +)(?=/[*/])", src[end:]) if decl else None
+            if m:
+                # keep a declaration's comment in its column where there is room
+                pad = max(1, len(m.group(2)) - (len(new) - len(old)))
+                out = out[:off] + new + m.group(1) + " " * pad + out[end + m.end():]
+                delta[off] = len(new) - len(old) + pad - len(m.group(2))
+            else:
+                out = out[:off] + new + out[end:]
+                delta[off] = len(new) - len(old)
+        for (b, e), table in sorted(comments.get(file, {}).items(), reverse=True):
+            # offsets after this body moved by the renames inside it
+            shift_b = sum(d for x, d in delta.items() if x < b)
+            shift_e = sum(d for x, d in delta.items() if x <= e)
+            body = out[b + shift_b:e + shift_e + 1]
+            pat = re.compile(r"\b(" + "|".join(map(re.escape, table)) + r")\b")
+            body = re.sub(r"/\*.*?\*/|//[^\n]*",
+                          lambda m: pat.sub(lambda x: table[x.group(1)], m.group(0)), body, flags=re.S)
+            out = out[:b + shift_b] + body + out[e + shift_e + 1:]
+        if out != src:
+            with open(full, "w", encoding="latin-1") as f:
+                f.write(out)
+            done[file] = len(spots)
+    return done
+
+
+def cmd_rename_field(args):
+    if args.table:
+        renames = read_table(args.table)
+    else:
+        if not (args.struct and args.old and args.new):
+            sys.exit("give <Struct> <old> <new>, or --table FILE")
+        renames = [(args.program, args.struct, args.old, args.new)]
+    olds = {r[2].split(".")[-1] for r in renames}
+    pat = re.compile(r"\b(" + "|".join(map(re.escape, sorted(olds))) + r")\b")
+    # a file is read only if it spells one of the old names, or a header
+    # #define does (a macro can reach a field from any file)
+    macro_use = False
+    for dirpath, _, files in os.walk(os.path.join(REPO, "include")):
+        for fname in files:
+            if fname.endswith(".h"):
+                with open(os.path.join(dirpath, fname), encoding="latin-1") as f:
+                    text = strip_comments(f.read()).replace("\\\n", " ")
+                if any(pat.search(l) for l in text.splitlines() if re.match(r"\s*#\s*define", l)):
+                    macro_use = True
+    regions = REGIONS if not args.usa_only else REGIONS[:1]
+    index = FieldIndex(c_files(), regions, args.jobs,
+                       keep=None if macro_use else (lambda t: pat.search(t) is not None))
+    want, edits, refused = plan_renames(index, renames, macro_names())
+    for r, why in refused:
+        print(f"refused  {' '.join(r)}  ({why})")
+    if not want:
+        print("nothing to rename")
+        return 1 if refused else 0
+    nref = sum(len(v) for v in edits.values()) - len(want)
+    print(f"{len(want)} field(s), {nref} access(es) in "
+          f"{len({f for f in edits if not f.startswith('include/')})} C file(s); "
+          f"{len(index.files)} file(s) read")
+    if args.dry_run:
+        for key, r in want.items():
+            f = index.fields[key]
+            print(f"  {r[1]}.{f.path} -> {r[3]}: {len(index.refs[key])} access(es)")
+        return 0
+    if args.check:
+        before = {}
+        for file in edits:
+            with open(os.path.join(REPO, file), encoding="latin-1") as fh:
+                before[file] = fh.read()
+    done = apply_renames(index, want, edits)
+    print("wrote " + ", ".join(f"{f} ({n})" for f, n in sorted(done.items())))
+    if args.check:
+        r = subprocess.run([os.path.join(REPO, "tools", "allregions.sh"), "--no-map"],
+                           cwd=REPO, capture_output=True, text=True)
+        print(r.stdout.strip())
+        if r.returncode:
+            for file in done:
+                with open(os.path.join(REPO, file), "w", encoding="latin-1") as fh:
+                    fh.write(before.get(file, ""))
+            print("not byte-identical: the renames are undone")
+            return 1
+    return 1 if refused else 0
+
+
 # ---------------------------------------------------------------- main
 
 def main(argv=None):
@@ -1065,9 +1611,21 @@ def main(argv=None):
     r.add_argument("--region", default="usa")
     d = sub.add_parser("dups", help="structs defined twice, or the same shape twice")
     d.add_argument("--layout", action="store_true")
+    n = sub.add_parser("rename-field", help="rename a struct's field and every access to it")
+    n.add_argument("struct", nargs="?")
+    n.add_argument("old", nargs="?")
+    n.add_argument("new", nargs="?")
+    n.add_argument("-p", "--program", choices=sorted(HEADERS), default="dat00")
+    n.add_argument("--table", help="`program Struct old new  # why` lines, all renamed at once")
+    n.add_argument("--dry-run", action="store_true")
+    n.add_argument("--check", action="store_true",
+                   help="then tools/allregions.sh --no-map; undo if not byte-identical")
+    n.add_argument("--usa-only", action="store_true", help="read the C as USA only (faster)")
+    n.add_argument("-j", "--jobs", type=int, default=4)
     args = ap.parse_args(argv)
-    {"offsets": cmd_offsets, "layout": cmd_layout, "retype": cmd_retype, "dups": cmd_dups}[args.cmd](args)
+    return {"offsets": cmd_offsets, "layout": cmd_layout, "retype": cmd_retype, "dups": cmd_dups,
+            "rename-field": cmd_rename_field}[args.cmd](args)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -358,7 +358,7 @@ words to 0 with one statement moved).
   links (loop element, `D_800B7D08[i]`, `b + 1`) gave retail's single register
   for all of them; a local copy of `D_800B7D08[i]` is also what keeps it in a
   register across the `setaddr` store instead of reloading.
-- One local for a flag word (`e = D_800B7E18; if (e & 0x1000000)`) moved it
+- One local for a flag word (`e = plr_land_flags; if (e & 0x1000000)`) moved it
   into retail's register; a local shared with code across a call goes to an
   `s` register, and a separate one does not.
 - When the permuter merges two of a draft's locals, try that merge alone

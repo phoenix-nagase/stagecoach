@@ -304,5 +304,150 @@ class Propose(unittest.TestCase):
         self.assertIn("} Rec; /* at least 0xA bytes */", text)
 
 
+HEADER = """typedef struct {
+    int flags;
+    int f4;                 /* see f8 */
+    int f8;
+    struct { short a; short f4; } in;
+} Hud;
+
+typedef struct { int f4; int f8; } Other;
+
+struct Tagged { int f0; int keep; };
+
+#define HUD_F8(h) ((h)->f8)
+#define ANY_F4(p) ((p)->f4)
+"""
+
+UNIT = """#include "dat00/structs.h"
+
+extern Hud *hud;
+extern Other *oth;
+
+int read_both(void) {
+    int s = hud->f4 + oth->f4 + hud->in.f4;
+    hud->f4 = 3;
+    hud->f8++;
+    s += HUD_F8(hud) + ANY_F4(hud) + ANY_F4(oth);
+#ifdef REGION_JPN
+    s += hud->f8 * 2;
+#endif
+    return s;
+}
+
+int tag(struct Tagged *t) { return t->f0; }
+"""
+
+DRAFT = """#include "dat00/structs.h"
+int draft(Hud *h) { return h->f8 + ((Other *)h)->f8; }
+"""
+
+
+@unittest.skipIf(clang_missing(), "needs the host clang")
+class RenameField(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = structs.REPO
+        structs.REPO = self.tmp.name
+        for rel, text in (("include/dat00/structs.h", HEADER), ("src/dat00/hud.c", UNIT),
+                          ("drafts/draft.dat00.c", DRAFT)):
+            os.makedirs(os.path.dirname(os.path.join(self.tmp.name, rel)), exist_ok=True)
+            with open(os.path.join(self.tmp.name, rel), "w") as f:
+                f.write(text)
+
+    def tearDown(self):
+        structs.REPO = self.old
+        self.tmp.cleanup()
+
+    def read(self, rel):
+        with open(os.path.join(self.tmp.name, rel)) as f:
+            return f.read()
+
+    def rename(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = structs.main(["rename-field", "-j", "2"] + list(argv))
+        return rc, out.getvalue()
+
+    def test_index(self):
+        ix = structs.FieldIndex(structs.c_files(), structs.REGIONS)
+        hud = ix.record_named("Hud", "dat00")
+        self.assertEqual(len(hud), 1)
+        paths = sorted(ix.fields[k].path for k in hud[0].fields)
+        self.assertEqual(paths, ["f4", "f8", "flags", "in", "in.a", "in.f4"])
+        f8 = ix.field(hud[0], "f8")
+        hows = sorted(r.how for r in ix.refs[f8])
+        # f8++, the macro, the JPN-only line and the draft
+        self.assertEqual(hows, ["read", "read", "read", "update"])
+        self.assertEqual(len(ix.record_named("Tagged", "dat00")), 1)   # a tag alone
+
+    def test_type_aware(self):
+        rc, out = self.rename("Hud", "f8", "msg_frames")
+        self.assertEqual(rc, 0, out)
+        h = self.read("include/dat00/structs.h")
+        self.assertIn("    int msg_frames;\n", h)
+        self.assertIn("int f4;                 /* see msg_frames */", h)  # its struct's comments
+        self.assertIn("typedef struct { int f4; int f8; } Other;", h)      # not Other's
+        self.assertIn("#define HUD_F8(h) ((h)->msg_frames)", h)          # a macro only Hud reaches
+        u = self.read("src/dat00/hud.c")
+        self.assertIn("hud->msg_frames++;", u)
+        self.assertIn("s += hud->msg_frames * 2;", u)                    # under #ifdef REGION_JPN
+        d = self.read("drafts/draft.dat00.c")
+        self.assertIn("return h->msg_frames + ((Other *)h)->f8;", d)
+
+    def test_comment_column(self):
+        rc, out = self.rename("Hud", "f4", "timer")
+        # ANY_F4 also reaches Other.f4: refused, nothing written
+        self.assertEqual(rc, 1)
+        self.assertIn("refused", out)
+        self.assertIn("Other.f4", out)
+        self.assertNotIn("timer", self.read("include/dat00/structs.h"))
+
+    def test_table_and_macro_shared(self):
+        table = os.path.join(self.tmp.name, "names.txt")
+        with open(table, "w") as f:
+            f.write("# a comment\n"
+                    "dat00 Hud f4 timer  # LIKELY: why\n"
+                    "dat00 Other f4 timer\n"
+                    "dat00 Hud in.f4 half\n"
+                    "dat00 Tagged f0 count\n")
+        rc, out = self.rename("--table", table)
+        self.assertEqual(rc, 0, out)
+        h = self.read("include/dat00/structs.h")
+        self.assertIn("    int timer;              /* see f8 */", h)          # the comment keeps its column
+        self.assertIn("typedef struct { int timer; int f8; } Other;", h)
+        self.assertIn("struct { short a; short half; } in;", h)
+        self.assertIn("#define ANY_F4(p) ((p)->timer)", h)
+        self.assertIn("struct Tagged { int count; int keep; };", h)
+        u = self.read("src/dat00/hud.c")
+        self.assertIn("int s = hud->timer + oth->timer + hud->in.half;", u)
+        self.assertIn("return t->count;", u)
+
+    def test_refusals(self):
+        table = os.path.join(self.tmp.name, "names.txt")
+        with open(table, "w") as f:
+            f.write("dat00 Hud f8 flags\n"          # another field's name
+                    "dat00 Hud flags Flags\n"       # not lower snake_case
+                    "dat00 Hud in.a f1C\n"          # a placeholder
+                    "dat00 Hud f8 HUD_F8\n"
+                    "dat00 Nope f8 x\n"
+                    "dat00 Other f8 ANY_F4\n")
+        rc, out = self.rename("--table", table, "--dry-run")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("(field in use)", out)
+        self.assertIn("(bad form)", out)
+        self.assertIn("0 definitions of Nope", out)
+        self.assertIn("asked twice", out)
+        self.assertIn("nothing to rename", out)
+
+    def test_field_check(self):
+        self.assertEqual(structs.check_field_name("timer", "f4", {"flags"}, set()), "ok")
+        self.assertEqual(structs.check_field_name("fade", "f4", set(), set()), "ok")
+        self.assertEqual(structs.check_field_name("f1c", "f4", set(), set()), "bad form")
+        self.assertEqual(structs.check_field_name("pad_2", "f4", set(), set()), "bad form")
+        self.assertEqual(structs.check_field_name("int", "f4", set(), set()), "bad form")
+        self.assertEqual(structs.check_field_name("x", "f4", set(), {"x"}), "a macro's name")
+
+
 if __name__ == "__main__":
     unittest.main()

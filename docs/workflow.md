@@ -487,6 +487,31 @@ name of digits alone (`3610`) could be a number, so its bare uses are listed
 for a hand edit. `--split` re-splits and rebuilds every release; each must
 stay byte-identical.
 
+### Naming a struct field
+
+A field recovered from offsets is named after its offset (`f1C`, `pad56`)
+until its meaning is clear. Many structs have an `f1C`, so a field is not
+renamed by text but by type:
+
+```
+tools/structs.py rename-field HudData f38 msg_frames -p dat00 --dry-run
+tools/structs.py rename-field --table fields.txt --check   # `program Struct old new` per line
+```
+
+It reads every unit (and any local draft) through clang, in each release a
+file's `#if`s select, and renames the field where it is declared and at
+every member access clang resolves to that declaration, so another
+struct's `f38` and a local named `f38` are left alone. Comments inside the
+struct's definition that name the old field follow it. An access written
+inside a macro body is renamed only if every struct field that macro reaches
+gets the same new name; otherwise the rename is refused with the macro's
+place. It also refuses a name that is not lower snake_case, looks like a
+placeholder, is another field's at the same level of the struct, or is a
+macro's. A field of a nested anonymous struct is named by its path
+(`in.f4`) when the bare name is ambiguous. Field names never reach the
+object code; `--check` runs `tools/allregions.sh --no-map` and undoes the
+renames unless all six releases rebuild byte-identical.
+
 ### Tracking
 
 `make progress` prints a `named` line per program: the functions whose symbol
@@ -581,7 +606,7 @@ git commit                                        # one unit per commit
      can start (see the alignment rule below), or inside a typed object. Its
      declaration stays; the linker script still supplies the address
      (`undefined_syms_auto`). Better, declare the whole object and reach the
-     inner address through it: `D_8016F971[c]` became `(D_8016F970 + 1)[c]`,
+     inner address through it: `D_8016F971[c]` became `(ctype_tbl + 1)[c]`,
      the same code.
    - *written as X + 0xN*: an address no symbol is at, in a release-dependent
      place (cleared data). It is written from the symbol below it so that it
@@ -852,7 +877,7 @@ re-runnable: it only touches stubs, so run it again as the source gains C.
 - A file-scope definition emitted before a file's first function (save_card.c's
   save title) is attributed to that function, which is then kept for
   read-only data it does not have; check the assembly and carry it by hand
-  (dat01's `func_80163D5C`).
+  (dat01's `cdld_file_frames`).
 - A function whose callees map to functions the target file declares or
   defines with another prototype is kept (dat00's `sys_shutdown`, since
   converted by giving the wrappers `snd_quit` and `pad_stop` the
@@ -1099,6 +1124,11 @@ drafts hold the function alone;
 a draft without `#include` lines is compiled inside its unit (the unit's C
 with the other function bodies left out). Split the release first
 (`make split REGION=<region>`) after units are renamed.
+
+For a large function, aim it: wrap the part that differs in
+`PERM_RANDOMIZE( ... )` in a copy of the draft and pass that with `--draft`,
+so the permuter rewrites only there; for a run of hours add `--best-only`,
+or every tie is saved as a copy of the whole source.
 
 Always give it `--time` and run it in the foreground: its worker processes
 survive a parent that stalls, and leftover ones have exhausted this machine's

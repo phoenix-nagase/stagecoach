@@ -9,6 +9,7 @@ instructions differ; it does not fix a wrong type or a wrong structure.
 
     tools/permute.py dat00 func_80052498                 # drafts/func_80052498.c
     tools/permute.py dat00 func_80052498 -j 8 --time 1800
+    tools/permute.py dat00 hud_draw_main --draft aimed.c --time 46800 --best-only   # a long run
     tools/permute.py dat00 func_80052498 --draft my.c --prepare   # only build the directory
     tools/permute.py dat00 sup_order_layout --region fra   # drafts/fra/sup_order_layout.dat00.c
     tools/permute.py --cc in.c out.o -G 8 [--expand-div]          # what compile.sh runs
@@ -24,6 +25,12 @@ to the draft by hand and confirm it with tools/trycc.py. A lower score that is
 not 0 is a lead, not a result: the permuter's rewrites are often artificial
 (a `new_var` pointer), and what they show is which value's lifetime or order
 the compiler is sensitive to.
+
+For a long run, --best-only keeps only new best scores (and ties with them);
+otherwise every improvement on the base is saved, each a copy of the whole
+preprocessed source. To aim the search at one part of a large function, wrap
+that part of a copy of the draft in PERM_RANDOMIZE( ... ) and pass it with
+--draft: the permuter then rewrites only there.
 
 With --region the target is that release's split (asm/<region>), the draft
 defaults to drafts/<region>/<func>.<program>.c, the release's REGION_ macro is
@@ -197,6 +204,8 @@ def main():
     ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--time", type=int, default=900, help="seconds to search (default 900)")
     ap.add_argument("--prepare", action="store_true", help="build the directory, do not search")
+    ap.add_argument("--best-only", action="store_true",
+                    help="save only new best scores (for long runs)")
     ap.add_argument("--cc", nargs=2, metavar=("IN", "OUT"), help=argparse.SUPPRESS)
     ap.add_argument("-G", default="0", help=argparse.SUPPRESS)
     ap.add_argument("--expand-div", action="store_true", help=argparse.SUPPRESS)
@@ -220,7 +229,7 @@ def main():
     if args.prepare:
         return
     cmd = [sys.executable, os.path.join(PERMUTER, "permuter.py"), d,
-           "-j", str(args.j), "--stop-on-zero"]
+           "-j", str(args.j), "--stop-on-zero"] + (["--best-only"] if args.best_only else [])
     log = open(os.path.join(d, "permuter.log"), "w")
     # The permuter runs until stopped. If this script is itself killed (a
     # caller's own timeout sends SIGTERM), take the permuter down with it

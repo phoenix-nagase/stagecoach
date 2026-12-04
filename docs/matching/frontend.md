@@ -386,8 +386,8 @@ The number and types of parameters decide argument setup.
 **Why.** Not something to fight with register tricks. Ordinary sources:
 - The argument is passed on as the *second* argument of the first call, and
   the first argument is a constant: `r[0] = filetab_entry(1, arg);` is `move
-  a1,a0` then `jal` with `li a0,1` in the delay slot (`func_80069B54`, the same C
-  as its boot-module twin `func_801CFC00`).
+  a1,a0` then `jal` with `li a0,1` in the delay slot (`cdld_file_frames`, the same C
+  as its boot-module twin `cdld_file_frames`).
 - A `switch` on a field of the pointer argument: the switch value is loaded into
   `a0`, so the pointer moves to `a1` first. Written as an if-chain the same
   function is 8 bytes shorter and keeps the pointer in `a0` (`cdld_request_count`).
@@ -405,7 +405,7 @@ retail's order. An early local pointer to a stack pair (`q = v;` right after
 the stores, `f(q, q + 4, ..)` at the call) made the address computed early and
 moved three loads one register up (`hud_draw_seeker`).
 
-**Examples.** `func_80069B54` (dat00/demo_main), `cdld_request_count` (dat00/cd_loader), `hud_draw_seeker` (dat00/2A064).
+**Examples.** `cdld_file_frames` (dat00/demo_main), `cdld_request_count` (dat00/cd_loader), `hud_draw_seeker` (dat00/2A064).
 
 ## <a id="switch"></a>Switch lowering
 
