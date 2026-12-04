@@ -1,0 +1,82 @@
+"""tools/ungpopt.py: deferred function bodies go back; read-only data keeps the compiler's order."""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ungpopt.py")
+
+# What cc1 writes under -G8 for two functions: f, with a switch, and g, which
+# uses a string. The main stream has a marker for each function and g's
+# literal; the bodies, f's with its jump table, come after everything.
+COMPILED = """\t.file\t1 "x.c"
+\t.sdata
+\t.globl\tcount
+\t.align\t2
+count:
+\t.word\t3
+\t.text
+\t.align\t2
+\t.globl\tf
+\t.rdata
+\t.align\t2
+$LC0:
+\t.ascii\t"Not enough mem\\000"
+\t.text
+\t.align\t2
+\t.globl\tg
+\t.extern\tputs, 0
+\t.text
+\t.ent\tf
+f:
+\tjr\t$31
+\t.rdata
+\t.align\t3
+$L9:
+\t.word\t$L5
+\t.text
+\t.end\tf
+\t.ent\tg
+g:
+\tjr\t$31
+\t.end\tg
+"""
+
+
+class UngpoptTest(unittest.TestCase):
+    def run_tool(self, text):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = os.path.join(d, "in.s"), os.path.join(d, "out.s")
+            with open(src, "w") as f:
+                f.write(text)
+            r = subprocess.run([sys.executable, TOOL, src, dst], capture_output=True, text=True,
+                               env=dict(os.environ, TOOLS_VENV_REEXEC="1"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(dst) as f:
+                return f.read()
+
+    def test_bodies_return_to_their_markers(self):
+        out = self.run_tool(COMPILED)
+        self.assertLess(out.index("\t.globl\tf\n"), out.index("\t.ent\tf\n"))
+        self.assertLess(out.index("\t.end\tf\n"), out.index("\t.globl\tg\n"))
+        self.assertLess(out.index("\t.globl\tg\n"), out.index("\t.ent\tg\n"))
+        self.assertLess(out.index(".extern\tputs"), out.index("\t.ent\tf\n"))
+
+    def test_literals_stay_ahead_of_jump_tables(self):
+        """g's literal was written before f's deferred body, so it precedes
+        f's table in .rdata; putting f back must not reverse them."""
+        out = self.run_tool(COMPILED)
+        self.assertLess(out.index("Not enough mem"), out.index("$L9:"))
+        self.assertEqual(out.count("Not enough mem"), 1)
+        # The table stays inside its function's body, in function order.
+        self.assertLess(out.index("\t.ent\tf\n"), out.index("$L9:"))
+        self.assertLess(out.index("$L9:"), out.index("\t.end\tf\n"))
+
+    def test_other_data_stays_in_place(self):
+        out = self.run_tool(COMPILED)
+        self.assertLess(out.index("count:"), out.index("\t.globl\tf\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()

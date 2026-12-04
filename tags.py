@@ -11,6 +11,7 @@
     tools/tags.py --parked              # drafts/parked.txt rows by [pass:..] / [asm:..] tag
     tools/tags.py --parked --kind asm:handwritten
     tools/tags.py --stubs [--list]      # INCLUDE_ASM stubs against parked.txt rows; exit 1 if a stub has no row
+    tools/tags.py --data                # HASM(data) and REGION(data): data that is not C, or not in every release
 
 --parked and --stubs need the parked list, drafts/parked.txt, which a checkout
 need not have; without it they say so and exit 0.
@@ -23,7 +24,7 @@ can start from the list, and --lint keeps new ones from going untagged.
 
 A lint hit is a line that looks like a steering form (a local array named
 pad/unused/gap/dummy, a local that is never used again, `while (0)`, goto,
-`__asm__`, a `(volatile T *)` cast, `x |= 0;` and its kin, an unprototyped `()` declaration:
+`__asm__`, a `(volatile T *)` cast (but not one on a constant address, a register's type), `x |= 0;` and its kin, an unprototyped `()` declaration:
 func_* names fail, other names are only a WARN)
 with no tag on the same line, the line above (a multi-line comment ending
 there counts; so does an earlier line of a run of volatile or __asm__ lines), or, for goto, anywhere earlier in the same function.  A
@@ -281,6 +282,33 @@ def list_tags(args):
     return 0
 
 
+# ------------------------------------------------------------------ data
+
+DATA_TAG = re.compile(r"\b(HASM|REGION)\(data\):\s*(.*)")
+
+
+def list_data(args):
+    """The two tags on data that is not (or not everywhere) C: HASM(data)
+    in a splat config, on a raw split that was never C; REGION(data) in a C
+    file, on definitions only some releases build (docs/tags.md)."""
+    files = sorted(glob.glob(os.path.join(REPO, "config", "usa", "*.yaml"))) + source_files()
+    n = 0
+    for path in files:
+        rel = os.path.relpath(path, REPO)
+        if args.program and (program_of(rel) if rel.startswith(("src", "include"))
+                             else os.path.basename(rel).split(".")[0]) != args.program:
+            continue
+        with open(path, encoding="latin-1") as f:
+            for i, line in enumerate(f, 1):
+                m = DATA_TAG.search(line)
+                if m:
+                    n += 1
+                    print("%s:%d %s(data) %s" % (rel, i, m.group(1), m.group(2).rstrip(" */")))
+    if args.count:
+        print("%5d  total" % n)
+    return 0
+
+
 # ------------------------------------------------------------------ parked
 
 def parked_rows(text):
@@ -346,6 +374,9 @@ FUNC_NAME = re.compile(r"func_[0-9A-Fa-f]{8}$")
 # A statement that changes nothing: `x |= 0;`, `x &= ~0;`, `x *= 1;`.
 NOOP_RE = re.compile(r"(?:\|=|\^=|\+=|-=|<<=|>>=)\s*0[uUlL]*\s*;|&=\s*(?:~0[uUlL]*|-1|0xFFFFFFFF[uU]?)\s*;|[*/]=\s*1[uUlL]*\s*;")
 VOLATILE_RE = re.compile(r"\(\s*(?:\w+\s+)*volatile\b[^()]*\)")
+# The same cast on a constant address is a hardware register's type, which is
+# what it says: `volatile u32 *gp0 = (volatile u32 *)0x1F801810;`.
+REGISTER_CAST = re.compile(VOLATILE_RE.pattern + r"\s*0x[0-9A-Fa-f]+\b")
 
 
 def local_decls(src, first, last):
@@ -416,7 +447,7 @@ def lint_source(src, rel, allow):
             add(i, "goto", goto=True)
         if "__asm__" in l:
             add(i, "asm")
-        if VOLATILE_RE.search(l):
+        if VOLATILE_RE.search(REGISTER_CAST.sub("", l)):
             add(i, "volatile")
         pm = PROTO_RE.match(l)
         if pm:
@@ -492,6 +523,8 @@ def main():
                     help="every INCLUDE_ASM stub has one parked row, no stale rows; "
                     "with --list the names, with --program one program")
     ap.add_argument("--list", action="store_true", help="--stubs: the names in each class")
+    ap.add_argument("--data", action="store_true",
+                    help="list HASM(data) (splat configs) and REGION(data) (C) tags")
     args = ap.parse_args()
     if args.lint:
         return lint(args)
@@ -508,6 +541,8 @@ def main():
         return stubs.run(args.program, args.list)
     if args.parked:
         return list_parked(args)
+    if args.data:
+        return list_data(args)
     return list_tags(args)
 
 

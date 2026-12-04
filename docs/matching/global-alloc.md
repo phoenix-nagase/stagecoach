@@ -398,6 +398,16 @@ variable: in `dma_execute` the shift count and, ten insns later, the register
 value read, or-ed and written back are one `sh`, a global pseudo that
 conflicts with all the block's locals.
 
+Signs that a block-local in the draft is a reused variable in retail: its
+register is a `t` or `s` register although nothing is live that would keep
+`a0..a3` from a local; its set sits early in the block where a single-set
+value would be raised onto its consumer (a reused variable is set more than
+once in the function, so sched1 does not raise it); a mask or address that
+follows it lands in the register it just left. In `hud_draw_main` four such
+values were the tape position `y` (as a half-size), the digit variable `d`
+(as `% 72`), a pointer shared by two primitives, and an `x`/`y` pair shared by
+two loops; each rename fixed 20 to 60 lines.
+
 ## <a id="param-in-place"></a>A parameter reassigned in place
 
 **Seen.** A shifted or updated parameter in the parameter's saved register in

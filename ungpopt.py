@@ -14,6 +14,14 @@ For a unit that is entirely C this only reorders assembly text, and the object
 comes out the same. For a unit that still includes assembly stubs it moves
 every converted function to after all of the stubs, which displaces everything.
 
+The read-only data needs care: literals and constants go to the main stream
+as each function is compiled, and a jump table is part of its deferred body,
+so in the original object a unit's tables come after all its other read-only
+data. Putting a body back puts its table before the literals of later
+functions, so the main stream's own .rdata is moved to the top, in order. The
+tables stay with their bodies, which keeps them in function order among the
+tables that assembly stubs bring with them.
+
 The compiler leaves a marker where each function belonged: the `.align 2` it
 emits before switching streams, followed by `.globl name` if the function is
 global. This puts each deferred body back after its marker, in order, and moves
@@ -91,15 +99,38 @@ def main():
     for (pos, gname), (bname, _) in zip(markers, bodies):
         if gname is not None and gname != bname:
             sys.exit(f"ungpopt: marker for {gname} paired with body of {bname}")
+    insert_at = {pos: body for (pos, _), (_, body) in zip(markers, bodies)}
+
+    # The main stream's own read-only data (literals, constants), which the
+    # compiler wrote ahead of every deferred body and so ahead of every jump
+    # table: it goes to the top, in order.
+    hoisted, keep, in_app, in_rdata = [], [True] * len(main_part), False, False
+    for i, l in enumerate(main_part):
+        s = l.strip()
+        if s == "#APP":
+            in_app, in_rdata = True, False
+        elif s == "#NO_APP":
+            in_app = False
+        elif not in_app:
+            if re.match(r"\.rdata\b", s):
+                in_rdata = True
+            elif re.match(r"\.(text|data|sdata|bss|sbss|section)\b", s):
+                in_rdata = False
+            if in_rdata and i not in insert_at:
+                hoisted.append(l)
+                keep[i] = False
 
     out = []
-    insert = {pos: body for (pos, _), (_, body) in zip(markers, bodies)}
     for i, l in enumerate(main_part):
-        out.append(l)
+        if keep[i]:
+            out.append(l)
         if i == 0:
             out.extend(externs)          # ahead of every use
-        if i in insert:
-            out.extend(insert[i])
+            if hoisted:
+                out.extend(hoisted)
+                out.append("\t.text\n")
+        if i in insert_at:
+            out.extend(insert_at[i])
     open(sys.argv[2], "w").writelines(out)
     return 0
 

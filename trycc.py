@@ -483,7 +483,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         j = lambda n: os.path.join(tmp, n)
         # The release's macro, as the Makefile's REGION_DEF: a candidate for
-        # France reads USA_FRG(...) and FRG_CAPTION as France's build does.
+        # France reads USA_FRG(...) and MENU_CAPTION as France's build does.
         run([os.path.join(toolchain, "cpp"), "-lang-c", "-undef", "-D__GNUC__=2",
              region_def(args.region), "-I" + os.path.join(REPO, "include"), args.source, j("t.i")])
         run([os.path.join(toolchain, "cc1"), "-quiet", "-O" + args.O,

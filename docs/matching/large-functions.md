@@ -59,6 +59,21 @@ to 850 lines off.
   after it.
 - A unit helper that retail expands inline is defined in the unit as plain
   `inline` ([frontend.md](frontend.md#inline)).
+- `hud_draw_main` (2444 words, parked at 34) went from 678 words to 34 with
+  no allocation work at all. Three things did it. (1) Plain statements:
+  every hand-ordered temporary (`p0 = xa | ya; p2 = p1 | yb;` stored in
+  retail's store order) was replaced by the expression written out at each
+  store, in field order (`W(p, 8) = xa | (ya << 16);`), and sched and cse
+  then produced retail's order and registers; the global-alloc order of the
+  two longest-lived variables, 2 points apart for three passes, came out as a
+  side effect. (2) Variable reuse: a value in a `t` register where a
+  block-local would get `a0..a3`, or computed early where a single-set
+  temporary would be raised onto its use, is one of the function's existing
+  variables used again (the tape's `y` as a half-size, a digit variable as a
+  remainder, one pointer for two primitives, one `x`/`y` pair for two loops).
+  Renaming the block-local to each function-level variable in turn is a
+  thirteen-compile sweep. (3) Per-site counting: `asmdiff` restricted to one
+  address range gives a number for one section while the rest still shifts.
 - The remaining rules found on large functions are general and live in their
   pass's file; most are in [alias.md](alias.md), [cse.md](cse.md) and
   [frame.md](frame.md).

@@ -152,6 +152,11 @@ class Lint(unittest.TestCase):
         both = "void f(void)\n{\n    goto a; /* FAKE(goto): x */\n a:;\n}\nvoid g(void)\n{\n    goto b;\n b:;\n}\n"
         self.assertEqual(lint(both), [(8, "goto")])
 
+    def test_volatile_cast_of_a_register_address_is_not_a_form(self):
+        """`(volatile T *)0x1F80...` types a hardware register; it steers nothing."""
+        self.assertEqual(lint("volatile unsigned int *gp0 = (volatile unsigned int *)0x1F801810;\n"), [])
+        self.assertEqual(len(lint("void f(int *p)\n{\n    *(volatile int *)p = 1;\n}\n")), 1)
+
     def test_volatile_and_asm_runs(self):
         run = "    *(volatile int *)p = 1;\n    *(volatile int *)q = 2;"
         self.assertEqual([l for l, k in lint(self.BODY % run)], [3, 4])

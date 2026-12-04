@@ -1,0 +1,306 @@
+"""tools/datac.py: types, initialisers, object boundaries, and the files it edits."""
+import os
+import struct
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import datac  # noqa: E402
+
+LOAD = 0x80010000
+
+
+def image(words_at):
+    """An Image of 0x100 bytes at LOAD with {offset: bytes} written in."""
+    data = bytearray(0x100)
+    for off, b in words_at.items():
+        data[off:off + len(b)] = b
+    return datac.Image(LOAD, bytes(data))
+
+
+def w32(*vals):
+    return struct.pack("<%dI" % len(vals), *vals)
+
+
+def writer(variables, usa, other=None, shift=0, symbols=None, functions=None):
+    """A Writer over one or two releases; the other release has every USA
+    address `shift` higher. symbols {address: name}."""
+    by_addr, by_name = {}, {}
+    for a, n in (symbols or {}).items():
+        by_addr.setdefault(a, []).append(n)
+        by_name[n] = (a, "FUNC" if functions and n in functions else "OBJECT", "1")
+    images = [("usa", usa, lambda a: a)]
+    if other is not None:
+        images.append(("eur", other, lambda a: a + shift))
+    v = {n: (t, None) for n, t in variables.items()}
+    return datac.Writer(datac.Types(), images, by_addr, by_name, v, dict(functions or {}),
+                        (LOAD, LOAD + 0x1000))
+
+
+def decls(*lines):
+    return {datac.DECL_LINE.match(l).group("name"): (i, datac.FNPTR_LINE.match(l) or datac.DECL_LINE.match(l))
+            for i, l in enumerate(lines)}
+
+
+class TypesTest(unittest.TestCase):
+    def test_scalars_pointers_arrays(self):
+        t = datac.Types({"u32": "unsigned int"})
+        self.assertEqual((t.parse("volatile u32").kind, t.parse("u32").size), ("int", 4))
+        self.assertFalse(t.parse("unsigned short").signed)
+        p = t.parse("volatile unsigned int *")
+        self.assertEqual((p.kind, p.spelling), ("ptr", "volatile unsigned int *"))
+        a = t.parse("short [2][3]")
+        self.assertEqual((a.kind, a.count, a.elem.count, a.size), ("array", 2, 3, 12))
+        self.assertIsNone(t.parse("int []").count)
+
+    def test_function_pointers(self):
+        t = datac.Types()
+        p = t.parse("int (*)()")
+        self.assertEqual((p.kind, p.spelling), ("ptr", "int (*)()"))
+        a = t.parse("int (*[15])()")
+        self.assertEqual((a.kind, a.count, a.elem.spelling, a.size), ("array", 15, "int (*)()", 60))
+
+    def test_unknown_type_is_an_error(self):
+        with self.assertRaises(KeyError):
+            datac.Types().parse("Mystery")
+
+    def test_object_alignment_is_the_compilers(self):
+        t = datac.Types()
+        self.assertEqual(datac.object_align(t.parse("char")), 1)
+        self.assertEqual(datac.object_align(t.parse("short")), 2)
+        self.assertEqual(datac.object_align(t.parse("char [3]")), 4)   # arrays start on a word
+
+
+class ValueTest(unittest.TestCase):
+    def test_integers_by_type(self):
+        w = writer({}, image({0: w32(0x7FFFFFFF, 0xFFFFFFFF, 5, 0x1000)}))
+        t = datac.Types()
+        f = lambda sp, off: w.value(t.parse(sp), LOAD, off, [LOAD], 0)
+        self.assertEqual(f("int", 0), "0x7FFFFFFF")
+        self.assertEqual(f("int", 4), "-1")
+        self.assertEqual(f("unsigned int", 4), "0xFFFFFFFF")
+        self.assertEqual(f("int", 8), "5")
+        self.assertEqual(f("int", 12), "0x1000")
+
+    def test_pointer_to_a_register_keeps_its_qualifier(self):
+        w = writer({}, image({0: w32(0x1F801070)}))
+        t = datac.Types().parse("volatile unsigned int *")
+        self.assertEqual(w.value(t, LOAD, 0, [LOAD], 0), "(volatile unsigned int *)0x1F801070")
+
+    def test_pointer_to_a_symbol(self):
+        syms = {LOAD + 0x40: "tbl", LOAD + 0x50: "one", LOAD + 0x60: "fn"}
+        w = writer({"tbl": "char [8]", "one": "int"}, image({0: w32(LOAD + 0x40, LOAD + 0x50, LOAD + 0x60)}),
+                   symbols=syms, functions={"fn": ("void (int)", "")})
+        t = datac.Types()
+        self.assertEqual(w.value(t.parse("char *"), LOAD, 0, [LOAD], 0), "tbl")
+        self.assertEqual(w.value(t.parse("int *"), LOAD, 4, [LOAD], 0), "&one")
+        self.assertEqual(w.value(t.parse("short *"), LOAD, 4, [LOAD], 0), "(short *)&one")
+        self.assertEqual(w.value(t.parse("int"), LOAD, 4, [LOAD], 0), "(int)&one")
+        self.assertEqual(w.value(t.parse("void (*)(int)"), LOAD, 8, [LOAD], 0), "fn")
+        self.assertEqual(w.value(t.parse("int (*)()"), LOAD, 8, [LOAD], 0), "(int (*)())fn")
+
+    def test_unnamed_image_address_is_reported_for_a_pin(self):
+        usa = image({0: w32(LOAD + 0x80), 0x80: b"CdlSync\0"})
+        w = writer({}, usa)
+        self.assertEqual(w.value(datac.Types().parse("char *"), LOAD, 0, [LOAD], 0),
+                         "(char *)0x%08X" % (LOAD + 0x80))
+        self.assertEqual(datac.pins(w), ["str_CdlSync = 0x%08X; // type:asciz" % (LOAD + 0x80)])
+
+    def test_arrays_strings_and_zeros(self):
+        usa = image({0: w32(0x10, 0x20, 0, 0), 0x10: b"abc\0\0\0\0\0", 0x20: bytes([1, 0x80, 0xFF, 0])})
+        w = writer({}, usa)
+        t = datac.Types()
+        self.assertEqual(w.value(t.parse("int [4]"), LOAD, 0, [LOAD], 0), "{ 0x10, 0x20 }")
+        self.assertEqual(w.value(t.parse("char [8]"), LOAD, 0x10, [LOAD], 0), '"abc"')
+        self.assertEqual(w.value(t.parse("char [4]"), LOAD, 0x20, [LOAD], 0), "{ 1, 0x80, -1 }")
+        self.assertEqual(w.value(t.parse("int [4]"), LOAD, 0x30, [LOAD], 0), "{ 0 }")
+
+    def test_a_value_another_release_changes_takes_the_macro(self):
+        usa, eur = image({0: w32(60, 7)}), image({0: w32(50, 7)})
+        w = writer({}, usa, eur)
+        t = datac.Types().parse("int [2]")
+        self.assertEqual(w.value(t, LOAD, 0, [LOAD, LOAD], 0), "{ USA_EUR(0x3C, 0x32), 7 }")
+        self.assertEqual(w.problems, [])
+
+    def test_an_address_that_moves_is_one_value(self):
+        """The other release has the object 0x10 higher: the same symbol, no macro."""
+        syms = {LOAD + 0x40: "buf"}
+        usa, eur = image({0: w32(LOAD + 0x40)}), image({0: w32(LOAD + 0x50)})
+        w = writer({"buf": "char [16]"}, usa, eur, shift=0x10, symbols=syms)
+        self.assertEqual(w.value(datac.Types().parse("char *"), LOAD, 0, [LOAD, LOAD], 0), "buf")
+        # No symbol exactly there: written from the one below, and flagged.
+        usa, eur = image({0: w32(LOAD + 0x44)}), image({0: w32(LOAD + 0x54)})
+        w = writer({"buf": "char [16]"}, usa, eur, shift=0x10, symbols=syms)
+        self.assertEqual(w.value(datac.Types().parse("int"), LOAD, 0, [LOAD, LOAD], 0), "(int)(buf + 0x4)")
+        self.assertEqual(len(w.problems), 1)
+
+
+class LayOutTest(unittest.TestCase):
+    def lay(self, variables, lines, usa, symbols, start, end, refs=None):
+        w = writer(variables, usa, symbols=symbols)
+        out, defined, problems, _ = datac.lay_out(w, datac.Types(), decls(*lines), "unit",
+                                                  LOAD + start, LOAD + end, refs or {})
+        return out, defined, problems
+
+    def test_definitions_from_the_header_lines(self):
+        usa = image({0: w32(3, 0x10, 0x20, 0x40, 1)})
+        out, defined, problems = self.lay(
+            {"count": "volatile int", "masks": "unsigned int []"},
+            ["extern volatile int count; /* frames */", "extern unsigned int masks[];"],
+            usa, {LOAD: "count", LOAD + 4: "masks"}, 0, 0x14)
+        self.assertEqual(out, ["volatile int count = 3; /* frames */",
+                               "unsigned int masks[4] = { 0x10, 0x20, 0x40, 1 };"])
+        self.assertEqual(defined, ["count", "masks"])
+        self.assertEqual(problems, [])
+
+    def test_alignment_zeros_are_not_an_object(self):
+        """A byte, three zeros, then a word: the word's alignment."""
+        usa = image({0: bytes([2, 0, 0, 0]) + w32(9)})
+        out, _, _ = self.lay({"b": "unsigned char", "n": "int"},
+                             ["extern unsigned char b;", "extern int n;"],
+                             usa, {LOAD: "b", LOAD + 4: "n"}, 0, 8)
+        self.assertEqual(out, ["unsigned char b = 2;", "int n = 9;"])
+
+    def test_zeros_before_a_byte_are_written(self):
+        """A byte, three zeros, then another byte at the word boundary: a
+        byte needs no alignment, so the zeros are objects (bytes of their
+        own: an array would move to the boundary)."""
+        usa = image({0: bytes([2, 0, 0, 0, 7])})
+        out, defined, _ = self.lay({"b": "unsigned char", "c": "unsigned char"},
+                                   ["extern unsigned char b;", "extern unsigned char c;"],
+                                   usa, {LOAD: "b", LOAD + 4: "c"}, 0, 8)
+        self.assertEqual(len(out), 5)
+        self.assertTrue(out[1].startswith("unsigned char D_80010001 = 0;"))
+        self.assertEqual(out[4], "unsigned char c = 7;")
+        self.assertEqual(defined, ["b", "c"])
+
+    def test_unnamed_bytes_become_an_object(self):
+        usa = image({0: w32(1, 0xAA, 0xBB, 2)})
+        out, _, _ = self.lay({"a": "int", "z": "int"}, ["extern int a;", "extern int z;"],
+                             usa, {LOAD: "a", LOAD + 12: "z"}, 0, 16)
+        self.assertEqual(out[1], "unsigned int D_80010004[2] = { 0xAA, 0xBB }; "
+                                 "/* no symbol: nothing refers to these bytes */")
+
+    def test_an_array_symbol_off_a_word_boundary_is_inside_the_object_before(self):
+        """cc1 starts an array on a word boundary, so `tail` at +6 cannot be
+        an object: its bytes stay in the one before, its declaration stays."""
+        usa = image({0: w32(0xC0000000, 0xC0000000, 5)})
+        out, defined, problems = self.lay(
+            {"tail": "unsigned short []", "n": "int"},
+            ["extern unsigned short tail[];", "extern int n;"],
+            usa, {LOAD: "head", LOAD + 6: "tail", LOAD + 8: "n"}, 0, 12, refs={"tail": ["unit"]})
+        self.assertEqual(out, ["unsigned int head[2] = { 0xC0000000, 0xC0000000 };", "int n = 5;"])
+        self.assertEqual(defined, ["head", "n"])
+        self.assertTrue(any(p.startswith("tail: an address inside") for p in problems))
+
+    def test_a_typed_object_swallows_the_labels_inside_it(self):
+        usa = image({0: w32(1, 2, 3)})
+        out, defined, problems = self.lay(
+            {"rec": "int [3]"}, ["extern int rec[3];"],
+            usa, {LOAD: "rec", LOAD + 4: "D_80010004"}, 0, 12)
+        self.assertEqual(out, ["int rec[3] = { 1, 2, 3 };"])
+        self.assertEqual(problems, [])          # nothing refers to the inner label
+
+
+class FilesTest(unittest.TestCase):
+    def test_insertion_line(self):
+        src = ["#include \"common.h\"", "", "extern int f(int);", "", "/* What g does,",
+               "   over two lines. */", "int g(a)", "int a;", "{", "    return a;", "}"]
+        self.assertEqual(datac.insertion_line(src), 4)
+        self.assertEqual(datac.insertion_line(["#define X 1", "", 'INCLUDE_ASM("asm", f);']), 2)
+        self.assertEqual(datac.insertion_line(["int x;"]), 1)
+
+    def yaml(self, text, *args):
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
+            f.write(text)
+        try:
+            err = datac.write_yaml(f.name, *args)
+            return err, datac.read_text(f.name)
+        finally:
+            os.unlink(f.name)
+
+    def test_yaml_takes_the_start_of_a_raw_split(self):
+        text = "      - [0x100, c, a]\n      - [0x200, data]\n\n  - [0x400]\n"
+        err, out = self.yaml(text, "a", 0x200, 0x240, ".data", 0)
+        self.assertIsNone(err)
+        self.assertEqual(out, "      - [0x100, c, a]\n      - [0x200, .data, a]\n"
+                              "      - [0x240, data]\n\n  - [0x400]\n")
+
+    def test_yaml_cuts_the_middle_and_writes_sdata_in_data_order(self):
+        text = "      - [0x200, data]\n  - [0x400]\n"
+        err, out = self.yaml(text, "q", 0x300, 0x320, ".sdata", 0)
+        self.assertIsNone(err)
+        self.assertEqual(out, "      - [0x200, data]\n"
+                              "      - {start: 0x300, type: .sdata, name: q, linker_section_order: .data}\n"
+                              "      - [0x320, data]\n  - [0x400]\n")
+        # The next cut reads the dictionary form as a subsegment.
+        err, out2 = self.yaml(out, "p", 0x320, 0x400, ".data", 0)
+        self.assertIsNone(err)
+        self.assertIn("      - [0x320, .data, p]\n  - [0x400]\n", out2)
+
+    def test_yaml_refuses_a_range_a_c_file_owns(self):
+        err, out = self.yaml("      - [0x200, .data, a]\n  - [0x400]\n", "b", 0x200, 0x300, ".data", 0)
+        self.assertIn("not in a raw data split", err)
+
+    def test_definition_sizes_an_unsized_array_and_keeps_the_comment(self):
+        m = datac.DECL_LINE.match("extern int tbl[]; /* per mode */")
+        self.assertEqual(datac.definition(m, None, "{ 1, 2 }", 2), "int tbl[2] = { 1, 2 }; /* per mode */")
+        m = datac.FNPTR_LINE.match("extern int (*GPU_printf)();")
+        self.assertEqual(datac.definition(m, None, "printf", None), "int (*GPU_printf)() = printf;")
+
+
+class StringsTest(unittest.TestCase):
+    def test_string_objects(self):
+        usa = image({0: b"Read Error\0\0", 0x0C: b"File %s\n\0\0\0\0", 0x18: w32(0x44444444)})
+        syms = {LOAD: ["str_a"], LOAD + 0x0C: ["fmt_b"]}
+        got, bad = datac.string_objects(usa, syms, LOAD, LOAD + 0x18)
+        self.assertEqual(got, [("str_a", '"Read Error"'), ("fmt_b", '"File %s\\n"')])
+        # A word that is not text stops it, naming the object.
+        syms[LOAD + 0x18] = ["tbl"]
+        got, bad = datac.string_objects(usa, syms, LOAD, LOAD + 0x1C)
+        self.assertIsNone(got)
+        self.assertEqual(bad, ["tbl: not one NUL-terminated string"])
+
+    def test_c_literal_escapes(self):
+        raw = bytes([ord("a"), 34, ord("b"), 92, ord("c"), 10, 0x82])
+        self.assertEqual(datac.c_literal(raw), '"a' + chr(92) + '"b' + chr(92) * 2 + "c"
+                         + chr(92) + "n" + chr(92) + '202"')
+
+    def test_names_become_literals_outside_comments(self):
+        src = "/* prints str_a */\nvoid f(void) {\n    puts(str_a); // str_a again\n    puts(str_ab);\n}\n"
+        out, uses = datac.literals_in(src, [("str_a", '"Read Error"')])
+        self.assertEqual(out, "/* prints str_a */\nvoid f(void) {\n    puts(\"Read Error\"); "
+                              "// str_a again\n    puts(str_ab);\n}\n")
+        self.assertEqual(uses, {"str_a": 1})
+        # The unit's own declaration of the name goes.
+        out, uses = datac.literals_in("extern char str_a[];\nchar *p = str_a;\n", [("str_a", '"x"')])
+        self.assertEqual((out, uses), ('char *p = "x";\n', {"str_a": 1}))
+
+    def rodata_yaml(self, text, *args):
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
+            f.write(text)
+        try:
+            return datac.write_rodata_yaml(f.name, *args), datac.read_text(f.name)
+        finally:
+            os.unlink(f.name)
+
+    def test_rodata_range_joins_the_units_table(self):
+        """The strings before a unit's jump table: one .rodata piece, earlier."""
+        text = ("      - [0x0, rodata]\n      - [0x98, .rodata, cd_loader]\n"
+                "      - [0xAC, rodata]\n  - [0x400]\n")
+        err, out = self.rodata_yaml(text, "cd_loader", 0x40, 0x98, 0)
+        self.assertIsNone(err)
+        self.assertEqual(out, "      - [0x0, rodata]\n      - [0x40, .rodata, cd_loader]\n"
+                              "      - [0xAC, rodata]\n  - [0x400]\n")
+
+    def test_rodata_range_in_the_middle(self):
+        text = "      - [0x0, rodata]\n      - [0x100, c, a]\n  - [0x400]\n"
+        err, out = self.rodata_yaml(text, "a", 0x40, 0x80, 0)
+        self.assertIsNone(err)
+        self.assertEqual(out, "      - [0x0, rodata]\n      - [0x40, .rodata, a]\n"
+                              "      - [0x80, rodata]\n      - [0x100, c, a]\n  - [0x400]\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -224,6 +224,40 @@ still reached by name from a function that is assembly. save_card.c's slice is t
 first done this way: its save title is such a definition and the card paths
 and save file name are literals.
 
+`tools/datac.py -p <program> <unit> <start> <end> --strings --write` does the
+mechanical part for a range that is only strings which that unit's C alone
+reaches by name: each name in the C becomes its literal, the header lines go,
+and the range becomes the unit's `.rodata` in the yaml, joined to a piece the
+unit already has (a jump table after the strings). Without `--write` it lists
+the strings with their uses, and it refuses a range that holds anything else
+or a string another file uses. The build then says whether the literals come
+out in retail's order.
+
+Two things the build can say, both met in dat01:
+
+- **A literal in a data initialiser is emitted where the object is defined.**
+  `gpu_driver_tbl`'s first word points to sys.c's version string, which lies
+  in the read-only data between the literals of `DumpDispEnv` and
+  `ResetGraph`. With the string a literal in the initialiser, the unit's data
+  definitions had to move from the top of `libgpu.c` to between those two
+  functions (with an `extern` above for the one object earlier functions
+  use). `tools/datac.py` puts a unit's data above its first function; when a
+  unit is several original files, each file's data belongs where its
+  functions start, and such a string shows where.
+- **Literals in another order than the function uses them.** `MDEC_timeout`'s
+  three format strings are in the read-only data with the first one printed
+  last. The C matches with the strings reached by name; as literals they come
+  out in source order and the build differs. That is a lead on the function's
+  source, not something to force: convert the strings before it and leave
+  those raw (a unit's piece must be contiguous, so the range ends there).
+
+In a `-G8` unit the compiler writes a function's body, jump table included,
+after everything else, so the unit's tables follow all its literals and
+constants. `tools/ungpopt.py`, which puts the bodies back between the
+assembly stubs, keeps that order by moving the literals to the top of the
+file's assembly; until it did, a literal used by a function after one with a
+switch came out after the table (dat01's `cd_queue.c`).
+
 A local array initialised from a string, `char name[21] = "..."`, compiles to
 a literal plus a block copy, `lwl`/`lwr` pairs and a final byte. The same
 copy from a named object is how to match it before the slice is the file's
@@ -495,6 +529,183 @@ same source, with the pieces that differ under `#if` on the region macros in
 `config/<tag>/`. Every change must keep `make` (USA) byte-identical as well as
 each configured release. See [regions.md](https://github.com/phoenix-nagase/bellissima/blob/main/docs/regions.md), "Building the European
 release" and "Building the Japanese releases".
+
+## Moving data into C
+
+The writable data that splat still emits as a raw split moves into the C file
+that owns it, one unit at a time, and each object's declaration leaves the
+program's `variables.h` with it (the rules: `$gp` decides which file may
+define a small object, `static` only where a build shows it changes nothing,
+shared declarations stay in a header). `tools/datac.py` writes the C; the
+build of every release is the proof. dat01 was done this way, and is the
+example throughout.
+
+### What to run, for each unit, in link order
+
+```sh
+tools/datac.py -p dat01 --owners                  # every data symbol and the units that refer to it
+tools/datac.py -p dat01 libapi 0x8016F94C 0x8016F970            # look at the C first
+tools/datac.py -p dat01 libapi 0x8016F94C 0x8016F970 --write    # unit file, variables.h, yaml
+tools/allregions.sh                               # split and build all six releases
+tools/datacheck.sh                                # tests, tag lint, stub rows, the two measures
+git commit                                        # one unit per commit
+```
+
+1. **Find the unit's range.** Data is in link order, so the units' ranges
+   follow the order of their code. `--owners` lists each symbol with the
+   units whose objects refer to it; a unit's range starts at the first symbol
+   only it (or a later unit) uses and ends where the next unit's begins. A
+   symbol that an earlier unit also uses does not move the boundary: units of
+   a library read each other's data. Unreferenced words at a boundary usually
+   belong to the unit after it (a library object's first words are often a
+   table nothing names); the SDK's objects each end in an eight-byte stamp
+   that starts `50 73` ("Ps"), which marks where one ends.
+2. **Small data of a `-G8` unit** is a separate range, at `$gp`
+   (`--section .sdata`): the initialised small variables its code reaches
+   through `$gp`, which until then were commons in `variables.h`. The zeros
+   after them, from the address crt0 clears, are `.sbss` and `.bss` and stay
+   a raw split (see "What stays" below).
+3. **Read what the tool prints before `--write`.** Every `check:` line is
+   something to settle:
+   - *an address in the image with no symbol*: a pointer to a string or table
+     that only data refers to. `--pins` prints symbol-file lines for them
+     (strings named after their text); rename the poor ones, append them to
+     `config/usa/symbol_addrs.<program>.txt`, `make split && make`, and run
+     the tool again. Until then the pointer is a bare number, which builds
+     but is wrong in a release where the target moved.
+   - *words of this byte or halfword array are addresses*: the declared type
+     is not what the object holds (`char gpu_driver_tbl[]` was a `GpuDriver`,
+     a string and fifteen routines). Fix the declaration in `variables.h`
+     (and the uses, if the type changes them) and run again.
+   - *an address inside an object defined here*: a symbol where no object
+     can start (see the alignment rule below), or inside a typed object. Its
+     declaration stays; the linker script still supplies the address
+     (`undefined_syms_auto`). Better, declare the whole object and reach the
+     inner address through it: `D_8016F971[c]` became `(D_8016F970 + 1)[c]`,
+     the same code.
+   - *written as X + 0xN*: an address no symbol is at, in a release-dependent
+     place (cleared data). It is written from the symbol below it so that it
+     moves with the release; check which object it really points into.
+   - *no region macro fits*: see "Values that differ between releases".
+4. **`--write`** inserts the definitions above the unit's first function,
+   removes each object's line from `variables.h` unless another file uses the
+   name (then it stays, as `extern`), and cuts the raw split in
+   `config/usa/<program>.yaml`: `[start, .data, unit]`, with a raw `data`
+   piece after it for what is left. A `.sdata` piece is written as
+   `{start: ..., type: .sdata, name: unit, linker_section_order: .data}`: splat
+   groups a linker script by section, and that key keeps the piece where it
+   is written, between the raw `data` splits around it.
+5. **`tools/allregions.sh`** runs `make split` and `make` for USA, then
+   `tools/regionmap.py <region> --write`, the split and the build for eur,
+   fra, ger, jpn1 and jpn in the order their names depend on. It must print
+   "rebuilds byte-identical" six times. Another release's split writes the
+   unit's piece out as `asm/<region>/<program>/data/<unit>.data.s` (it
+   disassembles everything); the Makefile leaves those files out of the link,
+   since the C supplies the bytes, so a wrong initialiser shows as a mismatch
+   in that release.
+6. **One-unit commons**: `tools/datac.py -p <program> --commons --write`
+   moves every common (`int x;`) that a single unit uses from `variables.h`
+   into that unit, unchanged, for all units at once. Nothing in the build
+   changes; `tools/allregions.sh --no-map` confirms it.
+
+`tools/decls.py` and the data line of `tools/datacheck.sh` show the move:
+a unit's `one unit` externs drop by the objects defined, and its bytes move
+from the raw split to the C file in the objdiff report.
+
+### How the compiler lays out what you define
+
+- Objects are emitted in the order they are defined, each section on its
+  own. cc1 puts an array, struct or union on a word boundary whatever its
+  element type, and a scalar on a multiple of its size. So a symbol at an
+  odd address can only be a `char` scalar, and an array symbol off a word
+  boundary is an address inside the object before it (`D_801822D6`, the
+  last element of a 24-entry table and the 1 KB after it).
+- Zeros between objects are alignment only if the next object's alignment
+  accounts for them. `unsigned char CD_pos` followed by three zeros and
+  another `unsigned char` on the word boundary means the first object is
+  four bytes wide (a `CdlLOC`); the tool writes such bytes as objects of
+  their own, `D_<address>`, with a comment, and they are leads for typing.
+- An initialiser of zero still goes to `.data` (`int x = 0;`), not to
+  `.bss`: this compiler has no `-fzero-initialized-in-bss`.
+- An unsized array in the header (`extern int tbl[];`) is given the size the
+  next symbol leaves. That can take in words that are another object (the
+  two words before `gpu_move_packet_args` belong with it): the bytes are
+  right either way, and the true boundaries are a typing question.
+- A table of routines the file defines further down needs their prototypes
+  above it; the tool writes them from the definitions, and casts a routine
+  whose type is not the table's.
+- In a `-G8` unit, defining a small variable makes its accesses `$gp`
+  whether or not they were: define one only in the unit whose code reaches
+  it through `$gp`, and if a `-G8` unit reaches an initialised small
+  variable with `lui`, another file defined it.
+
+### Values that differ between releases
+
+The tool compares every release that is extracted, through
+`tools/regionmap.py`'s address mapping: an address that only moved is the
+same value, written through its symbol. A value that differs is written with
+the macro that fits the pattern (`USA_EUR(u, e)`, `USA_JPN`, `USA_FRG`,
+`USA_EUR_JPN`); one that fits none gets USA's value and a `REGION(data)`
+comment naming the others, to be settled with an `#if`. dat01 had no such
+value: its two builds differ only in addresses.
+
+Where a whole range differs too much for that (translated text tables,
+records of another size), use the fallback: `--usa-only` puts the
+definitions under `#ifdef REGION_USA /* REGION(data): ... */` with externs
+in the `#else`, and each other release gets `raw <program> <USA offset>` in
+`config/<region>/regionmap.txt`, which makes `tools/regionmap.py` keep that
+piece a raw split there. It is per piece, so the whole of a unit's section.
+`tools/tags.py --data` lists these, and they are work left over.
+
+### What `tools/regionmap.py` does with data, and its traps
+
+It carries each subsegment's start to the other release through the mapping
+of data addresses, which is right for a start that code refers to. Check the
+generated `config/<region>/<program>.yaml` when a start is not such an
+address:
+
+- **Padding before the cleared data.** `.sbss` starts on a multiple of 8.
+  USA's `.sdata` ends on one; Europe's ends four bytes short, so the mapped
+  start of the split after `.sdata` (the address crt0 clears from) left four
+  bytes unowned and the image came out four bytes short. The fix is a
+  `subsegment <program> <USA offset> <offset here>` line in
+  `config/<region>/regionmap.txt`, so the raw split starts at the padding.
+- **A name that is taken.** Splat names an unnamed start `D_<address>`, and
+  in another release that can be a USA name the symbol file already gives to
+  another address (`D_80182B1C`): the assembler reports the symbol defined
+  twice. Give the address a name of its own after the
+  `// --- own symbols of this release ---` line of that release's symbol
+  file.
+- A symbol added to `config/usa/symbol_addrs.<program>.txt` reaches the
+  other releases on the next `--write`; nothing else is needed.
+
+### What stays
+
+- **Cleared data.** `.sbss` and `.bss` are not in C yet. The image ends in
+  zeros only because it is padded to a whole sector, and the commons and
+  cleared variables are placed by the split's labels and the linker script;
+  defining them in C needs the link to place `.sbss`/`.bss` sections and
+  pad the image itself. Until then a one-unit common is declared in its
+  unit and the raw split after `.sdata` stays.
+- **Tables of hand-written routines** stay assembly as a named raw split
+  marked `# HASM(data): ...` in the yaml ([tags.md](tags.md)): dat01's
+  `vlc_tables`, 70 KB that only `DecDCTvlc` reads.
+- **Read-only data** has its own rules ("Strings and other read-only data",
+  with `tools/datac.py --strings` for a unit whose strings are all reached by
+  name from C). Strings that only data points to need names now (step 3);
+  they become literals in the tables when the unit's read-only data is C.
+
+### Other traps met
+
+- `tools/datac.py` reads `build/usa/<program>.elf` for symbols. After a
+  failed attempt, restore the sources and rebuild before running it again,
+  or it reads the shifted addresses of the failed link.
+- `git checkout` of a unit file alone leaves `variables.h` without the
+  lines `--write` removed; restore both (and the yaml).
+- Stale objects of old splits stay in `build/`; `tools/objdiff_report.py`
+  counts only the splits the linker script names.
+- A register pointer's initialiser casts a constant to `volatile T *`; the
+  tag lint knows that form and wants no tag for it.
 
 ## Recovering a struct
 

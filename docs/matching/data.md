@@ -193,6 +193,25 @@ again once the rest matches.
 **Examples.** `StGetNext` (dat01/libcd), `StCdInterrupt` (dat01/libcd), `title_story_cam_step` (dat00/title_screens), `CD_flush`,
 `dmgcost_frame` (dat00/70DCC), `brief_menu_frame` (dat00/70DCC), `sup_draw_aircraft` (dat00/70DCC), `viewer_load` (dat00/62720).
 
+## <a id="define"></a>Defining an object: where the compiler puts it
+
+**Why.** cc1 emits initialised objects in the order they are defined, into
+`.data` (or `.sdata` in a `-G8` unit when the object is 8 bytes or less),
+including one initialised to zero. An array, struct or union starts on a word
+boundary whatever its element type (the MIPS port's `DATA_ALIGNMENT`); a
+scalar starts on a multiple of its size. Defining a small variable in a `-G8`
+unit makes every access to it in that unit `$gp`-relative.
+
+**Change it.** When moving a unit's data into C
+([workflow.md](../workflow.md#moving-data-into-c)): a symbol at an odd address
+can only be a `char` scalar or an address inside the object before it; zeros
+between two objects that the second's alignment does not explain belong to the
+first (it is wider than declared); an array declared for one element so that
+its address is taken (`volatile int gpu_last_func[]`) is defined with the size
+the next symbol leaves. `(table + 1)[c]` compiles as the access to a symbol
+one byte into the table did (`D_8016F971[c]` in dat01's `prnt`), so an
+address inside an object needs no symbol of its own.
+
 ## <a id="rodata"></a>Strings, literals and jump tables
 
 **Why.** The compiler emits a literal into `.rdata` when the first function
@@ -202,6 +221,11 @@ file-scope `const char name[] = "..."` is emitted where it is defined. Each
 jump table is aligned to 8 bytes from the start of its object's slice, so a
 4-byte zero word just before a table is that padding. maspsx turns `.rdata`
 into `.rodata`, which merges with the attached tables in source order.
+
+Under `-G` the function bodies are deferred to the end of the compiler's
+output and each jump table goes with its body, so a `-G8` unit's tables come
+after all its literals and constants whatever the order of the functions
+(`tools/ungpopt.py` keeps that when it puts the bodies back).
 
 **Change it.** While a unit's read-only data is assembly, reach it by name
 (`extern char D_801CA930[];`): a literal would be emitted a second time. For

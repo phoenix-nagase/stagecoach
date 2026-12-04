@@ -42,7 +42,8 @@ file describes it in full.
 | Drafting | `autodraft.py` (m2c drafts that already match), `idioms.py`, `families.py`, `siblings.py`, `twins.py` (shared functions across programs), `funcsig.py`, `ghidra.py` |
 | Integrating | `integrate.py` (place matches, building after each), `rehome.py`, `batch.py` (what to convert next) |
 | Names and types | `rename.py`, `renameunit.py`, `structs.py` (raw offsets to struct fields), `dataref.py`, `decls.py` (where each declaration belongs) |
-| Releases | `regionmap.py` (another release's configuration from the reference one) |
+| Data | `datac.py` (a unit's data as C definitions with initialisers, from the image), `datacheck.sh` (the checks after each unit) |
+| Releases | `regionmap.py` (another release's configuration from the reference one), `allregions.sh` (split and build every release) |
 | Progress | `progress.py` (`make progress`), `objdiff_report.py` (objdiff report format, for progress trackers), `tags.py` (compiler-steering forms and their lint) |
 | Analysis | `analysis/`: PsyQ signatures, BIOS call names, unit boundaries |
 

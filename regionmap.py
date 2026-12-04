@@ -208,15 +208,20 @@ class Mapping:
 
 # --- yaml ---------------------------------------------------------------------
 
-SUBSEG = re.compile(r"^(\s*- \[)(0x[0-9A-Fa-f]+)(.*)$")
+# A subsegment, as a list `- [0x98, .rodata, cd_loader]` or a dictionary
+# `- {start: 0x22A40, type: .sdata, name: cd_loader, ...}`.
+SUBSEG = re.compile(r"^(\s*- (?:\[|\{\s*start:\s*))(0x[0-9A-Fa-f]+)(.*)$")
 
 
 def region_config(region):
     """config/<region>/regionmap.txt, # comments allowed:
     `subsegment <program> <usa offset> <offset here>` fixes a subsegment
     start the mapping gets wrong; `names-from <release>` names this release's
-    data that USA lacks after that release's split (both built from one C)."""
-    out = {"subsegment": {}, "names-from": None}
+    data that USA lacks after that release's split (both built from one C);
+    `raw <program> <usa offset>` keeps as assembly here a piece of data that
+    a C file owns in USA (its definitions are under `#ifdef REGION_USA`,
+    tagged REGION(data): docs/workflow.md, "Moving data into C")."""
+    out = {"subsegment": {}, "names-from": None, "raw": set()}
     path = os.path.join(REPO, "config", region, "regionmap.txt")
     if os.path.exists(path):
         for line in open(path):
@@ -225,7 +230,19 @@ def region_config(region):
                 out["subsegment"][(c[1], int(c[2], 16))] = int(c[3], 16)
             elif len(c) == 2 and c[0] == "names-from":
                 out["names-from"] = c[1]
+            elif len(c) == 3 and c[0] == "raw":
+                out["raw"].add((c[1], int(c[2], 16)))
     return out
+
+
+def subsegment_text(prefix, offset, rest, raw=False):
+    """A subsegment line with its start moved to `offset`. raw: a C file's
+    piece of data (`[.., .data, unit]` or the dictionary form) becomes a raw
+    `data` split, which this release assembles from its own image."""
+    if raw:
+        indent = prefix[:len(prefix) - len(prefix.lstrip())]
+        return f"{indent}- [0x{offset:X}, data]\n"
+    return f"{prefix}0x{offset:X}{rest}\n"
 
 
 def subsegment_overrides(region, prog):
@@ -321,6 +338,7 @@ def write_yaml(mp, out_dir, problems):
     lines = []
     prev = None                   # (usa address, release address) of the last start
     fixed = subsegment_overrides(region, prog)
+    raws = region_config(region)["raw"]
     for line in open(src):
         m = SUBSEG.match(line)
         if m:
@@ -345,7 +363,8 @@ def write_yaml(mp, out_dir, problems):
                     problems.append(f"{prog}.yaml: subsegment 0x{off:X} unmapped")
                     b = a
             prev = (a, b)
-            line = f"{m.group(1)}0x{b - mp.other.load:X}{m.group(3)}\n"
+            line = subsegment_text(m.group(1), b - mp.other.load, m.group(3),
+                                   raw=(prog, off) in raws)
         else:
             line = line.replace("config/usa/", f"config/{region}/") \
                        .replace("asm/usa/", f"asm/{region}/") \

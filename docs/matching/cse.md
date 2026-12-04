@@ -385,6 +385,12 @@ old `t`, so the sign shift stays on `t` and combine merges the shifts.
 
 **Examples.** `hud_draw_main` (dat00/hud_draw, draft): `t5 = pv / 512 << 16;
 t5 >>= 16;` before `t5 / 34`.
+Where retail shifts in a temporary and only the last shift lands in the
+variable (`sll v0,v0,7; sra t5,v0,16`), the two shifts are in another
+variable and the result is copied: `w = pv / 512 << 16; w >>= 16; t5 = w;`.
+combine folds the division's `sra 9` with the two shifts only when both
+shifts set the same register (it will not combine across a second set of the
+division's destination, nor into a different single-set variable).
 
 ## <a id="combine-arg"></a>combine folds a copy into a call argument or a use
 

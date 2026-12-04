@@ -89,7 +89,7 @@ These are in C but through a form the original probably did not have:
 Still assembly, with a lead but no record of what is left:
 `snd_pan_1c_at`, `font_put_char_alt` (check the
 tag/colour order of its text-sprite siblings first), `hud_draw_number` (needs `hud_draw_small_text` made
-`inline` in its unit), `hud_draw_main` (global-alloc order of cx/cy: cx 84 refs over 1940 against cy 81 over 1865, one cx reference short; the asm shows equal counts, so a source copy that cross-jumping merged is the likely place), `fx_spawn_shadow`,
+`inline` in its unit), `hud_draw_main` (34 words, all in the pitch ladder loop: global-alloc takes the sign and high product of `d % 72` (lives 12 and 21) ahead of the loop's `yv` and the `sc[k]` address giv, retail has those two in a0/a1 and the temporaries in a3/t0; the cx/cy order came out by itself once the stores were written plainly), `fx_spawn_shadow`,
 `brief_terrain_draw`, `acsel_draw_gauges`,
 `sndtest_draw` (2 words: b's spill slot
 below one of the min/max loop's dead `(use)` slots).

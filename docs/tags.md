@@ -55,6 +55,49 @@ functions as matched, as projects that split hand-written assembly into
 `hasm` segments do; every other `INCLUDE_ASM` is code still to convert. It is
 not a steering tag and `tools/tags.py` does not list it.
 
+## Data that is not C, or not in every release: `HASM(data)`, `REGION(data)`
+
+Moving the data into C ([workflow.md](workflow.md#moving-data-into-c)) leaves
+two kinds of range behind, each with a tag that `tools/tags.py --data` lists:
+
+- `HASM(data)` marks a raw data split that was never C, in the splat config,
+  as a comment above the subsegment's line:
+
+  ```yaml
+  # HASM(data): the three tables of the hand-written DecDCTvlc
+  - [0xFB40, data, vlc_tables]
+  ```
+
+  The split has a name (not only an offset) and stays assembly, as the
+  routine that reads it does. `tools/objdiff_report.py` counts it as matched
+  data, as it counts a `HASM` function.
+- `REGION(data)` marks definitions that only some releases build, on the
+  `#if` line that guards them:
+
+  ```c
+  #ifdef REGION_USA /* REGION(data): defined for USA only; the other releases differ here and keep the range as assembly */
+  int table[4] = { 1, 2, 3, 4 };
+  #else
+  extern int table[];
+  #endif
+  ```
+
+  It is the fallback for a range whose values differ between releases in ways
+  the region macros (`USA_EUR(u, e)` and the rest, `include/common.h`) do not
+  cover: `tools/datac.py --usa-only` writes it, and each other release keeps
+  the range as a raw split through a `raw <program> <offset>` line in its
+  `config/<region>/regionmap.txt`. `tools/datac.py` also writes the tag on a
+  single value it could fit no macro to (`5 /* REGION(data): fra 6, ger 7 */`):
+  settle those by hand before building the other releases. A `REGION(data)`
+  block is work left over: the aim is one definition, with macros or `#if`
+  where the releases differ.
+
+Neither is a steering form, so the lint does not ask for them.
+
+A `(volatile T *)` cast of a constant address, as in a register pointer's
+initialiser (`volatile u32 *gp0 = (volatile u32 *)0x1F801810;`), is the
+register's type and needs no tag.
+
 ## Listing
 
 ```sh
@@ -62,6 +105,7 @@ tools/tags.py                    # file:line TAG(kind) function reason
 tools/tags.py --kind goto        # one kind: pad dead block goto expr var asm alias proto
 tools/tags.py --program dat00    # one program (main, dat00, dat01)
 tools/tags.py --count            # totals per tag and kind
+tools/tags.py --data             # HASM(data) and REGION(data)
 ```
 
 ## The rule

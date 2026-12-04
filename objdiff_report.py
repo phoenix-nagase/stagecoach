@@ -25,7 +25,9 @@ that use objdiff count when they compare the matching build with itself
 - data is the allocated, non-code sections of each object: a C file's data is
   matched; the raw data splits that splat still emits as assembly
   (`asm/<region>/<program>/data/*.s`, not yet owned by a C file) are units of
-  their own, `<program>/data/<name>`, and count as unmatched data;
+  their own, `<program>/data/<name>`, and count as unmatched data, except a
+  split the splat config marks `# HASM(data): ...` above its line (the tables
+  of a hand-written routine), which is matched as its routine is;
 - a unit is complete when all its code and data are matched;
 - one category per program (main, dat00, dat01).
 
@@ -55,6 +57,16 @@ REPORT_VERSION = 2
 HASM = re.compile(r'^\s*INCLUDE(?:_REGION)?_ASM\(\s*"[^"]*"\s*,\s*(\w+)\s*\);\s*/\*\s*HASM:', re.M)
 # A section header of `readelf -SW`: name, type, size, flags.
 SECTION = re.compile(r"\]\s+(\S+)\s+(\S+)\s+[0-9a-f]+\s+[0-9a-f]+\s+([0-9a-f]+)\s+[0-9a-f]+\s+([A-Za-z]*)\s+\d+")
+# A raw data split that was never C: its yaml line follows a comment that
+# says so, `# HASM(data): the tables of a hand-written routine` (docs/tags.md).
+HASM_DATA = re.compile(r"((?:^[ \t]*#[^\n]*\n)+)[ \t]*- \[0x[0-9A-Fa-f]+,\s*\w+,\s*(\w+)\]", re.M)
+
+
+def hasm_data(yaml_text):
+    """Names of the raw splits of a splat config marked HASM(data)."""
+    return {name for comment, name in HASM_DATA.findall(yaml_text) if "HASM(data):" in comment}
+
+
 INCLUDE = re.compile(r'^\s*\.include\s+"asm/[^"]*/nonmatchings/[^"]*/(\w+)\.s"', re.M)
 
 
@@ -164,8 +176,17 @@ def program_units(build, prog, text, sources):
     if rest:
         units.append((prog + "/asm", None, [(n, a, s, False) for a, n, s in rest], []))
     region = os.path.basename(build)
+    # Only the splits this link uses: a split that a C file has since taken
+    # over, or that was cut differently, leaves a stale object in build/.
+    script = os.path.join(REPO, "config", region, "main.ld" if prog == "main" else prog + ".ld")
+    linked_objs = open(script).read() if os.path.exists(script) else None
+    config = os.path.join(REPO, "config", region, prog + ".yaml")
+    never_c = hasm_data(open(config).read()) if os.path.exists(config) else set()
     for obj in sorted(glob.glob(os.path.join(build, "asm", region, prog, "data", "*.s.o"))):
-        data = [(s, n, False) for s, n in data_sections(obj)]
+        if linked_objs is not None and os.path.relpath(obj, REPO) + "(" not in linked_objs:
+            continue
+        name = os.path.basename(obj).split(".")[0]
+        data = [(s, n, name in never_c) for s, n in data_sections(obj)]
         if data:
             units.append(("%s/data/%s" % (prog, os.path.basename(obj)[:-len(".s.o")]), None, [], data))
     return units

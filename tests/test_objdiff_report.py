@@ -51,6 +51,15 @@ class Parsing(unittest.TestCase):
                '/* HASM: not on a stub line */\n')
         self.assertEqual(od.HASM.findall(src), ["InitHeap", "write"])
 
+    def test_hasm_data_marks_a_raw_split_by_its_comment(self):
+        text = ("      - [0xF970, .data, libc_printf]\n"
+                "      # HASM(data): the tables of the hand-written DecDCTvlc,\n"
+                "      # 70 KB.\n"
+                "      - [0xFB40, data, vlc_tables]\n"
+                "      # Some other note.\n"
+                "      - [0x22A60, data, tail]\n")
+        self.assertEqual(od.hasm_data(text), {"vlc_tables"})
+
     def test_section_headers(self):
         text = ("  [ 1] .text             PROGBITS        00000000 000040 0001a0 00  AX  0   0 16\n"
                 "  [ 3] .rodata           PROGBITS        00000000 0001e0 000024 00   A  0   0  8\n"

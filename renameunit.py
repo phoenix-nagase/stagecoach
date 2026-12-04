@@ -71,6 +71,8 @@ def patterns(prog, old, new, shared_stem):
         (re.compile(r"(\b%s/nonmatchings/)%s(?![\w])" % (prog, o)), r"\g<1>" + new),
         # splat: [0x70DCC, c, 70DCC] and its .rodata/.data/.bss entries.
         (re.compile(r"(\[0x[0-9A-Fa-f]+,\s*\.?\w+,\s*)%s(\s*\])" % o), r"\g<1>" + new + r"\g<2>"),
+        # and its dictionary form: {start: 0x7930, type: .sdata, name: 70DCC, ...}.
+        (re.compile(r"(\{\s*start:\s*0x[0-9A-Fa-f]+,[^}\n]*\bname:\s*)%s(?=\s*[,}])" % o), r"\g<1>" + new),
         # parked.txt / tried.tsv rows: `dat00 70DCC func`.
         (re.compile(r"(^%s[ \t]+)%s(?=[ \t])" % (prog, o), re.M), r"\g<1>" + new),
     ]
