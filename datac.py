@@ -607,6 +607,34 @@ def definition(m, t, init, count):
     return f"{body} = {init};{tail}"
 
 
+def own_names(region, prog):
+    """{name: address} of the own-symbols section of a release's symbol file:
+    names its split gives where the mapping of addresses finds no USA one
+    (strings that moved, docs/workflow.md)."""
+    import regionmap
+    path = os.path.join(REPO, "config", region, regionmap.SYMFILE[prog])
+    out = {}
+    if os.path.exists(path):
+        text = open(path).read()
+        if regionmap.OWN_MARKER in text:
+            for line in text.split(regionmap.OWN_MARKER, 1)[1].splitlines():
+                m = regionmap.SYMLINE.match(line)
+                if m:
+                    out[m.group(1)] = int(m.group(2), 16)
+    return out
+
+
+def release_map(mp, by_addr, names):
+    """USA address -> the release's: a name the release's own symbols give
+    the address first, then the mapping of the images."""
+    def amap(a):
+        for n in by_addr.get(a, []):
+            if n in names:
+                return names[n]
+        return mp.addr(a)[0]
+    return amap
+
+
 def plan(prog, unit, start, end, section, regions=None):
     """The definitions for start..end: (lines, names defined, problems)."""
     import regionmap
@@ -633,18 +661,37 @@ def plan(prog, unit, start, end, section, regions=None):
             continue                         # the same image as one already compared
         seen[bytes(b.image)] = r
         mp = regionmap.Mapping(r, prog)
-        images.append((r, Image(b.load, b.image), lambda a, mp=mp: mp.addr(a)[0]))
+        images.append((r, Image(b.load, b.image), release_map(mp, by_addr, own_names(r, prog))))
     w = Writer(types, images, by_addr, by_name, variables, functions, (usa.load, usa.end))
     w.later = later
     _, hdecls = header_decls(os.path.join(REPO, VARIABLES[prog]))
-    return lay_out(w, types, hdecls, unit, start, end, unit_references(prog))
+    small = 0
+    if section == ".data":
+        import batch
+        if f"{prog}/{unit}" in batch.gp_units():
+            small = 8
+    return lay_out(w, types, hdecls, unit, start, end, unit_references(prog), small)
 
 
-def lay_out(w, types, hdecls, unit, start, end, refs):
+SECTION_TAG = ("/* FAKE(section): small object retail has in .data, reached with lui; "
+               "cc1 -G8 would put it in .sdata */")
+
+
+def lay_out(w, types, hdecls, unit, start, end, refs, small=0):
     """The definitions for start..end from a Writer's symbols, declarations
-    and images: (lines, names defined, problems, symbol-file lines)."""
+    and images: (lines, names defined, problems, symbol-file lines).
+
+    small is the unit's -G threshold when the range is .data: cc1 puts an
+    object of at most that many bytes in .sdata (and maspsx then reaches it
+    through $gp), so such an object gets a section attribute and a tag."""
     by_addr, variables, images, later = w.by_addr, w.variables, w.images, w.later
     usa_image = images[0][1]
+
+    def emit(text, size):
+        if 0 < size <= small:
+            text = text.replace(" = ", ' __attribute__((section(".data"))) = ', 1)
+            out.append(SECTION_TAG)
+        out.append(text)
 
     def declared_type(a):
         """(name, Type or None) for the symbol at a; the type is None when
@@ -705,7 +752,7 @@ def lay_out(w, types, hdecls, unit, start, end, refs):
         if t is None:
             t, text = raw_object(name, a, nxt - a)
             init = w.value(t, a, 0, obj_addrs, 0)
-            out.append(f"{text} = {init};")
+            emit(f"{text} = {init};", t.size)
             if ("data", name) in w.undeclared:
                 w.problems.append(f"{name}: named by an initialiser above its definition; "
                                   f"declare it before the block")
@@ -718,11 +765,11 @@ def lay_out(w, types, hdecls, unit, start, end, refs):
                 # Declared in the unit itself: the C there carries the type.
                 spelled = variables[name][0]
                 decl = _declarator(spelled, name, t)
-                out.append(f"{decl} = {init};")
+                emit(f"{decl} = {init};", t.size)
                 w.problems.append(f"{name}: declared in {unit}.c, not the header; "
                                   f"remove that declaration by hand")
             else:
-                out.append(definition(m, t, init, t.count if t.kind == "array" else None))
+                emit(definition(m, t, init, t.count if t.kind == "array" else None), t.size)
         defined.append(name)
         # What the type leaves before the next object: nothing to write when
         # it is zeros that the next object's alignment accounts for.
@@ -741,12 +788,12 @@ def lay_out(w, types, hdecls, unit, start, end, refs):
         while rest_a % 4 and rest_a < nxt:
             # A byte of its own: an array would start on a word boundary.
             v = usa_image.bytes(rest_a, 1)[0]
-            out.append(f"unsigned char D_{rest_a:08X} = {v if v < 10 else hex(v)};{note}")
+            emit(f"unsigned char D_{rest_a:08X} = {v if v < 10 else hex(v)};{note}", 1)
             rest_a += 1
         if rest_a < nxt:
             ft, text = raw_object(f"D_{rest_a:08X}", rest_a, nxt - rest_a)
             fa = [None if x is None else x + (rest_a - a) for x in obj_addrs]
-            out.append(f"{text} = {w.value(ft, rest_a, 0, fa, 0)};{note}")
+            emit(f"{text} = {w.value(ft, rest_a, 0, fa, 0)};{note}", ft.size)
     for n in inner:
         if not refs.get(n):
             continue                         # a label of the split only
@@ -832,42 +879,56 @@ def _declarator(spelled, name, t):
 
 # ------------------------------------------------------------------ writing
 
-FIRST_FUNCTION = re.compile(r"^(INCLUDE_ASM|INCLUDE_REGION_ASM)\b|^[A-Za-z_][\w\s\*]*\([^;]*$")
+FIRST_FUNCTION = re.compile(r"^(INCLUDE_ASM|INCLUDE_REGION_ASM)\b|^[A-Za-z_][\w\s\*]*\((?:[^;]*$|[^;{]*\)\s*\{)")
 
 
 def insertion_line(lines):
     """Index of the line the definitions go above: the first function (or
-    stub) of the file, with the comment above it."""
+    stub) of the file, with the comment above it; or, when that function is
+    inside a preprocessor conditional (crt0's `#ifndef REGION_JPN`), the
+    outermost open `#if` and the comment above that."""
     depth = 0
+    conds = []                               # lines of the open #if's
+
+    def comment_above(k):
+        while k > 0:
+            above = lines[k - 1].strip()
+            if above.endswith("*/"):
+                # Up to the line that opens the comment.
+                k -= 1
+                while k > 0 and "/*" not in lines[k]:
+                    k -= 1
+            elif above.startswith("//"):
+                k -= 1
+            else:
+                break
+        return k
+
     for i, line in enumerate(lines):
         s = line.strip()
+        if re.match(r"#\s*if", s):
+            conds.append(i)
+        elif re.match(r"#\s*endif", s) and conds:
+            conds.pop()
         if depth == 0 and FIRST_FUNCTION.match(line) and \
                 not s.startswith(("typedef", "struct", "union", "enum", "extern", "#")):
             # A definition: its `{` comes before any blank line (an old-style
             # one has its parameter declarations in between).
             j = i
-            while j < len(lines) and lines[j].strip() and not lines[j].rstrip().endswith("{"):
+            opens = lambda l: l.rstrip().endswith("{") or re.search(r"\)\s*\{", l)
+            while j < len(lines) and lines[j].strip() and not opens(lines[j]):
                 j += 1
-            if line.startswith("INCLUDE") or (j < len(lines) and lines[j].rstrip().endswith("{")):
-                k = i
-                while k > 0:
-                    above = lines[k - 1].strip()
-                    if above.endswith("*/"):
-                        # Up to the line that opens the comment.
-                        k -= 1
-                        while k > 0 and "/*" not in lines[k]:
-                            k -= 1
-                    elif above.startswith("//"):
-                        k -= 1
-                    else:
-                        break
-                return k
+            if line.startswith("INCLUDE") or (j < len(lines) and opens(lines[j])):
+                return comment_above(conds[0] if conds else i)
         depth += line.count("{") - line.count("}")
     return len(lines)
 
 
 def write_unit(prog, unit, block):
     path = os.path.join(REPO, SRC[prog], unit + ".c")
+    # The unit is read and written byte for byte (latin-1); text from the
+    # header (a carried comment) is UTF-8, so it goes in as its bytes.
+    block = [l.encode("utf-8").decode("latin-1") for l in block]
     lines = read_text(path, encoding="latin-1").split("\n")
     k = insertion_line(lines)
     new = lines[:k] + block + [""] + lines[k:]
@@ -885,9 +946,43 @@ def other_users(prog, name, unit):
     return out
 
 
-def write_header(prog, unit, defined):
+def header_comment(lines, i):
+    """The index of the first line of the comment directly above line i (no
+    blank line between), or i if there is none. Only whole-line comments
+    count: a `/* ... */` block that starts its line, or a run of `//` lines."""
+    k = i
+    if k > 0 and lines[k - 1].strip().endswith("*/"):
+        j = k - 1
+        while j > 0 and "/*" not in lines[j]:
+            j -= 1
+        if lines[j].strip().startswith("/*"):
+            return j
+        return k
+    while k > 0 and lines[k - 1].strip().startswith("//"):
+        k -= 1
+    return k
+
+
+def with_comments(block, comments):
+    """The definition block with each carried header comment put above its
+    object's definition."""
+    out = []
+    for line in block:
+        for name, text in comments.items():
+            if not line[:1].isspace() and \
+                    re.search(r"\b%s\b(\s*\[[^\]]*\])*\s*(=|;)" % re.escape(name), line):
+                out.extend(text)
+                comments = {n: t for n, t in comments.items() if n != name}
+                break
+        out.append(line)
+    return out
+
+
+def write_header(prog, unit, defined, comments=None):
     """Drop the header lines of the names only this unit uses; make the
-    others `extern`. Returns (removed, kept)."""
+    others `extern`. Returns (removed, kept). Given a dict `comments`, a
+    whole-line comment directly above a dropped line goes with it, into
+    `comments` {name: lines}."""
     path = os.path.join(REPO, VARIABLES[prog])
     lines, decls = header_decls(path)
     removed, kept, drop = [], [], set()
@@ -903,8 +998,28 @@ def write_header(prog, unit, defined):
         else:
             removed.append(name)
             drop.add(i)
+    if comments is not None:
+        for name in removed:
+            i = decls[name][0]
+            c = header_comment(lines, i)
+            if c < i and comment_goes(lines, i, drop):
+                drop.update(range(c, i))
+                comments[name] = lines[c:i]
     write_text(path, "\n".join(l for i, l in enumerate(lines) if i not in drop))
     return removed, kept
+
+
+def comment_goes(lines, i, drop):
+    """Whether the comment above line i is about objects that all leave the
+    header: every declaration from line i to the next blank line or comment
+    is dropped. A comment over a group some of which stays, stays."""
+    k = i
+    while k < len(lines) and lines[k].strip() and \
+            not lines[k].strip().startswith(("/*", "//", "#")):
+        if k not in drop:
+            return False
+        k += 1
+    return True
 
 
 SUBSEG = re.compile(r"^(\s*)- \[(0x[0-9A-Fa-f]+),\s*([.\w]+)(?:,\s*(\w+))?\]\s*$")
@@ -1213,8 +1328,12 @@ def main(argv=None):
                          args.section, regs.Build("usa", prog).load)
         if err:
             sys.exit(err)
-        write_unit(prog, unit, block)
-        removed, kept = write_header(prog, unit, defined)
+        comments = {}
+        removed, kept = write_header(prog, unit, defined, comments)
+        write_unit(prog, unit, with_comments(block, comments))
+        if comments:
+            print(f"carried the header comment of {' '.join(comments)}; check that each "
+                  f"is about that object alone", file=sys.stderr)
         print(f"{SRC[prog]}/{unit}.c: {len(defined)} object(s) defined, "
               f"{end - start} bytes; {VARIABLES[prog]}: {len(removed)} line(s) removed, "
               f"{len(kept)} kept as extern ({' '.join(kept) or 'none'})", file=sys.stderr)

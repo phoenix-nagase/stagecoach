@@ -2,7 +2,7 @@
 """List and lint the searchable comment tags that mark steering forms.
 
     tools/tags.py                       # every tag: file:line TAG(kind) function reason
-    tools/tags.py --kind goto           # one kind (pad dead block goto expr var asm alias proto)
+    tools/tags.py --kind goto           # one kind (pad dead block goto expr var asm section alias proto)
     tools/tags.py --program dat01       # one program (main, dat00, dat01)
     tools/tags.py --count               # totals per tag and kind
     tools/tags.py --lint                # steering forms without a tag; exit 1 if any
@@ -24,7 +24,7 @@ can start from the list, and --lint keeps new ones from going untagged.
 
 A lint hit is a line that looks like a steering form (a local array named
 pad/unused/gap/dummy, a local that is never used again, `while (0)`, goto,
-`__asm__`, a `(volatile T *)` cast (but not one on a constant address, a register's type), `x |= 0;` and its kin, an unprototyped `()` declaration:
+`__asm__`, a section attribute, a `(volatile T *)` cast (but not one on a constant address, a register's type), `x |= 0;` and its kin, an unprototyped `()` declaration:
 func_* names fail, other names are only a WARN)
 with no tag on the same line, the line above (a multi-line comment ending
 there counts; so does an earlier line of a run of volatile or __asm__ lines), or, for goto, anywhere earlier in the same function.  A
@@ -48,7 +48,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-KINDS = ("pad", "dead", "block", "goto", "expr", "var", "asm")
+KINDS = ("pad", "dead", "block", "goto", "expr", "var", "asm", "section")
 TAG_RE = re.compile(r"^\s*\*?\s*(?:FAKE\((%s)\)|(ALIAS)|(PROTO)):\s*(.*)$" % "|".join(KINDS), re.S)
 ROWTAG_RE = re.compile(r"\[((?:pass|asm):[\w-]+)\]")
 
@@ -373,6 +373,7 @@ PROTO_RE = re.compile(r"^\s*(?:extern\s+)?(?!(?:return|else|do|goto|case|default
 FUNC_NAME = re.compile(r"func_[0-9A-Fa-f]{8}$")
 # A statement that changes nothing: `x |= 0;`, `x &= ~0;`, `x *= 1;`.
 NOOP_RE = re.compile(r"(?:\|=|\^=|\+=|-=|<<=|>>=)\s*0[uUlL]*\s*;|&=\s*(?:~0[uUlL]*|-1|0xFFFFFFFF[uU]?)\s*;|[*/]=\s*1[uUlL]*\s*;")
+SECTION_RE = re.compile(r"__attribute__\s*\(\(\s*section\b")
 VOLATILE_RE = re.compile(r"\(\s*(?:\w+\s+)*volatile\b[^()]*\)")
 # The same cast on a constant address is a hardware register's type, which is
 # what it says: `volatile u32 *gp0 = (volatile u32 *)0x1F801810;`.
@@ -447,6 +448,8 @@ def lint_source(src, rel, allow):
             add(i, "goto", goto=True)
         if "__asm__" in l:
             add(i, "asm")
+        if SECTION_RE.search(l):
+            add(i, "section")
         if VOLATILE_RE.search(REGISTER_CAST.sub("", l)):
             add(i, "volatile")
         pm = PROTO_RE.match(l)
@@ -511,7 +514,7 @@ def main():
     _venv.reexec()
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--kind", help="one kind: pad dead block goto expr var asm alias proto "
+    ap.add_argument("--kind", help="one kind: pad dead block goto expr var asm section alias proto "
                     "(with --parked: a row tag such as asm:handwritten)")
     ap.add_argument("--program", help="main, dat00 or dat01")
     ap.add_argument("--count", action="store_true", help="totals per tag and kind")

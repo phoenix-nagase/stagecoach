@@ -425,6 +425,28 @@ def c_words():
     return _WORDS
 
 
+C_DATA = re.compile(r"^\s*-\s*(?:\[\s*0x[0-9A-Fa-f]+\s*,\s*|\{\s*start:\s*0x[0-9A-Fa-f]+\s*,\s*type:\s*)"
+                    r"(\.data|\.sdata)\b")
+
+
+def c_data_ranges(prog, region, load):
+    """[(lo, hi)] USA addresses of the data pieces a C file defines (`[off,
+    .data, unit]`, `{start: off, type: .sdata, ...}`), leaving out those this
+    release keeps raw (regionmap.txt `raw`)."""
+    offs = []
+    raws = region_config(region)["raw"]
+    for line in open(os.path.join(REPO, "config", "usa", f"{prog}.yaml")):
+        m = SUBSEG.match(line)
+        if m:
+            off = int(m.group(2), 16)
+            offs.append((off, bool(C_DATA.match(line)) and (prog, off) not in raws))
+    out = []
+    for (off, c), (nxt, _) in zip(offs, offs[1:]):
+        if c:
+            out.append((load + off, load + nxt))
+    return out
+
+
 def write_symbols(mp, out_dir, problems):
     prog = mp.prog
     attrs = usa_symbol_lines(prog)
@@ -435,6 +457,12 @@ def write_symbols(mp, out_dir, problems):
     syms = elf_symbols(prog)
     # Names in the symbol file that the ELF lacks (unreferenced) still carry.
     have = {n for _, n, _, _ in syms}
+    # A name inside an object the C defines (sky_high_bg_colors, twelve
+    # bytes into sky_high_colors) is not in USA's link once nothing there
+    # refers to it, and this release's split assembles that piece without
+    # linking it: a function still assembly here that refers to it needs the
+    # linker to supply it, as a label inside a function.
+    c_data = c_data_ranges(prog, mp.region, mp.usa.load)
     for line in open(os.path.join(REPO, "config", "usa", SYMFILE[prog])):
         m = SYMLINE.match(line)
         if m and m.group(1) not in have:
@@ -467,6 +495,8 @@ def write_symbols(mp, out_dir, problems):
             # Cleared data, outside the split: splat needs the segment named.
             attr = (attr + " " if attr else " // ") + f"segment:{prog}"
         rows.append((b, name, attr, a))
+        if name not in have and any(lo <= a < hi for lo, hi in c_data):
+            labels.append((b, name))
     # Data of this release that USA lacks or leaves unnamed: the names the
     # split of the release named by `names-from` gives it, so that C shared
     # by the two links against either (config/<region>/regionmap.txt).

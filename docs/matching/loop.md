@@ -679,6 +679,18 @@ which tells where each expression sits.
 
 **Examples.** `brief_map_draw` (dat00/70DCC, two `i + 1` givs reduced to retail's `li s5,1`).
 
+A variable set once from a biv (`y = t5 - 0x66`) and read only through
+`y << 16` and `(short)y` in several blocks makes each shift a giv derived
+from it; the copies combine and are reduced (`lui 0x22; addu` in the latch).
+Retail recomputing `sll v1,a0,16` in every arm means `y` is not a giv there
+(set twice in the loop, as when the arms reassign it). `short y` does not stop
+it: cse replaces the subreg by the SImode sum. In `hud_draw_main` the second
+set was in the arms: `ys = (short)y; y = ys + 2; ... (y << 16) | 0x25`. The
+shift of the reassigned `y` is a local that local-alloc puts in `a0`, which
+gives `y` an `a0` preference (global-alloc.md#entry-live), and retail has `y`
+in `a0`. A dead `y = 0` at the end of the body also stops the reduction but
+leaves `y` without that preference.
+
 ## <a id="biv-elimination"></a>A counter shared with other code is never eliminated
 
 **Why.** loop.c only eliminates a biv that is dead after the loop; a

@@ -22,6 +22,7 @@ becomes the reason (shortened if long).
 | `FAKE(expr)` | an odd expression form: an assignment embedded in an expression, a redundant mask or cast, a `volatile` cast, `x \|= 0`, a value routed through a plain-load cast | `*(volatile int *)p = 0; /* FAKE(expr): volatile keeps the store out of the call's delay slot */` |
 | `FAKE(var)` | an extra variable, or a deliberately shared or split one, kept for register allocation or evaluation order; only where a comment already says so | `u32 m; /* FAKE(var): the mask is a variable set before the colour bytes */` |
 | `FAKE(asm)` | `__asm__("")` or other inline asm inside a function body | `__asm__(""); /* FAKE(asm): keeps the stores below the call's constants */` |
+| `FAKE(section)` | a section attribute on a data definition: an object of at most 8 bytes that retail has in `.data` (reached with `lui`), defined in a `-G8` unit where cc1 would put it in `.sdata`; `tools/datac.py` writes it | `/* FAKE(section): small object retail has in .data, ... */` above `char s[8] __attribute__((section(".data"))) = { ... };` |
 | `ALIAS` | one piece of data reached under a second name: an `__asm__("D_...")` label on a declaration, a second symbol for the middle of an array or struct, a block-scope `extern` that re-declares a global with another type or size | `extern char *hud_gauge_prims_1; /* ALIAS: second element of hud_gauge_prims under its own name */` |
 | `PROTO` | a declaration that is knowingly not the real one: a function defined or declared unprototyped `()` on purpose, called with another argument count, or declared with another return type in one unit | `extern void f(); /* PROTO: defined with 3 arguments; callers pass 1 */` |
 
@@ -102,7 +103,7 @@ register's type and needs no tag.
 
 ```sh
 tools/tags.py                    # file:line TAG(kind) function reason
-tools/tags.py --kind goto        # one kind: pad dead block goto expr var asm alias proto
+tools/tags.py --kind goto        # one kind: pad dead block goto expr var asm section alias proto
 tools/tags.py --program dat00    # one program (main, dat00, dat01)
 tools/tags.py --count            # totals per tag and kind
 tools/tags.py --data             # HASM(data) and REGION(data)
@@ -112,7 +113,7 @@ tools/tags.py --data             # HASM(data) and REGION(data)
 
 A steering form without a tag fails `tools/tags.py --lint` (exit status 1).
 It reports a local array named `pad`, `unused`, `gap` or `dummy`, a local
-never used again, `while (0)`, `goto`, `__asm__`, a `(volatile T *)` cast, a
+never used again, `while (0)`, `goto`, `__asm__`, a section attribute, a `(volatile T *)` cast, a
 statement that changes nothing (`x |= 0;`, `x &= ~0;`, `x *= 1;`, also `^=`,
 `+=`, `-=`, `<<=`, `>>=` with 0), and an unprototyped `()` `func_*`
 declaration in `src/` and `include/` (and local drafts with `--drafts`) that has no

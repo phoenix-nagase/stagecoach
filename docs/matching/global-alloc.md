@@ -143,6 +143,13 @@ loop is not a loop to loop.c and its references count at depth 1.
   it on pseudo number). List the neighbours' priorities first and solve for
   refs and life; `ccdump rank` over a set of placements is cheap
   (`mmdl_draw_ft`).
+- Code that cross-jumping merges still counts once per copy, since global-alloc
+  runs before jump2. A loop's store pointer giv (37 refs over 117, 15811) lost
+  `a1` to a sign temporary of 8 over 12 (20000) whose life sched1 fixes. Three
+  identical arms `if (s == 0) R; else if (s == -18) R; else if (s == 18) R;`
+  for retail's `s == 0 || s == -18 || s == 18` give the same code and 53 over
+  137 (19343); `R` as a `do { } while (0)` macro of the four stores gave 65
+  (28467) and the match (`hud_draw_main`).
 - `do { x = y; } while (0);` on one copy doubles a local's refs;
   `do { G = vz; } while (0)` weights its refs into the band between two other
   priorities (`brief_path_frame`); wrapping the four stores that use `v` gave

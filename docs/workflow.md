@@ -597,7 +597,11 @@ git commit                                        # one unit per commit
      (strings named after their text); rename the poor ones, append them to
      `config/usa/symbol_addrs.<program>.txt`, `make split && make`, and run
      the tool again. Until then the pointer is a bare number, which builds
-     but is wrong in a release where the target moved.
+     but is wrong in a release where the target moved. A Shift-JIS string
+     (dat00's debug menu labels) gets `// type:u8`, not `type:asciz`: a
+     label in a raw read-only split makes splat guess a string there, and
+     it re-encodes the half-width katakana bytes (`8E C0` became `ﾀ`), so
+     the image no longer rebuilds; as bytes it does.
    - *words of this byte or halfword array are addresses*: the declared type
      is not what the object holds (`char gpu_driver_tbl[]` was a `GpuDriver`,
      a string and fifteen routines). Fix the declaration in `variables.h`
@@ -619,7 +623,14 @@ git commit                                        # one unit per commit
    piece after it for what is left. A `.sdata` piece is written as
    `{start: ..., type: .sdata, name: unit, linker_section_order: .data}`: splat
    groups a linker script by section, and that key keeps the piece where it
-   is written, between the raw `data` splits around it.
+   is written, between the raw `data` splits around it. A whole-line comment
+   directly above a removed declaration goes above the definition, unless
+   it heads a group of declarations some of which stay; the tool names what
+   it carried, so check that each comment is about its object alone. The
+   raw split must be an unnamed `[start, data]` (the boot module's was
+   `data_post`; the name was dropped). A declaration the unit itself holds
+   (`check: ... declared in <unit>.c`) gives the type; remove it after
+   `--write`, not before, or the tool falls back to words.
 5. **`tools/allregions.sh`** runs `make split` and `make` for USA, then
    `tools/regionmap.py <region> --write`, the split and the build for eur,
    fra, ger, jpn1 and jpn in the order their names depend on. It must print
@@ -663,6 +674,16 @@ from the raw split to the C file in the objdiff report.
   whether or not they were: define one only in the unit whose code reaches
   it through `$gp`, and if a `-G8` unit reaches an initialised small
   variable with `lui`, another file defined it.
+- The exception is a unit's own `.data`: an object of at most eight bytes
+  there (dat00's `flt_str_replay`, a six-character string in a `char [8]`)
+  is in `.data` in retail and reached with `lui`, but cc1 `-G8` puts every
+  definition that small in `.sdata` (the link then fails: "defined in
+  discarded section `.sdata`"). `tools/datac.py` gives such an object
+  `__attribute__((section(".data")))`, which cc1 honours and which maspsx
+  then reaches with `lui`, and a `FAKE(section)` tag on the line above
+  ([tags.md](tags.md)). Some of these are likely elements of a larger
+  object in the original (consecutive pointers read one by one); the tag
+  marks them for that question.
 
 ### Values that differ between releases
 
@@ -671,7 +692,11 @@ The tool compares every release that is extracted, through
 same value, written through its symbol. A value that differs is written with
 the macro that fits the pattern (`USA_EUR(u, e)`, `USA_JPN`, `USA_FRG`,
 `USA_EUR_JPN`); one that fits none gets USA's value and a `REGION(data)`
-comment naming the others, to be settled with an `#if`. dat01 had no such
+comment naming the others, to be settled with an `#if`. Where the mapping
+cannot follow a string that moved (the Japanese releases order the card
+messages differently around them), naming it under its USA name in the
+release's own-symbols section makes the two values one: the comparison
+takes a release's own names before the mapping. dat01 had no such
 value: its two builds differ only in addresses.
 
 Where a whole range differs too much for that (translated text tables,
@@ -695,6 +720,13 @@ address:
   bytes unowned and the image came out four bytes short. The fix is a
   `subsegment <program> <USA offset> <offset here>` line in
   `config/<region>/regionmap.txt`, so the raw split starts at the padding.
+- **Data this release has and USA lacks, at the end of a unit's piece.**
+  The start of the raw split after a unit's piece is carried through the
+  address of USA's next object; when the release has objects of its own in
+  between (France, Germany and Japan have caption pointers after 536B0's
+  data that USA lacks), they fall into the unit's piece, which the C does
+  not define: the link fails on their names. A `subsegment` line puts the
+  raw split's start right after the unit's last object.
 - **A name that is taken.** Splat names an unnamed start `D_<address>`, and
   in another release that can be a USA name the symbol file already gives to
   another address (`D_80182B1C`): the assembler reports the symbol defined
@@ -703,6 +735,23 @@ address:
   file.
 - A symbol added to `config/usa/symbol_addrs.<program>.txt` reaches the
   other releases on the next `--write`; nothing else is needed.
+
+- **A pin in bytes this release changes.** A name pinned in USA reaches
+  another release only through the mapping, which follows bytes: the boot
+  module's first title image (`boot_image0`) is at the same address
+  everywhere but compressed differently outside USA, so it stays unmapped
+  and the link fails on the name. Give it under the same name among that
+  release's own symbols.
+- **A small variable only some releases initialise.** The Japanese boot
+  module has `cdvol_mono` uninitialised (in `.sbss`, after `cd_queue`'s small
+  data) where USA has it as `cd_loader`'s one `.sdata` word: the C defines it
+  under `#ifdef REGION_JPN` as a common, and a `subsegment` line puts the
+  then-empty `.sdata` piece at the start of small data, where the next one
+  begins (two subsegments at one offset split fine).
+- **Padding before `.sbss` after the last `.sdata`.** USA's boot module's
+  small data ends four bytes short of a multiple of 8; that word is the
+  linker's alignment of `.sbss`, not an object: end the unit's range before
+  it and leave it in the raw split.
 
 ### What stays
 
@@ -722,6 +771,19 @@ address:
 
 ### Other traps met
 
+- The definitions go above the unit's first function, or above the
+  outermost `#if` around it: flt_main's first function is crt0's
+  `__main`, under `#ifndef REGION_JPN`, and data written inside that
+  block is missing from the Japanese build.
+- A name inside an object the C now defines (`sky_high_bg_colors`, word 3
+  of `sky_high_colors`) leaves USA's link once the C reaches it through the
+  object, but a release that still has a function in assembly that names it
+  (Japan's `flt_frame`) needs the address: its split assembles the piece
+  without linking it, so splat does not list the name as undefined.
+  `tools/regionmap.py` writes such a name into that release's
+  `code_labels.<program>.txt` (a name of the USA symbol file, absent from
+  the USA ELF, inside a `.data`/`.sdata` piece a C file owns).
+
 - `tools/datac.py` reads `build/usa/<program>.elf` for symbols. After a
   failed attempt, restore the sources and rebuild before running it again,
   or it reads the shifted addresses of the failed link.
@@ -731,6 +793,24 @@ address:
   counts only the splits the linker script names.
 - A register pointer's initialiser casts a constant to `volatile T *`; the
   tag lint knows that form and wants no tag for it.
+- A label one byte into a table (`D_800AFCDD`, libc's ctype table read as
+  `table[c + 1]`) is a reach into the table, not an object: pin the table's
+  start (`ctype_tbl`, as in dat01), declare it sized and write the reads as
+  `(ctype_tbl + 1)[c]`.
+- A struct with bit-fields is written as words with a `check:`; when its
+  bytes are zeros, write `T x = { 0 };` by hand and keep any words after it
+  as their own object (libc_sprintf's `FmtSpec`).
+- Objects that one release orders differently (the save icon's first and
+  third frames, swapped in the European releases): rather than a region
+  macro on every byte, define each frame once as a macro and pick which goes
+  where with one `#ifdef` (`src/save_card.c`).
+- The boot module is `-G0` but for `cd_loader` and `cd_queue` (`-G8`), as
+  dat01: its own `.data` needs no `FAKE(section)`, and only those two units
+  have `.sdata`, which only they use, whatever `--owners` lists (it counts
+  the commons every unit sees in `variables.h`).
+- A word table the C still declares `char x[]` but that holds addresses gets
+  a `check:` for every word; give it its real type first
+  (`GpuDriver gpu_driver_tbl`, whose callers then take `&gpu_driver_tbl`).
 
 ## Recovering a struct
 

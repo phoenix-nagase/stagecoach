@@ -274,6 +274,14 @@ same (a `goto` shares all of it and comes out smaller).
   shared blocks only with the inner test written `if (x >= 0)
   menu_init_sync(); else menu_init_async();`, the call retail keeps elsewhere
   in the later (else) arm.
+- Values local to each copied arm are block-local pseudos, so local-alloc ties
+  each dying input to its output (`ori v1,v1,0x25; ori a0,a0,0x25`) and sched2
+  can group the `ori`s before the stores; the same tail after a join, with the
+  values in variables that cross it, gives `ori v0,a1,0x25` interleaved with the
+  stores. A join whose first insns are a shift and a store that only one arm
+  could have computed (`sll v1,v1,16; sw v0,-20(a1)` after an arm ending
+  `addiu v1,v1,3`) is such a merged tail (`hud_draw_main`, still parked: the
+  ladder's two bracket arms written out in full, 34 to 12 words).
 - A `goto` to a label in front of the `return` that follows a `switch` is
   `break`: `goto ret; ... } ret: return 1;` and `break; ... } return 1;` are
   the same, while `return 1;` in the case sets `v0` in that block and moves

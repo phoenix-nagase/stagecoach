@@ -31,6 +31,15 @@ class SubsegmentTest(unittest.TestCase):
         line = "      - {start: 0x22A40, type: .sdata, name: cd_loader, linker_section_order: .data}"
         self.assertEqual(self.moved(line, 0x22AFC, raw=True)[1], "      - [0x22AFC, data]\n")
 
+    def test_c_data_pieces(self):
+        """The pieces whose inner names the linker must supply here."""
+        self.assertTrue(regionmap.C_DATA.match("      - [0x92874, .data, flt_main]"))
+        self.assertTrue(regionmap.C_DATA.match(
+            "      - {start: 0x22A40, type: .sdata, name: cd_loader, linker_section_order: .data}"))
+        for line in ("      - [0x92A50, data]", "      - [0x3F24, c, flt_main]",
+                     "      - [0x68, .rodata, flt_main]", "      # - [0x92874, .data, flt_main]"):
+            self.assertIsNone(regionmap.C_DATA.match(line), line)
+
     def test_a_comment_is_not_a_subsegment(self):
         self.assertIsNone(regionmap.SUBSEG.match("      # - [0x100, c, old]"))
 

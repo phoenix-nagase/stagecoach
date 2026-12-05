@@ -164,6 +164,13 @@ class Lint(unittest.TestCase):
         self.assertEqual(lint(self.BODY % '    __asm__("");'), [(3, "asm")])
         self.assertEqual(lint(self.BODY % '    __asm__(""); /* FAKE(asm): barrier */'), [])
 
+    def test_section_attribute(self):
+        attr = 'char s[8] __attribute__((section(".data"))) = { 1 };\n'
+        self.assertEqual(lint(attr), [(1, "section")])
+        self.assertEqual(lint("/* FAKE(section): in .data */\n" + attr), [])
+        src = tags.Source("/* FAKE(section): in .data */\n" + attr)
+        self.assertEqual([(s, k) for s, e, k, r in src.tags], [(1, "section")])
+
     def test_unprototyped_func_declarations(self):
         self.assertEqual(lint("extern int func_80012345();\n"), [(1, "proto")])
         self.assertEqual(lint("extern int func_80012345(); /* PROTO: callers pass 1 */\n"), [])

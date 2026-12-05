@@ -136,12 +136,36 @@ class ValueTest(unittest.TestCase):
         self.assertEqual(len(w.problems), 1)
 
 
+class ReleaseMapTest(unittest.TestCase):
+    def test_own_symbol_names_win_over_the_mapping(self):
+        """A string that moved where the image mapping cannot follow it: the
+        release's own-symbols section names it, under the USA name."""
+        class Mp:
+            def addr(self, a):
+                return (a + 0x10, "data")
+        amap = datac.release_map(Mp(), {0x100: ["s_card"], 0x200: ["t"]}, {"s_card": 0x5000})
+        self.assertEqual(amap(0x100), 0x5000)
+        self.assertEqual(amap(0x200), 0x210)
+        self.assertEqual(amap(0x300), 0x310)
+
+
 class LayOutTest(unittest.TestCase):
-    def lay(self, variables, lines, usa, symbols, start, end, refs=None):
+    def lay(self, variables, lines, usa, symbols, start, end, refs=None, small=0):
         w = writer(variables, usa, symbols=symbols)
         out, defined, problems, _ = datac.lay_out(w, datac.Types(), decls(*lines), "unit",
-                                                  LOAD + start, LOAD + end, refs or {})
+                                                  LOAD + start, LOAD + end, refs or {}, small)
         return out, defined, problems
+
+    def test_small_objects_of_a_gp_unit_stay_in_data(self):
+        """In a -G8 unit cc1 puts an object of at most 8 bytes in .sdata;
+        one in .data gets a section attribute, tagged on the line above."""
+        usa = image({0: b"ab\0\0" + bytes(4) + w32(1, 2, 3)})
+        out, _, _ = self.lay({"s": "char [8]", "t": "int [3]"},
+                             ["extern char s[];", "extern int t[];"],
+                             usa, {LOAD: "s", LOAD + 8: "t"}, 0, 20, small=8)
+        self.assertEqual(out, [datac.SECTION_TAG,
+                               'char s[8] __attribute__((section(".data"))) = { 0x61, 0x62 };',
+                               "int t[3] = { 1, 2, 3 };"])
 
     def test_definitions_from_the_header_lines(self):
         usa = image({0: w32(3, 0x10, 0x20, 0x40, 1)})
@@ -210,6 +234,15 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(datac.insertion_line(src), 4)
         self.assertEqual(datac.insertion_line(["#define X 1", "", 'INCLUDE_ASM("asm", f);']), 2)
         self.assertEqual(datac.insertion_line(["int x;"]), 1)
+        # A first function inside a conditional: above the #if and its comment.
+        src = ["#include \"common.h\"", "", "/* crt0. */", "#ifndef REGION_JPN",
+               "void __main(void) {", "}", "#endif", "", "void f(void)", "{", "}"]
+        self.assertEqual(datac.insertion_line(src), 2)
+        # A definition on one line.
+        src = ["#include \"common.h\"", "", "void f(void) { int i; for (i = 0; i < 4; i++) g(i); }"]
+        self.assertEqual(datac.insertion_line(src), 2)
+        src = ["#ifdef X", "#define Y 1", "#endif", "", "void f(void)", "{", "}"]
+        self.assertEqual(datac.insertion_line(src), 4)
 
     def yaml(self, text, *args):
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
@@ -248,6 +281,23 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(datac.definition(m, None, "{ 1, 2 }", 2), "int tbl[2] = { 1, 2 }; /* per mode */")
         m = datac.FNPTR_LINE.match("extern int (*GPU_printf)();")
         self.assertEqual(datac.definition(m, None, "printf", None), "int (*GPU_printf)() = printf;")
+
+    def test_a_header_comment_goes_with_its_declaration(self):
+        lines = ["extern int a;", "/* The state. */", "extern int b;", "",
+                 "/* Two lines", "   of text. */", "extern int c;", "// one", "// two",
+                 "extern int d;", "extern int e; /* trailing */", "extern int f;"]
+        self.assertEqual(datac.header_comment(lines, 0), 0)
+        self.assertEqual(datac.header_comment(lines, 2), 1)
+        self.assertEqual(datac.header_comment(lines, 6), 4)
+        self.assertEqual(datac.header_comment(lines, 9), 7)
+        self.assertEqual(datac.header_comment(lines, 11), 11)   # a trailing comment is not one
+        group = ["/* The loader's state. */", "int g1;", "int g2;", "", "int h;"]
+        self.assertTrue(datac.comment_goes(group, 1, {1, 2}))
+        self.assertFalse(datac.comment_goes(group, 1, {1}))    # g2 stays: so does the comment
+        block = ["/* x's .data */", "int a = 0;", "int b[2] = {", "    1, 2,", "};", "int c = 0;"]
+        got = datac.with_comments(block, {"b": ["/* The state. */"], "c": ["// c"]})
+        self.assertEqual(got, ["/* x's .data */", "int a = 0;", "/* The state. */", "int b[2] = {",
+                               "    1, 2,", "};", "// c", "int c = 0;"])
 
 
 class StringsTest(unittest.TestCase):
