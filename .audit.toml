@@ -1,0 +1,19 @@
+# What tools/audit.py lets this repository hold; see its docstring.
+
+[[allow]]
+terms = ["*"]
+files = ["audit.py", "tests/test_audit.py"]
+reason = "the audit names what it looks for, and its tests are made of what it must catch"
+
+[[allow]]
+terms = ["asm-listing"]
+files = ["tests/test_showfn.py"]
+reason = "synthetic splat fixture: two nops at made-up addresses, not game code"
+
+# Runs of instruction lines that a person has read and found not to be game
+# code. The audit prints the hash of a run it has not seen; a changed run
+# gets a new hash and is reviewed again.
+[[reviewed_listing]]
+file = "analysis/biosnames.py"
+hash = "95c1ba33052a"
+reason = "the shape of every PsyQ BIOS call stub, written by hand with N for the function number"
