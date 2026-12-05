@@ -44,7 +44,9 @@ file describes it in full.
 | Names and types | `rename.py`, `renameunit.py`, `structs.py` (raw offsets to struct fields, field renames by type), `dataref.py`, `decls.py` (where each declaration belongs) |
 | Data | `datac.py` (a unit's data as C definitions with initialisers, from the image), `datacheck.sh` (the checks after each unit) |
 | Releases | `regionmap.py` (another release's configuration from the reference one), `allregions.sh` (split and build every release) |
-| Progress | `progress.py` (`make progress`), `objdiff_report.py` (objdiff report format, for progress trackers), `tags.py` (compiler-steering forms and their lint) |
+| Progress | `progress.py` (`make progress`), `objdiff_report.py` (objdiff report format, for progress trackers), `tags.py` (compiler-steering forms and their lint), `stubs.py` (assembly stubs against the parked list), `checkdrafts.py` (drafts that no longer compile) |
+| Language models | `llmloop.py` (a model converts functions, with compiler feedback each round), `llmname.py` (names and struct fields from a model, by batch), `llmcost.py` (prices, keys and an optional spending ledger) |
+| Publishing | `audit.py` (a repository's tracked files hold no disassembly, game data, keys or private names; run before every push and in CI) |
 | Analysis | `analysis/`: PsyQ signatures, BIOS call names, unit boundaries |
 
 ## Documentation
