@@ -1,6 +1,7 @@
 """tools/regionmap.py: the subsegment lines it rewrites for another release."""
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -42,6 +43,24 @@ class SubsegmentTest(unittest.TestCase):
 
     def test_a_comment_is_not_a_subsegment(self):
         self.assertIsNone(regionmap.SUBSEG.match("      # - [0x100, c, old]"))
+
+
+class AbsoluteFuncsTest(unittest.TestCase):
+    def test_usa_undefined_funcs_reach_the_linker_unless_named_here(self):
+        """A jal in data inside the code (a "Ps" stamp) targets a fixed address
+        that can fall in read-only data a C file owns in another release."""
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "config", "usa"))
+            with open(os.path.join(d, "config", "usa", "undefined_funcs_auto.dat00.txt"), "w") as f:
+                f.write("func_8001CD40 = 0x8001CD40;\nfunc_8025CD40 = 0x8025CD40;\n"
+                        "odd_name = 0x80010000;\n")
+            repo = regionmap.REPO
+            regionmap.REPO = d
+            try:
+                got = regionmap.absolute_funcs("dat00", {"func_8025CD40"})
+            finally:
+                regionmap.REPO = repo
+        self.assertEqual(got, [(0x8001CD40, "func_8001CD40")])
 
 
 class DataAddrTest(unittest.TestCase):

@@ -802,6 +802,14 @@ address:
   `libetc.c`'s data is placed at the end of `video_mode` by a `subsegment`
   line, not at the mapped stack-size word.
 
+- **A `jal` in data inside the code.** A library's "Ps" stamp disassembles
+  as a `jal` to a fixed address (`func_8001CD40` in dat00's libetc), which
+  USA's split leaves to `undefined_funcs_auto`. In France and Germany the
+  same address is in the read-only data, and once a C file owns that range
+  the split's label for it sits in assembly that is not linked: the link
+  fails on the name. `tools/regionmap.py` writes USA's `undefined_funcs_auto`
+  names into each release's `code_labels.<program>.txt` (the value is the
+  address in every release), unless the release's symbol file names them.
 - **A pin in bytes this release changes.** A name pinned in USA reaches
   another release only through the mapping, which follows bytes: the boot
   module's first title image (`boot_image0`) is at the same address
