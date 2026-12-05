@@ -44,5 +44,38 @@ class SubsegmentTest(unittest.TestCase):
         self.assertIsNone(regionmap.SUBSEG.match("      # - [0x100, c, old]"))
 
 
+class DataAddrTest(unittest.TestCase):
+    """A table no instruction reaches, holding code addresses that differ
+    between releases, between two reached addresses that disagree: the
+    pointer to it decides."""
+
+    def mapping(self):
+        import collections
+        from types import SimpleNamespace
+        mp = regionmap.Mapping.__new__(regionmap.Mapping)
+        load = 0x1000
+        usa = [0] * 16
+        other = [0] * 20
+        usa[4:6] = [0x100, 0x104]          # the table at 0x1010: code addresses
+        other[4 + 1:6 + 1] = [0x200, 0x204]  # here at 0x1014, other code
+        usa[8] = 0x1010                    # the pointer to it, at 0x1020
+        other[9] = 0x1014
+        mp.usa = SimpleNamespace(load=load, words=usa, code_start=0, code_end=0x100)
+        mp.other = SimpleNamespace(load=load, words=other, code_start=0, code_end=0x100)
+        mp.pairs = collections.defaultdict(collections.Counter)
+        mp.pairs[0x1008][0x1008 + 8] += 1  # a stray pairing below
+        mp.pairs[0x1020][0x1024] += 1      # the pointer, reached
+        mp._data_keys = sorted(mp.pairs)
+        return mp
+
+    def test_pointer_decides(self):
+        self.assertEqual(self.mapping().data_addr(0x1010), (0x1014, "pointer"))
+
+    def test_no_pointer_stays_unmapped(self):
+        mp = self.mapping()
+        mp.usa.words[8] = 0
+        self.assertEqual(mp.data_addr(0x1010), (None, None))
+
+
 if __name__ == "__main__":
     unittest.main()

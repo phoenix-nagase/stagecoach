@@ -930,6 +930,16 @@ def write_unit(prog, unit, block):
     # header (a carried comment) is UTF-8, so it goes in as its bytes.
     block = [l.encode("utf-8").decode("latin-1") for l in block]
     lines = read_text(path, encoding="latin-1").split("\n")
+    # A range that continues the unit's definitions (the same section, ending
+    # where this starts) goes under their heading, which takes the new end.
+    m = re.match(r"/\* (\w+)'s (\.\w+), 0x([0-9A-F]{8})-0x([0-9A-F]{8})\. \*/$", block[0])
+    if m:
+        head = f"/* {m.group(1)}'s {m.group(2)}, 0x"
+        for j, line in enumerate(lines):
+            if line.startswith(head) and line.endswith(f"-0x{m.group(3)}. */"):
+                lines[j] = line[:-len(f"{m.group(3)}. */")] + f"{m.group(4)}. */"
+                block = block[1:]
+                break
     k = insertion_line(lines)
     new = lines[:k] + block + [""] + lines[k:]
     write_text(path, "\n".join(new), encoding="latin-1")
@@ -1064,7 +1074,10 @@ def write_yaml(path, unit, start, end, section, load):
         new = []
         if off < s_off:
             new.append(lines[i])
-        new.append(subsegment_line(ind, s_off, section, unit))
+        prev = subs[k - 1] if k else None
+        if not (off == s_off and prev and prev[2] == section and prev[3] == unit):
+            new.append(subsegment_line(ind, s_off, section, unit))
+        # else the unit's piece just before goes on: it takes the range.
         if e_off < nxt:
             new.append(f"{ind}- [0x{e_off:X}, data]")
         lines[i:i + 1] = new

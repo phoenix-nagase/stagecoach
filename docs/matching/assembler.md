@@ -47,8 +47,8 @@ reverse).
 **Why.** The check is emitted per unit by the assembler's expansion of `div`.
 
 **Change it.** A unit whose code has `break 7` after a divide goes in
-`EXPAND_DIV` in the Makefile (`_spu_FsetRXXa`'s units `libcd.c`, dat00
-`libcd.c`, dat01 `libcd.c`; dat00 `libspu_voice.c` for `_spu_pitch2note`; dat00
+`EXPAND_DIV` in the Makefile (`_spu_FsetRXXa`'s units `libspu.c`, dat00
+`libspu.c`, dat01 `libspu.c`; dat00 `libspu_voice.c` for `_spu_pitch2note`; dat00
 `libgpu.c` for `ratan2`), and then no other C in it may divide without the
 check. Test with `trycc.py --expand-div` (and `EXPAND_DIV=1` for
 `asmdiff.py`). Still assembly with `break`: main `func_801DC7B4`, dat00

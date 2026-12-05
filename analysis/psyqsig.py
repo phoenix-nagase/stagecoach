@@ -13,6 +13,7 @@ or point $PSYQ_SIGS at a copy. Then, after make and make split:
 
     tools/analysis/psyqsig.py --versions main        # matches per SDK version
     tools/analysis/psyqsig.py main --raw             # every label, every hit
+    tools/analysis/psyqsig.py main --objects         # each object's code extent
     tools/analysis/psyqsig.py main dat00 dat01 > sig.txt
     tools/rename.py --table sig.txt --no-twins --split
 
@@ -85,6 +86,30 @@ def scan(program, version, region="usa"):
                     hits.append((base + m + off, name, lib, o["name"], nxt - off,
                                  len(at), strong))
     return hits
+
+
+def objects(program, version, region="usa"):
+    """[(start, end, lib, obj)] of every object that matches exactly once
+    with at least two strong words, in address order: the extent of its code
+    in the program, which is the evidence for a unit boundary (an object is
+    one translation unit, and data is linked in the same order)."""
+    seen = {}
+    for h in scan(program, version, region):
+        if h[5] == 1 and h[6] >= 2:
+            seen.setdefault((h[2], h[3]), []).append(h)
+    sizes = {}
+    for f in sorted(glob.glob(os.path.join(SIGS, version, "*.json"))):
+        lib = os.path.basename(f)[:-5]
+        for o in json.load(open(f)):
+            if o.get("sig", "").strip():
+                sizes[(lib, o["name"])] = (len(o["sig"].split()),
+                                           {l["name"]: l["offset"] for l in o["labels"]})
+    out = []
+    for (lib, obj), hs in seen.items():
+        size, offs = sizes[(lib, obj)]
+        start = hs[0][0] - offs[hs[0][1]]
+        out.append((start, start + size, lib, obj))
+    return sorted(out)
 
 
 def functions(program, region="usa"):
@@ -168,6 +193,8 @@ def main():
     ap.add_argument("--versions", action="store_true",
                     help="count objects matched once for every version")
     ap.add_argument("--raw", action="store_true", help="every label of every match")
+    ap.add_argument("--objects", action="store_true",
+                    help="each object matched once: its code extent and the functions in it")
     a = ap.parse_args()
     if not os.path.isdir(SIGS):
         sys.exit(f"no signatures at {SIGS}; see the docstring (or set $PSYQ_SIGS)")
@@ -176,6 +203,13 @@ def main():
             for v in sorted(d for d in os.listdir(SIGS) if d.isdigit()):
                 u = [h for h in scan(p, v) if h[5] == 1 and h[6] >= 2]
                 print(f"{p} {v}: {len({(h[2], h[3]) for h in u})} objects matched once")
+        elif a.objects:
+            fns = functions(p)
+            names = current_names(p)
+            for start, end, lib, obj in objects(p, a.version):
+                inside = [names.get(f, f"func_{f:08X}") for f in sorted(fns)
+                          if start <= f < end]
+                print(f"{start:08X}-{end:08X} {lib}:{obj:<14} {' '.join(inside)}")
         elif a.raw:
             for h in sorted(scan(p, a.version)):
                 print(f"{h[0]:08X} {h[1]:<28} {h[2]}:{h[3]} stretch={h[4]:#x} "

@@ -583,8 +583,9 @@ git commit                                        # one unit per commit
    symbol that an earlier unit also uses does not move the boundary: units of
    a library read each other's data. Unreferenced words at a boundary usually
    belong to the unit after it (a library object's first words are often a
-   table nothing names); the SDK's objects each end in an eight-byte stamp
-   that starts `50 73` ("Ps"), which marks where one ends.
+   table nothing names); each SDK library's eight-byte stamp, `50 73`
+   ("Ps"), is the first thing in one of its objects' data, so it marks where
+   that object starts (see "When a unit holds several library objects").
 2. **Small data of a `-G8` unit** is a separate range, at `$gp`
    (`--section .sdata`): the initialised small variables its code reaches
    through `$gp`, which until then were commons in `variables.h`. The zeros
@@ -647,6 +648,57 @@ git commit                                        # one unit per commit
 `tools/decls.py` and the data line of `tools/datacheck.sh` show the move:
 a unit's `one unit` externs drop by the objects defined, and its bytes move
 from the raw split to the C file in the objdiff report.
+
+### When a unit holds several library objects: re-cut it first
+
+A unit's data range has to be one stretch of the link, so a C file that holds
+the code of objects whose data is not contiguous (libcd's code split across
+`libgpu.c` and `libcd.c`, with libspu's and libetc's objects in `libcd.c`
+too) cannot take its data until the code is cut where the objects are. The
+library units of all three programs were cut this way (main first, then
+dat00 and dat01, which link the same objects):
+
+1. **Object extents.** `tools/analysis/psyqsig.py <program> --objects`
+   lists every PsyQ object
+   matched once, with its code extent and functions. A unit starts on an
+   object's start; objects that call each other's statics, or that one
+   library links back to back, can share a unit. Write the evidence (which
+   objects, from which function) as a comment above each `c` subsegment, and
+   check the starts in every release after `tools/allregions.sh`.
+2. **Move the functions.** Change the yaml, `make split`, then
+   `tools/rehome.py <program>`: it moves converted functions and stubs (with
+   their comments) into the file of the unit that now contains them, carries
+   the declarations, macros and static helpers they use, prunes what the old
+   file no longer uses, leaves `#if` blocks (one release's code) in place and
+   deletes a file only once it holds nothing, data included. Move what
+   it leaves (a release's `#ifdef` block) by hand. Per-unit flags follow the
+   functions: `DAT00_G0` and `EXPAND_DIV` in the Makefile name the new files
+   (only libspu's `_spu_FsetRXXa` needs `--expand-div`; a unit that loses it
+   builds 12 bytes short until its flag moves). One commit per program.
+3. **Data owners.** Data is linked in object order, so each object's data
+   follows the previous object's, in the order of their code. Each library's
+   eight-byte "Ps" stamp (`50 73 NN 0C`, `NN` the library: 02 libc, 03
+   libcard, 04 libcd, 06 libetc, 07 libgpu, 0x11 libspu) is the first thing
+   in the data of one of its objects, so it starts that object's range, not
+   ends the one before: libcd's starts BIOS.OBJ's data after SYS.OBJ's
+   command table, libetc's starts VSYNC.OBJ's after PAD.OBJ's and libapi's
+   pad words, libgpu's starts SYS.OBJ's. Keep the stamp as its own object
+   with the comment `/* The library's "Ps" stamp: the first bytes of this
+   object's data. */`. Data of an object that no C unit holds stays where
+   the link puts it: libgte's InitGeom word after libgpu's data (main) went
+   into `libgpu.c`'s range with a comment, and crt0's two words (0x8000, the
+   stack size `_start` reads, and 0x800000), linked between libetc's and
+   libspu's data in every program, stay a raw `[start, data]` split with a
+   yaml comment.
+4. **Names across programs.** The same object's data gets the same names in
+   main, dat00 and dat01: pin the strings a table points to (libcd's command
+   and interrupt names) at the same offsets in each program's symbol file,
+   and rename a `D_` the code already uses to the name another program gives
+   it (`cd_debug_addrs`, `intr_callbacks`, `_spu_voice_centerNote`).
+
+`tools/datac.py --write` on a range that starts where the unit's piece of
+the same section ends extends that piece and its heading comment instead of
+adding a second one (libgpu's InitGeom word).
 
 ### How the compiler lays out what you define
 
@@ -735,6 +787,17 @@ address:
   file.
 - A symbol added to `config/usa/symbol_addrs.<program>.txt` reaches the
   other releases on the next `--write`; nothing else is needed.
+- **A table only a pointer reaches.** An address no instruction reaches
+  takes the offset of the reached addresses around it, or failing that the
+  offset under which its bytes are equal; a table of code addresses
+  (libetc's `intr_callbacks`) with a stray pairing below it has neither.
+  The mapping then follows a reached data word that holds the address
+  (`intr_callbacks_ptr`): where its counterpart holds the address under one
+  of the neighbours' offsets, that is the address.
+- **crt0's data in Japan's dat00** is 0x24 bytes longer (the words `_start`
+  stores to come before the stack-size word), so the raw split after
+  `libetc.c`'s data is placed at the end of `video_mode` by a `subsegment`
+  line, not at the mapped stack-size word.
 
 - **A pin in bytes this release changes.** A name pinned in USA reaches
   another release only through the mapping, which follows bytes: the boot
@@ -808,6 +871,10 @@ address:
   dat01: its own `.data` needs no `FAKE(section)`, and only those two units
   have `.sdata`, which only they use, whatever `--owners` lists (it counts
   the commons every unit sees in `variables.h`).
+- A comment carried from `variables.h` can describe an old cut ("its data
+  block opens with the ... stamp at ..."); rewrite or drop it, and move a
+  comment about another object (a stale heading over the next group) to
+  that object.
 - A word table the C still declares `char x[]` but that holds addresses gets
   a `check:` for every word; give it its real type first
   (`GpuDriver gpu_driver_tbl`, whose callers then take `&gpu_driver_tbl`).

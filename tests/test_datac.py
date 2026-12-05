@@ -253,6 +253,29 @@ class FilesTest(unittest.TestCase):
         finally:
             os.unlink(f.name)
 
+    def test_yaml_a_range_that_continues_the_units_piece(self):
+        text = "      - [0x200, .data, a]\n      - [0x280, data]\n\n  - [0x400]\n"
+        err, out = self.yaml(text, "a", 0x280, 0x290, ".data", 0)
+        self.assertIsNone(err)
+        self.assertEqual(out, "      - [0x200, .data, a]\n      - [0x290, data]\n\n  - [0x400]\n")
+
+    def test_unit_heading_takes_the_new_end(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "src"))
+            path = os.path.join(d, "src", "a.c")
+            with open(path, "w") as f:
+                f.write("/* a's .data, 0x80010200-0x80010280. */\nint x = 1;\n\nvoid f(void) {\n}\n")
+            old_repo, datac.REPO = datac.REPO, d
+            try:
+                datac.write_unit("main", "a", ["/* a's .data, 0x80010280-0x80010290. */",
+                                               "int y = 2;"])
+            finally:
+                datac.REPO = old_repo
+            text = open(path).read()
+        self.assertIn("/* a's .data, 0x80010200-0x80010290. */\nint x = 1;\n", text)
+        self.assertIn("int y = 2;", text)
+        self.assertEqual(text.count("a's .data"), 1)
+
     def test_yaml_takes_the_start_of_a_raw_split(self):
         text = "      - [0x100, c, a]\n      - [0x200, data]\n\n  - [0x400]\n"
         err, out = self.yaml(text, "a", 0x200, 0x240, ".data", 0)

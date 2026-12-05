@@ -20,7 +20,9 @@ an address gives a USA address and its counterpart. A data address no
 instruction reaches takes the offset of the nearest reached address below it,
 when the nearest above agrees; where they disagree, the bytes decide
 (the offset under which the word at the address and its neighbours are equal
-in both images), and failing that the address is reported as unmapped.
+in both images), then a pointer to it (a data word an instruction reaches
+that holds the address, where the counterpart holds the address under that
+offset), and failing that the address is reported as unmapped.
 Two equal images (Japan's dat01 and USA's) map every address to itself.
 
 --write turns config/usa/<program>.yaml into config/<region>/<program>.yaml
@@ -169,6 +171,26 @@ class Mapping:
         i, j = (a - ua.load) // 4, (b - ob.load) // 4
         return ua.words[i:i + n] == ob.words[j:j + n]
 
+    def pointed_to(self, a, dl):
+        """A word of USA data that an instruction reaches holds a, and its
+        counterpart holds a + dl: a table's address in a pointer, where the
+        table's own words are code addresses that differ."""
+        ua, ob = self.usa, self.other
+        if not hasattr(self, "_holders"):
+            self._holders = collections.defaultdict(list)
+            for i, w in enumerate(ua.words):
+                p = ua.load + 4 * i
+                if not self.in_code(p):
+                    self._holders[w].append(p)
+        for p in self._holders.get(a, ()):
+            q = self.direct(p)
+            if q is None:
+                continue
+            j = (q - ob.load) // 4
+            if 0 <= j < len(ob.words) and ob.words[j] == (a + dl) & 0xFFFFFFFF:
+                return True
+        return False
+
     def data_addr(self, a):
         """(address, how) for USA data address a: how is 'direct', 'offset',
         'bytes' or None when unmapped."""
@@ -190,6 +212,9 @@ class Mapping:
             for dl in deltas:
                 if self.bytes_agree(a & ~3, (a + dl) & ~3):
                     return a + dl, "bytes"
+            for dl in deltas:
+                if self.pointed_to(a, dl):
+                    return a + dl, "pointer"
             return None, None
         # cleared data: no bytes to compare; the offset of the nearer side.
         if below is not None and above is not None:
