@@ -391,6 +391,22 @@ class StringsTest(unittest.TestCase):
         self.assertEqual(out, "      - [0x0, rodata]\n      - [0x40, .rodata, cd_loader]\n"
                               "      - [0xAC, rodata]\n  - [0x400]\n")
 
+    def test_sdata_strings_join_the_units_small_data(self):
+        """A -G8 unit's short literals: cut from the raw data split, after
+        the unit's own .sdata variable."""
+        text = ("      - {start: 0x200, type: .sdata, name: a, linker_section_order: .data}\n"
+                "      - [0x204, data]\n  - [0x400]\n")
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
+            f.write(text)
+        try:
+            err = datac.strings_yaml(f.name, "a", 0x204, 0x210, 0, ".sdata")
+            out = datac.read_text(f.name)
+        finally:
+            os.unlink(f.name)
+        self.assertIsNone(err)
+        self.assertEqual(out, "      - {start: 0x200, type: .sdata, name: a, linker_section_order: .data}\n"
+                              "      - [0x210, data]\n  - [0x400]\n")
+
     def test_rodata_range_in_the_middle(self):
         text = "      - [0x0, rodata]\n      - [0x100, c, a]\n  - [0x400]\n"
         err, out = self.rodata_yaml(text, "a", 0x40, 0x80, 0)

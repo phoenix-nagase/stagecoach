@@ -55,6 +55,11 @@ after the strings). The compiler emits a literal when the first function
 that uses it is compiled, so the build tells whether the order is retail's.
 The other releases are compared as for data: a string one of them changes
 is written with the region macro that fits, `USA_FRA_GER("TARGET AIR ", ...)`.
+With --section .sdata the range is a -G8 unit's small data instead (literals
+of up to 8 bytes go there), cut from the raw `data` split; a variable among
+the strings is written by a run without --strings on its own range, which
+the yaml joins to the unit's piece, and its definition placed by hand
+between the functions whose literals it falls between.
 
 --commons moves each common (`int x;`, no extern) that a single unit uses
 from the program's variables.h into that unit, unchanged: the same `.comm`,
@@ -1219,6 +1224,15 @@ def write_rodata_yaml(path, unit, start, end, load):
     return f"no subsegment holds 0x{s_off:X}"
 
 
+def strings_yaml(path, unit, start, end, load, section):
+    """Give a range of strings to the unit: its `.rodata`, or with section
+    ".sdata" its small data, cut from the raw `data` split and joined to
+    the unit's `.sdata` piece just before."""
+    if section == ".sdata":
+        return write_yaml(path, unit, start, end, section, load)
+    return write_rodata_yaml(path, unit, start, end, load)
+
+
 def release_string(image, addr):
     """The NUL-terminated bytes at addr in a release's image, or None."""
     if addr is None:
@@ -1256,11 +1270,13 @@ def regional_literals(strings, images, by_name):
     return out, problems
 
 
-def strings_to_literals(prog, unit, start, end, write):
+def strings_to_literals(prog, unit, start, end, write, section=".rodata"):
     """The strings of start..end, which the unit's C reaches by name, as
     literals where they are used; their header lines go, and the range
-    becomes the unit's `.rodata` in the yaml. The build must then agree:
-    literals come out in the order of the functions that first use them."""
+    becomes the unit's `.rodata` in the yaml (its `.sdata` with section
+    ".sdata": a -G8 unit's literals of at most 8 bytes). The build must then
+    agree: literals come out in the order of the functions that first use
+    them."""
     import regions as regs
     by_addr, by_name = elf_symbols(prog)
     usa = regs.Build("usa", prog)
@@ -1284,8 +1300,8 @@ def strings_to_literals(prog, unit, start, end, write):
     if status:
         sys.exit("nothing written: every string must be used in this unit and no other")
     if write:
-        err = write_rodata_yaml(os.path.join(REPO, "config", "usa", f"{prog}.yaml"),
-                                unit, start, end, usa.load)
+        err = strings_yaml(os.path.join(REPO, "config", "usa", f"{prog}.yaml"),
+                           unit, start, end, usa.load, section)
         if err:
             sys.exit(err)
         write_text(path, text, encoding="latin-1")
@@ -1391,7 +1407,8 @@ def main(argv=None):
     if not os.path.exists(os.path.join(REPO, SRC[prog], unit + ".c")):
         sys.exit(f"no {SRC[prog]}/{unit}.c")
     if args.strings:
-        return strings_to_literals(prog, unit, start, end, args.write)
+        return strings_to_literals(prog, unit, start, end, args.write,
+                                   ".sdata" if args.section == ".sdata" else ".rodata")
     lines, defined, problems, pin_lines = plan(prog, unit, start, end, args.section,
                                                regions=[] if args.usa_only else None)
     if args.pins:
