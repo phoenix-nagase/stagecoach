@@ -261,6 +261,25 @@ assembly stubs, keeps that order by moving the literals to the top of the
 file's assembly; until it did, a literal used by a function after one with a
 switch came out after the table (dat01's `cd_queue.c`).
 
+The compiler writes no `#NO_APP` before a constant it outputs right after
+a top-level `__asm__`, so a constant of the first C function after an
+assembly stub follows the stub with nothing marking the end of the stub's
+text; `tools/ungpopt.py` takes the compiler's `.rdata` as that end (the
+stubs' own read-only data is `.section .rodata`). Until it did, the Japanese
+`hud_msg.c`, where the functions before `hud_update` are assembly, had
+`hud_update`'s constants after those functions' jump tables.
+
+A constant table that a function copies whole into a local, written while
+the table was still assembly as a struct copy from a named object (`Blk16 tb
+= hud_missile_hit_msgs;`), is a local array with an initialiser: `int tb[4]
+= { 13, 14, 17, 18 };` compiles to the same copy, and the constant lands in
+the unit's `.rodata` in the order of the functions that use it (dat00's
+`hud_msg.c`, `hud_draw.c`). Where the copy is inside a loop the array is
+declared in the loop's block; locals get their frame slots in the order
+blocks are reached, so locals declared at function scope that only a later
+block uses may have to move into that block to keep the frame
+(`hud_init_prims`'s `out`, `rot` and `flag`).
+
 A local array initialised from a string, `char name[21] = "..."`, compiles to
 a literal plus a block copy, `lwl`/`lwr` pairs and a final byte. The same
 copy from a named object is how to match it before the slice is the file's

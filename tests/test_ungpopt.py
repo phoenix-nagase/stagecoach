@@ -73,6 +73,17 @@ class UngpoptTest(unittest.TestCase):
         self.assertLess(out.index("\t.ent\tf\n"), out.index("$L9:"))
         self.assertLess(out.index("$L9:"), out.index("\t.end\tf\n"))
 
+    def test_a_constant_after_an_assembly_stub_is_hoisted(self):
+        """The compiler writes no #NO_APP before a constant it outputs right
+        after a stub; the constant still goes ahead of the stub's table."""
+        text = COMPILED.replace(
+            "\t.rdata\n\t.align\t2\n$LC0:",
+            " #APP\n\t.section .text\n    .include \"stub.s\"\n    .set at\n"
+            "\t.rdata\n\t.align\t2\n$LC0:")
+        out = self.run_tool(text)
+        self.assertLess(out.index("Not enough mem"), out.index('.include "stub.s"'))
+        self.assertLess(out.index("\t.end\tf\n"), out.index("\t.globl\tg\n"))
+
     def test_other_data_stays_in_place(self):
         out = self.run_tool(COMPILED)
         self.assertLess(out.index("count:"), out.index("\t.globl\tf\n"))

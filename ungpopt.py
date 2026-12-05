@@ -36,6 +36,15 @@ import re
 import sys
 
 
+def compiler_rdata(s):
+    """The compiler's own switch to read-only data. It writes `#NO_APP` only
+    before the next instruction, so a constant it outputs right after a
+    top-level __asm__ (a local array's initialiser in the function after an
+    assembly stub) follows the stub with no `#NO_APP` between. The stubs'
+    own read-only data is `.section .rodata`, never `.rdata`."""
+    return re.match(r"\.rdata\b", s) is not None
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit("usage: ungpopt.py in.s out.s")
@@ -78,9 +87,10 @@ def main():
         if s == "#APP":
             in_app = True
             continue
-        if s == "#NO_APP":
+        if s == "#NO_APP" or (in_app and compiler_rdata(s)):
             in_app = False
-            continue
+            if s == "#NO_APP":
+                continue
         if in_app:
             continue
         m = re.match(r"\.(text|data|rdata|sdata|bss|sbss)\b", s)
@@ -111,7 +121,9 @@ def main():
             in_app, in_rdata = True, False
         elif s == "#NO_APP":
             in_app = False
-        elif not in_app:
+        if in_app and compiler_rdata(s):
+            in_app = False
+        if not in_app and s not in ("#APP", "#NO_APP"):
             if re.match(r"\.rdata\b", s):
                 in_rdata = True
             elif re.match(r"\.(text|data|sdata|bss|sbss|section)\b", s):
