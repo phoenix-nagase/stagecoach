@@ -69,7 +69,8 @@ python3 -m unittest discover -s tests -p "test_*.py"
 ```
 
 From a game repository, use `-s tools/tests`. No game data is needed; tests
-that need `clang` or the built compiler skip without it.
+that need `clang` or the built compiler skip without it, and the check of the
+game's parked list skips where there is no `drafts/parked.txt`.
 
 ## Licence
 
