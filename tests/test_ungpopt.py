@@ -84,6 +84,22 @@ class UngpoptTest(unittest.TestCase):
         self.assertLess(out.index("Not enough mem"), out.index('.include "stub.s"'))
         self.assertLess(out.index("\t.end\tf\n"), out.index("\t.globl\tg\n"))
 
+    def test_an_include_rodata_block_keeps_its_place_among_the_literals(self):
+        """A constant included as assembly before a function goes to the top
+        with the literals, ahead of the literals of later functions."""
+        text = COMPILED.replace(
+            "\t.rdata\n\t.align\t2\n$LC0:",
+            " #APP\n\t.include \"include/macro.inc\"\n\t.section .rodata\n    .include \"tbl.s\"\n"
+            ".section .text\n\t.section .text\n    .include \"stub.s\"\n #NO_APP\n"
+            "\t.rdata\n\t.align\t2\n$LC0:")
+        out = self.run_tool(text)
+        self.assertLess(out.index('.include "tbl.s"'), out.index("Not enough mem"))
+        self.assertLess(out.index("Not enough mem"), out.index("$L9:"))
+        self.assertLess(out.index('.include "tbl.s"'), out.index("\t.globl\tf\n"))
+        # The macros the included file uses come first, once.
+        self.assertLess(out.index('include/macro.inc'), out.index('.include "tbl.s"'))
+        self.assertEqual(out.count('include/macro.inc'), 1)
+
     def test_other_data_stays_in_place(self):
         out = self.run_tool(COMPILED)
         self.assertLess(out.index("count:"), out.index("\t.globl\tf\n"))

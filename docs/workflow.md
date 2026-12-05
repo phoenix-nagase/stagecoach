@@ -269,6 +269,13 @@ stubs' own read-only data is `.section .rodata`). Until it did, the Japanese
 `hud_msg.c`, where the functions before `hud_update` are assembly, had
 `hud_update`'s constants after those functions' jump tables.
 
+Where a function is C in USA and assembly in another release, the constants
+its C writes as initialised locals are missing from that release's object:
+put `INCLUDE_RODATA` of them (splat writes each as its own file under the
+function's folder) above its `INCLUDE_REGION_ASM`, as for `death_update` in
+dat00's `ai_air.c`. `tools/ungpopt.py` hoists those lines with the literals,
+in source order, and the macro include they need ahead of them.
+
 A constant table that a function copies whole into a local, written while
 the table was still assembly as a struct copy from a named object (`Blk16 tb
 = hud_missile_hit_msgs;`), is a local array with an initialiser: `int tb[4]
