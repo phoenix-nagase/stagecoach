@@ -335,6 +335,30 @@ class StringsTest(unittest.TestCase):
         self.assertIsNone(got)
         self.assertEqual(bad, ["tbl: not one NUL-terminated string"])
 
+    def test_region_choice_takes_the_macro_the_pattern_fits(self):
+        f = str
+        vals = [("usa", 1), ("eur", 1), ("fra", 2), ("ger", 3), ("jpn1", 1), ("jpn", 1)]
+        self.assertEqual(datac.region_choice(vals, f), ("USA_FRA_GER(1, 2, 3)", None))
+        vals = [("usa", 1), ("eur", 1), ("fra", 1), ("ger", 1), ("jpn1", 3), ("jpn", 2)]
+        self.assertEqual(datac.region_choice(vals, f), ("USA_JPN_JPN1(1, 2, 3)", None))
+        vals = [("usa", 1), ("eur", 2), ("fra", 2), ("ger", 2), ("jpn1", None), ("jpn", 1)]
+        self.assertEqual(datac.region_choice(vals, f), ("USA_EUR(1, 2)", None))
+        text, problem = datac.region_choice([("usa", 1), ("eur", 2), ("jpn", 3)], f)
+        self.assertEqual(text, "1 /* REGION(data): eur 2, jpn 3 */")
+        self.assertIn("no region macro fits", problem)
+
+    def test_a_string_the_releases_change_takes_the_macro(self):
+        usa = image({0: b"TARGET AIR \0"})
+        fra = image({0: b" CIBLE AIR \0"})
+        ger = image({0: b"  ZIEL AIR \0"})
+        same = lambda a: a
+        images = [("usa", usa, same), ("eur", usa, same), ("fra", fra, same), ("ger", ger, same)]
+        got, problems = datac.regional_literals([("s", '"TARGET AIR "')], images, {"s": (LOAD, "OBJECT")})
+        self.assertEqual(got, [("s", 'USA_FRA_GER("TARGET AIR ", " CIBLE AIR ", "  ZIEL AIR ")')])
+        self.assertEqual(problems, [])
+        got, _ = datac.regional_literals([("s", '"TARGET AIR "')], images[:2], {"s": (LOAD, "OBJECT")})
+        self.assertEqual(got, [("s", '"TARGET AIR "')])
+
     def test_c_literal_escapes(self):
         raw = bytes([ord("a"), 34, ord("b"), 92, ord("c"), 10, 0x82])
         self.assertEqual(datac.c_literal(raw), '"a' + chr(92) + '"b' + chr(92) * 2 + "c"

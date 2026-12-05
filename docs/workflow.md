@@ -228,7 +228,10 @@ and save file name are literals.
 mechanical part for a range that is only strings which that unit's C alone
 reaches by name: each name in the C becomes its literal, the header lines go,
 and the range becomes the unit's `.rodata` in the yaml, joined to a piece the
-unit already has (a jump table after the strings). Without `--write` it lists
+unit already has (a jump table after the strings). It compares the other
+releases as for data: a string that one of them translates becomes the
+region macro that fits (`USA_FRA_GER("TARGET AIR ", " CIBLE AIR ", "  ZIEL AIR ")`
+in dat00's `flt_draw`). Without `--write` it lists
 the strings with their uses, and it refuses a range that holds anything else
 or a string another file uses. The build then says whether the literals come
 out in retail's order.
