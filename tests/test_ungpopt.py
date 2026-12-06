@@ -100,6 +100,20 @@ class UngpoptTest(unittest.TestCase):
         self.assertLess(out.index('include/macro.inc'), out.index('.include "tbl.s"'))
         self.assertEqual(out.count('include/macro.inc'), 1)
 
+    def test_a_literal_after_an_assembly_stub_is_hoisted_too(self):
+        """The compiler writes the literal of the function after a stub
+        before the #NO_APP that closes the stub's block."""
+        literal = "\t.rdata\n\t.align\t2\n$LC0:\n\t.ascii\t\"Not enough mem\\000\"\n"
+        stub = " #APP\n\t.section .text\n    .include \"stub.s\"\n\n"
+        self.assertIn(literal + "\t.text\n", COMPILED)
+        first = "\t.rdata\n\t.align\t2\n$LC1:\n\t.ascii\t\"first\\000\"\n\t.text\n"
+        text = COMPILED.replace(literal + "\t.text\n", first + stub + literal + " #NO_APP\n\t.text\n", 1)
+        out = self.run_tool(text)
+        self.assertLess(out.index("first"), out.index("Not enough mem"))
+        self.assertLess(out.index("Not enough mem"), out.index(" #APP"))
+        self.assertLess(out.index("Not enough mem"), out.index("$L9:"))
+        self.assertIn(".include \"stub.s\"\n\n #NO_APP\n", out)
+
     def test_other_data_stays_in_place(self):
         out = self.run_tool(COMPILED)
         self.assertLess(out.index("count:"), out.index("\t.globl\tf\n"))

@@ -123,7 +123,7 @@ converting one:
    proves the placement before any C depends on it.
 3. Hand the drafter the read-only data file as an extra input, or it stops at
    the indirect jump:
-   `tools/m2c/m2c.py ... func.s asm/usa/main/data/rodata_3610.rodata.s`
+   `tools/m2c/m2c.py ... func.s asm/usa/<program>/data/<offset>.rodata.s`
 
 The compiler emits the table in `.rdata`; maspsx turns that into `.rodata`, so
 it merges with the attached tables in source order.
@@ -286,6 +286,41 @@ declared in the loop's block; locals get their frame slots in the order
 blocks are reached, so locals declared at function scope that only a later
 block uses may have to move into that block to keep the frame
 (`hud_init_prims`'s `out`, `rot` and `flag`).
+
+Met in the boot module, whose read-only data is all in C:
+
+- **The raw split must be unnamed** (`[start, rodata]`) for `--strings
+  --write`, and the tool reads the last build's ELF: after a build that
+  failed, do the next range by hand or restore and rebuild first. A label
+  splat put inside a string (a `strcpy` of `".."` read at offset 2) makes the
+  tool refuse the range; write those literals by hand.
+- **An inline function's literals are emitted where it is defined**, not
+  where it is inlined. libcd's timeout alarm is used from `CD_sync` on, but
+  its two strings precede those of `getintr`, the object's first function:
+  the inline function is defined above it. Strings "on both sides" of
+  another function's are this, not a second owner.
+- **A version string in a table** (`gpu_driver_tbl`, `cd_debug_addrs`,
+  libetc's `intr_callbacks`) places the object's `.data` definitions among
+  the functions, as above: move the block from the object that holds the
+  string to the end of the unit's data down to between the two functions
+  whose literals surround the string, and leave `extern` lines above for
+  what earlier functions use. The data before it stays at the top (libcd's
+  name tables, whose literals come first).
+- **A constant a function copies to its frame** (an initialised local array
+  or struct: `int xs[6] = { ... }`, `RECT rect = { 0, 0, 640, 511 }`) is an
+  unnamed read-only object emitted like a literal. Where a release still has
+  the function as an assembly stub that reaches it by name, define it there
+  as a file-scope `const` of that name inside the stub's `#if` branch. A
+  string splat attributes to the stub's function is in the stub's own file
+  and comes with the stub; defining it too is a duplicate symbol.
+- **A binary object** (the two compressed title images in the middle of
+  boot.c's slice) is defined as an array whose initialiser is
+  `#include "assets/<name>.inc"`. The Makefile's `ASSETS` names such objects
+  and writes each list into `build/<region>/assets/` with `tools/bininc.py`,
+  from the object's pin in that release's symbol file to the next pinned
+  address, so the C owns the bytes without their being in the repository,
+  and a release whose object differs (the first image outside USA) needs
+  only its own pin.
 
 A local array initialised from a string, `char name[21] = "..."`, compiles to
 a literal plus a block copy, `lwl`/`lwr` pairs and a final byte. The same

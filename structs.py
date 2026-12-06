@@ -96,7 +96,7 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 CLANG = ["clang", "--target=mipsel-unknown-none-elf", "-std=gnu89",
-         "-fsyntax-only", "-Iinclude", "-D__GNUC__=2", "-Wno-everything"]
+         "-fsyntax-only", "-Iinclude", "-Ibuild/usa", "-D__GNUC__=2", "-Wno-everything"]
 HEADERS = {"main": ["common.h", "structs.h"],
            "dat00": ["common.h", "structs.h", "dat00/structs.h"],
            "dat01": ["common.h", "structs.h", "dat01/structs.h"]}
