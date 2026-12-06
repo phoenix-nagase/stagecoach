@@ -648,6 +648,15 @@ copy has its own locals and its own returns.
 - A library helper that appears expanded in its caller (libcd's timeout check
   inside `CD_datasync`) is a `static __inline__` function; its return value is
   the `bnez v0; li v0,-1` after it.
+- Sibling functions that differ only in an argument, each matched with a
+  `goto` out of a retry loop and an odd `ret + 1` (libcd's `CdControl`,
+  `CdControlF`, `CdControlB`), are one `static inline` helper returning 0 or
+  -1 from inside its loop, called as `return cd_cw(com, param, result, 0) ==
+  0;`. The inlined return value is a pseudo set in two places, so `== 0`
+  comes out as an add of 1 after each set, and values the hand-written copy
+  needed as hoisted locals (the command as an `int`, the table entry's
+  address) are the inline's parameter copies. A `goto done` that only shapes
+  an exit: try the loop as an inline with `return` first.
 - Three identical arms are one inline function: `ai_takeoff` repeats table
   copies, a flag set, a call and a result test in three arms; a `static inline`
   helper returning 1 or 0, called in each arm, matched at once (each copy ends in
