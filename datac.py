@@ -87,7 +87,7 @@ sys.path.insert(0, os.path.join(HERE, "analysis"))
 CROSS = "mipsel-linux-gnu-"
 BINUTILS = "/opt/homebrew/opt/mipsel-linux-gnu-binutils/bin"
 CLANG = ["clang", "--target=mipsel-unknown-none-elf", "-std=gnu89", "-fsyntax-only",
-         "-Iinclude", "-D__GNUC__=2", "-DREGION_USA", "-Wno-everything"]
+         "-Iinclude", "-Ibuild/usa", "-D__GNUC__=2", "-DREGION_USA", "-Wno-everything"]
 SRC = {"main": "src", "dat00": "src/dat00", "dat01": "src/dat01"}
 VARIABLES = {"main": "include/variables.h", "dat00": "include/dat00/variables.h",
              "dat01": "include/dat01/variables.h"}
