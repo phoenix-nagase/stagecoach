@@ -270,6 +270,38 @@ each constant register across the small `if`s by itself.
 **Examples.** `tgt_rank_candidate` (dat00/ai_air), `pause_draw_toggle` (dat00/flt_main),
 `hud_update_targets` (dat00/2A064).
 
+## <a id="base-and-cursor"></a>A base pointer and a cursor copied from it
+
+**Seen.** `base = &arr[j]; cur = base->a; other = base->b;` where retail
+computes the address into the cursor's register, copies the cursor to the
+base's register and derives `other` from the cursor; later `cur = base->c`
+is an add in place on the cursor's register. The build computes into the
+base's register, or (written as `cur = &arr[j].a[0]; other = cur + K;
+base = cur`) has the copy and the derived address in the other order.
+
+**Why.** This is [the class head rule](#class-head) with
+[the swap](#copy-swap) on top. At `cur = base` cse makes `cur` the head when
+`cur`'s last mention in the insn chain comes after `base`'s; the copy directly
+follows the insn that computed `base`, so cse swaps the two (the address goes
+to `cur`, `base` becomes the copy) and every later `base + K` in the block is
+rewritten as `cur + K` for as long as `cur` still holds that value. Both cse
+passes decide this again from the insns they see: a later mention that the
+first pass folds away does not hold for the second, and with `base` the
+later-used one the second pass swaps the pair back. A set counts as a mention.
+sched1 then keeps the three insns in that order (equal priorities).
+
+**Change it.** Write the natural order (base, then the cursors from its
+members) and see which of the two is mentioned last. When retail has the
+cursor as the head and the base is plainly used to the end of the function,
+something after the base's last use mentioned the cursor; a second pointer
+for the last section (`tf = ti`) does it only when the allocator happens to
+give both the same register. In `boot_init_prims` nothing natural was found
+and a dead `sp = 0;` after the last store stands in for it; with it the
+natural form matches both the single-sprite release and the looped ones,
+where the earlier C needed casts, a spare pointer and a saved call result.
+
+**Examples.** `boot_init_prims` (main/boot).
+
 ## <a id="keep-value"></a>Keeping a value, or forcing a reload
 
 **Seen.** The build reloads what retail reuses, or reuses what retail

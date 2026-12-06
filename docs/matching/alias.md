@@ -301,6 +301,14 @@ instead of `prim_ft3_next[0] = (POLY_FT3 *)...`. Read as `prim_ft3_next[0]` the
 load is in-struct and blocks a record load moving above the cursor store;
 read it as `*(unsigned char **)prim_ft3_next`.
 
+The same flag works on reads: cse forgets an in-struct value at every store
+through a pointer, even a member or indexed store that leaves a scalar
+global's value alone. A global re-read after member or indexed stores, with
+no byte store and no store through a bare pointer between the two reads,
+points at a global that is itself an array element or a struct member;
+`volatile` on the second read is the stand-in (`flt_update`, 0x21 block, as a
+probe: read as `G[0]` the block matches without it).
+
 **Examples.** `flt_frame` (dat00/flt_main), `demo_frame` (dat00/demo_main).
 
 ## <a id="known-pointer"></a>A block-local pointer per constant address

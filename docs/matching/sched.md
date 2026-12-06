@@ -30,7 +30,8 @@ whatever their source order: `flt_update` 0x21 block, where retail's order
 needs the load not raised; with no natural twice-set form found, a
 hard-register variable `register int v __asm__("$2");` did it: a hard register
 is never single-set, so its load has ordinary priority, and local-alloc is not
-asked, tagged FAKE(asm)), and only then does the original order (luid) decide: the insn that came
+asked, tagged FAKE(asm); what a natural form has to satisfy is in
+[unsolved.md](unsolved.md#stand-ins)), and only then does the original order (luid) decide: the insn that came
 *last* in the original order is placed first, i.e. lowest, so equal
 priorities reproduce the source order. A load is placed at least one insn
 above its consumer when anything else can go between (the load-delay filling
@@ -347,6 +348,35 @@ them after the pointer's uses (6 words); reusing a variable of another block
 for the result makes it a global-alloc pseudo that loses `v0` to the block's
 temporaries. Still open: a second set of the result variable inside the
 first block that is not dead.
+
+Why the leaves may pass the call at all: sched1 gives a set an anti-dependence
+on the last call only when its pseudo crosses no call anywhere in the
+function. The loop counter and the constants hoisted out of the loop cross
+calls in the loop, so nothing ties them to the allocation call; `hud_init_map`
+and `hud_init_gunsight` have them above the call in retail too. The sibling
+`hud_init_radar` keeps them below with plain C because its first block also
+stores 32-bit constants to globals: the upper half of each is a set of a
+pseudo that is set twice (never raised) and crosses no call, so it depends on
+the call, waits behind the later leaves (lower luid) and the call waits for
+it. `hud_init_prims` has no such store in retail's first block, so what held
+the call there is one of: the result's copy not raised (its variable set
+twice), or a set of a call-free pseudo that leaves no instruction (a copy
+local-alloc ties away), or a barrier insn that leaves none. sched2 then
+orders the block from sched1's luids: the constants only need to sit between
+the call and the two address temporaries, which must stay single-set (raised)
+so that they are placed before the leaves.
+
+Also tried, all with the leaves above the call or worse: the result stored
+straight to `hud_prims[0]` and read back for the other two (19 words; the
+copy is a single-set temporary all the same); `hud_circle` first; a pointer
+loop over the two halves; the result in a pointer or an `int` that later
+blocks reuse (the leaves stay below the call, but a multi-block pseudo is
+global, local-alloc hands `v0` to the address temporary first and a `move`
+appears); `do { base = alloc(); } while (0)` and an empty `do { } while (0)`
+after the call or after the first store (5 to 16 words: a loop note makes the
+insn after it the barrier, here the `hud_prims[0]` store, which then stays
+above the constants; only a barrier in front of an insn that emits nothing
+gives retail's order).
 
 **Examples.** `hud_init_prims` (dat00/hud_draw).
 
