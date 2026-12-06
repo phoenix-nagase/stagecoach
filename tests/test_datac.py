@@ -254,6 +254,13 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(datac.insertion_line(src), 2)
         src = ["#ifdef X", "#define Y 1", "#endif", "", "void f(void)", "{", "}"]
         self.assertEqual(datac.insertion_line(src), 4)
+        # A brace inside a literal, and a table each release defines in its
+        # own branch, open nothing.
+        src = ['char *t[1] = {', '    "a{b",', '};', "#if defined(X)",
+               "char *u[1] __attribute__((section(\".data\"))) = {", '    "x",', "};",
+               "#else", "char *u[1] __attribute__((section(\".data\"))) = {", '    "y",', "};",
+               "#endif", "", "void f(void)", "{", "}"]
+        self.assertEqual(datac.insertion_line(src), 13)
 
     def yaml(self, text, *args):
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:

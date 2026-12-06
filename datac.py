@@ -1010,12 +1010,17 @@ def insertion_line(lines):
                 break
         return k
 
+    alt = []                                 # per open #if: in an #elif/#else branch
     for i, line in enumerate(lines):
         s = line.strip()
         if re.match(r"#\s*if", s):
             conds.append(i)
+            alt.append(False)
+        elif re.match(r"#\s*(elif|else)\b", s) and alt:
+            alt[-1] = True
         elif re.match(r"#\s*endif", s) and conds:
             conds.pop()
+            alt.pop()
         if depth == 0 and FIRST_FUNCTION.match(line) and \
                 not s.startswith(("typedef", "struct", "union", "enum", "extern", "#")):
             # A definition: its `{` comes before any blank line (an old-style
@@ -1026,7 +1031,12 @@ def insertion_line(lines):
                 j += 1
             if line.startswith("INCLUDE") or (j < len(lines) and opens(lines[j])):
                 return comment_above(conds[0] if conds else i)
-        depth += line.count("{") - line.count("}")
+        # Braces count in the first branch of a conditional only: the others
+        # repeat its definitions for other releases.
+        # A brace inside a literal (a Shift-JIS byte) is not one.
+        if not any(alt):
+            code = re.sub(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'", "\"\"", line)
+            depth += code.count("{") - code.count("}")
     return len(lines)
 
 

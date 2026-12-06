@@ -230,6 +230,21 @@ class StaticNamesTest(unittest.TestCase):
 """
         self.assertEqual(regionmap.static_names(table), {"unit_state", "unit_count"})
 
+    def test_cleared_c_pieces_run_to_the_next_piece(self):
+        cleared = [(0x80020000, False), (0x80020008, True), (0x80020040, False),
+                   (0x80020100, True)]
+        self.assertEqual(regionmap.cleared_ranges(cleared), [(0x80020008, 0x80020040, True)])
+        line = "      - {start: 0x1F930, type: .bss, vram: 0x800B8780, name: unit}"
+        self.assertTrue(regionmap.C_CLEARED.match(line))
+        self.assertFalse(regionmap.C_CLEARED.match(line.replace(".bss", "bss")))
+
+    def test_a_static_an_assembly_function_names_gets_a_label(self):
+        statics = {"unit_state", "unit_count"}
+        asm = {"unit_state", "other"}
+        self.assertTrue(regionmap.asm_static("unit_state", statics, asm))
+        self.assertFalse(regionmap.asm_static("unit_count", statics, asm))
+        self.assertFalse(regionmap.asm_static("other", statics, asm))
+
     def test_linker_names(self):
         prog = next(iter(regionmap.twins.P.programs))
         for name in (f"{prog}_DATA_END", f"{prog}_bss_VRAM", f"{prog}_SBSS_START"):
