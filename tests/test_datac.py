@@ -481,3 +481,23 @@ class ReleasesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SubsegmentsTest(unittest.TestCase):
+    def test_a_unit_named_by_hex_digits_alone_is_a_string(self):
+        # YAML reads [0x10, .data, 62720] with the name as an int.
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "config", "usa"))
+            with open(os.path.join(d, "config", "usa", "prog.yaml"), "w") as f:
+                f.write("segments:\n  - name: prog\n    vram: 0x80010000\n    subsegments:\n"
+                        "      - [0x0, c, 62720]\n"
+                        "      - {start: 0x10, type: .sdata, name: 62720}\n"
+                        "      - [0x20, data]\n")
+            old = datac.REPO
+            datac.REPO = d
+            try:
+                subs, load = datac._subsegments("prog", "usa")
+            finally:
+                datac.REPO = old
+        self.assertEqual(subs, [(0, "c", "62720"), (0x10, ".sdata", "62720"), (0x20, "data", None)])
+        self.assertEqual(load, 0x80010000)

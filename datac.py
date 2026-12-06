@@ -1364,9 +1364,12 @@ def _subsegments(prog, region):
     out = []
     for e in seg["subsegments"]:
         if isinstance(e, dict):
-            out.append((e["start"], e.get("type"), e.get("name")))
+            n = e.get("name")
+            out.append((e["start"], e.get("type"), None if n is None else str(n)))
         else:
-            out.append((e[0], e[1] if len(e) > 1 else None, e[2] if len(e) > 2 else None))
+            # A unit named by its offset in hex digits alone (62720) is an
+            # int to YAML.
+            out.append((e[0], e[1] if len(e) > 1 else None, str(e[2]) if len(e) > 2 else None))
     return out, seg["vram"]
 
 
