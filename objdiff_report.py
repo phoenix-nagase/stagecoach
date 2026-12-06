@@ -22,11 +22,9 @@ that use objdiff count when they compare the matching build with itself
   hand-written library routines and the data islands in the code, each
   marked in the C file by a comment on its line,
   `INCLUDE_ASM(...); /* HASM: hand-written assembly */`;
-- data is the allocated, non-code sections of each object that hold bytes of
-  the image; cleared sections (`.sbss`, `.bss`, NOBITS) hold none and are not
-  counted, whether a C file defines them or a raw split labels them (the
-  zeros that end an image pad it to a whole sector and belong to no
-  section). A C file's data is
+- data is the allocated, non-code sections of each object, cleared ones
+  (`.sbss`, `.bss`, NOBITS) included, as objdiff's report counts them
+  (`SectionKind::Data | SectionKind::Bss`). A C file's data is
   matched; the raw data splits that splat still emits as assembly
   (`asm/<region>/<program>/data/*.s`, not yet owned by a C file) are units of
   their own, `<program>/data/<name>`, and count as unmatched data, except a
@@ -91,8 +89,7 @@ def symbols(path):
 
 
 def data_sections(path):
-    """[(section, size)] of an object's allocated sections that are not code
-    and hold bytes of the image."""
+    """[(section, size)] of an object's allocated sections that are not code."""
     r = subprocess.run([CROSS + "readelf", "-SW", path], capture_output=True, text=True)
     if r.returncode != 0:
         sys.exit(r.stderr)
@@ -100,12 +97,12 @@ def data_sections(path):
 
 
 def image_data(section_headers):
-    """data_sections from the text of `readelf -SW`. A cleared section
-    (NOBITS) has a size and no bytes: the link places it, nothing compares."""
+    """data_sections from the text of `readelf -SW`: data and cleared
+    (NOBITS) sections, as objdiff counts both as data."""
     out = []
     for m in SECTION.finditer(section_headers):
         name, typ, size, flags = m.group(1), m.group(2), int(m.group(3), 16), m.group(4)
-        if "A" in flags and "X" not in flags and typ == "PROGBITS" and size \
+        if "A" in flags and "X" not in flags and typ in ("PROGBITS", "NOBITS") and size \
                 and not name.startswith((".reginfo", ".MIPS", ".pdr", ".gnu")):
             out.append((name, size))
     return out
