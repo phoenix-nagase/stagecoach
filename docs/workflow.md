@@ -880,7 +880,8 @@ The tool compares every release that is extracted, through
 `tools/regionmap.py`'s address mapping: an address that only moved is the
 same value, written through its symbol. A value that differs is written with
 the macro that fits the pattern (`USA_EUR(u, e)`, `USA_JPN`, `USA_FRG`,
-`USA_EUR_JPN`); one that fits none gets USA's value and a `REGION(data)`
+`USA_EUR_JPN`: the `[[region_values]]` of `stagecoach.toml`, defined in
+`include/common.h`); one that fits none gets USA's value and a `REGION(data)`
 comment naming the others, to be settled with an `#if`. Where the mapping
 cannot follow a string that moved (the Japanese releases order the card
 messages differently around them), naming it under its USA name in the
@@ -891,7 +892,7 @@ value: its two builds differ only in addresses.
 Where a whole range differs too much for that (translated text tables,
 records of another size, objects only some releases have), the unit's data
 is still one source for every release; the method is the next section.
-`--usa-only` (definitions under `#ifdef REGION_USA /* REGION(data): ... */`,
+`--reference-only` (was `--usa-only`; definitions under `#ifdef REGION_USA /* REGION(data): ... */`,
 externs in the `#else`, `raw <program> <USA offset>` in each other release's
 `config/<region>/regionmap.txt`) is only a first step that gets USA's bytes
 into C: `tools/tags.py --data` lists what is left in that state.
