@@ -1,0 +1,93 @@
+# A project file for the tests: the layout of the game Stagecoach was written
+# with (three programs, six releases), so the tests need no game checkout.
+# Addresses are [start, end) and the same in every release.
+
+[game]
+name = "Ace Combat 2"
+# The release the C is written for; the others are mapped from it
+# (tools/regionmap.py, docs/regions.md).
+reference = "usa"
+# Headers under include/ that every program's units share.
+shared_headers = ["common.h", "structs.h"]
+
+[disc]
+# The primary volume descriptor's volume id that tools/extract.py expects.
+volume_id = "ACECOMBAT2"
+# Files copied out of the disc besides SYSTEM.CNF and the boot file. The
+# streaming audio track is not needed to build.
+files = ["ACE2.DAT", "ACE2.STH"]
+
+# The programs, the boot executable first. Each one's sources default to
+# src/<name>/, its own headers to include/<name>/ and its symbols to
+# config/<release>/symbol_addrs.<name>.txt; the boot program's to src/,
+# include/ and symbol_addrs.txt.
+[programs.main]
+load = 0x801C8000
+gp = 0x801DEBF4
+end = 0x80200000
+text = [0x801CB60C, 0x801DCB38]
+sdata_g = 0
+doc = "docs/executable.md"
+description = "`SLUS_004.04` resident module"
+category = "Boot module"
+
+[programs.dat00]
+load = 0x80018000
+gp = 0x800B7088
+end = 0x801F7FB8
+text = [0x8001BF24, 0x800AA874]
+sdata_g = 8
+doc = "docs/dat00.md"
+description = "`ACE2.DAT` entry 0, `dat00` (the game)"
+category = "dat00 (the game)"
+
+[programs.dat01]
+load = 0x80160000
+gp = 0x80182A40
+end = 0x801ECF38
+text = [0x80160CBC, 0x8016F938]
+sdata_g = 0
+doc = "docs/dat01.md"
+description = "`ACE2.DAT` entry 1, `dat01` (runs first)"
+category = "dat01 (runs first)"
+
+# The releases, in the order they are built: jpn takes its names from jpn1's
+# split and ger from fra's (docs/regions.md). `pieces` counts what needs a
+# regional variant; `macros` are defined besides REGION_<TAG> (include/common.h).
+[[releases]]
+tag = "usa"
+boot = "SLUS_004.04"
+
+[[releases]]
+tag = "eur"
+boot = "SCES_006.99"
+macros = ["REGION_EUROPE", "REGION_PAL"]
+pieces = 58
+
+[[releases]]
+tag = "fra"
+boot = "SCES_009.01"
+macros = ["REGION_EUROPE", "REGION_PAL", "REGION_FRA_GER"]
+pieces = 110
+
+[[releases]]
+tag = "ger"
+boot = "SCES_009.02"
+macros = ["REGION_EUROPE", "REGION_PAL", "REGION_FRA_GER"]
+pieces = 110
+
+# Japan's Rev 1 keeps the first release's boot file name; its volume date
+# tells it apart.
+[[releases]]
+tag = "jpn1"
+boot = "SLPS_008.30"
+date = "19970710"
+version = "SLPS_008.30_rev1"
+macros = ["REGION_JAPAN"]
+pieces = 132
+
+[[releases]]
+tag = "jpn"
+boot = "SLPS_008.30"
+macros = ["REGION_JAPAN"]
+pieces = 130

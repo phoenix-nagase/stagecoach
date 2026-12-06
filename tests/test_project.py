@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Checks of tools/project.py, the reader of a game's stagecoach.toml:
+python3 tools/tests/test_project.py"""
+import os
+import sys
+import tempfile
+import tomllib
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIXTURE = os.path.join(HERE, "fixtures", "stagecoach.toml")
+os.environ["STAGECOACH_PROJECT"] = FIXTURE
+sys.path.insert(0, os.path.join(HERE, ".."))
+import project  # noqa: E402
+
+# A made-up game: one boot program and one overlay, two releases.
+SMALL = """
+[game]
+name = "Example"
+
+[disc]
+volume_id = "EXAMPLE"
+files = ["DATA.BIN"]
+extract_hook = "hooks/unpack.py"
+
+[programs.boot]
+load = 0x80010000
+gp = 0x80020000
+text = [0x80010800, 0x8001F000]
+
+[programs.ov1]
+load = 0x80100000
+text = [0x80100000, 0x80104000]
+sdata_g = 8
+
+[[releases]]
+tag = "us"
+boot = "SLUS_000.01"
+
+[[releases]]
+tag = "jp"
+boot = "SLPS_000.01"
+version = "SLPS_000.01_jp"
+macros = ["REGION_NTSC_J"]
+"""
+
+
+def small(root="/game"):
+    return project.Project(tomllib.loads(SMALL), "/game/stagecoach.toml", root)
+
+
+class Fixture(unittest.TestCase):
+    def test_programs_in_order(self):
+        P = project.load()
+        self.assertEqual(P.program_names(), ("main", "dat00", "dat01"))
+        self.assertTrue(P.boot.boot and P.boot.name == "main")
+        self.assertFalse(P.program("dat00").boot)
+
+    def test_program_values(self):
+        d = project.load().program("dat00")
+        self.assertEqual(d.load, 0x80018000)
+        self.assertEqual(d.rodata, (0x80018000, d.text[0]))
+        self.assertEqual(d.sources, "src/dat00")
+        self.assertEqual(d.source_glob, "src/dat00/*.c")
+        self.assertEqual(d.variables, "include/dat00/variables.h")
+        self.assertEqual(d.symbols, "symbol_addrs.dat00.txt")
+        self.assertEqual(d.config_file("undefined_syms_auto"), "undefined_syms_auto.dat00.txt")
+        self.assertEqual(d.sdata_g, 8)
+
+    def test_releases(self):
+        P = project.load()
+        self.assertEqual(P.release_tags(), ("usa", "eur", "fra", "ger", "jpn1", "jpn"))
+        self.assertEqual(P.release_of("SLPS_008.30", "1997042512000000\0"), "jpn")
+        self.assertEqual(P.release_of("SLPS_008.30", "1997071003010000\0"), "jpn1")
+        self.assertEqual(P.release_of("SLUS_004.04", None), "usa")
+        self.assertIsNone(P.release_of("SLUS_999.99", None))
+        self.assertEqual(P.release("jpn1").version, "SLPS_008.30_rev1")
+        self.assertEqual(P.release("usa").version, "SLUS_004.04")
+        self.assertEqual(P.macros("fra"),
+                         {"REGION_FRA", "REGION_EUROPE", "REGION_PAL", "REGION_FRA_GER"})
+
+    def test_cached(self):
+        self.assertIs(project.load(), project.load(FIXTURE))
+
+    def test_unknown_program(self):
+        with self.assertRaises(SystemExit):
+            project.load().program("dat02")
+
+
+class Defaults(unittest.TestCase):
+    def test_boot_program_defaults(self):
+        b = small().program("boot")
+        self.assertEqual((b.sources, b.include, b.symbols), ("src", "include", "symbol_addrs.txt"))
+        self.assertEqual((b.description, b.category, b.sdata_g, b.end), ("boot", "boot", 0, 0))
+
+    def test_other_program_defaults(self):
+        o = small().program("ov1")
+        self.assertEqual((o.sources, o.include, o.symbols),
+                         ("src/ov1", "include/ov1", "symbol_addrs.ov1.txt"))
+        self.assertEqual(o.sdata_g, 8)
+
+    def test_game(self):
+        P = small()
+        self.assertEqual((P.name, P.volume_id, P.disc_files), ("Example", "EXAMPLE", ("DATA.BIN",)))
+        self.assertEqual(P.reference, "us")
+        self.assertEqual(P.shared_headers, ("common.h",))
+        self.assertEqual(P.release("jp").version, "SLPS_000.01_jp")
+        self.assertEqual(P.macros("us"), {"REGION_US"})
+
+    def test_program_of_path(self):
+        P = small()
+        self.assertEqual(P.program_of_path("src/ov1/x.c"), "ov1")
+        self.assertEqual(P.program_of_path("include/ov1/functions.h"), "ov1")
+        self.assertEqual(P.program_of_path("src/x.c"), "boot")
+        self.assertEqual(P.program_of_path("include/common.h"), "boot")
+        self.assertEqual(P.program_of_path("drafts/func_80100010.ov1.c"), "ov1")
+        self.assertEqual(P.program_of_path("drafts/func_80010010.c"), "boot")
+
+    def test_headers(self):
+        P = small()
+        self.assertEqual(P.headers("boot"), ["common.h", "structs.h", "variables.h", "functions.h"])
+        self.assertEqual(P.headers("ov1", own=("structs.h",)), ["common.h", "ov1/structs.h"])
+
+
+class Errors(unittest.TestCase):
+    def test_bad_range(self):
+        bad = SMALL.replace("text = [0x80100000, 0x80104000]", "text = [0x80104000, 0x80100000]")
+        with self.assertRaises(project.ProjectError):
+            project.Project(tomllib.loads(bad), "x.toml")
+
+    def test_missing_key(self):
+        bad = SMALL.replace("load = 0x80100000\n", "")
+        with self.assertRaisesRegex(project.ProjectError, "programs.ov1: no load"):
+            project.Project(tomllib.loads(bad), "x.toml")
+
+    def test_missing_file(self):
+        with self.assertRaises(SystemExit):
+            project.load(os.path.join(HERE, "fixtures", "no-such.toml"))
+
+
+class Hooks(unittest.TestCase):
+    def test_hook_imported_from_the_game(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "hooks"))
+            with open(os.path.join(root, "hooks", "unpack.py"), "w") as f:
+                f.write("def extract(region_dir):\n    return {'ov1': {'size': 4}}\n")
+            hook = small(root).hook("extract_hook")
+            self.assertEqual(hook.extract(root), {"ov1": {"size": 4}})
+
+    def test_no_hook(self):
+        self.assertIsNone(project.load().hook("extract_hook"))
+
+    def test_missing_hook(self):
+        with self.assertRaises(SystemExit):
+            small("/no/such/root").hook("extract_hook")
+
+
+if __name__ == "__main__":
+    unittest.main()
