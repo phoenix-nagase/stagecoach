@@ -9,6 +9,7 @@ stagecoach.toml) is USA: "USA" below means the reference release.
     tools/datac.py -p dat01 cd_queue 0x80182A44 0x80182A60 --section .sdata --write
     tools/datac.py -p dat01 --owners [START END]                    # who reaches what
     tools/datac.py -p dat01 --commons [--write]                     # one-unit commons
+    tools/datac.py -p dat01 --decls [--write]                       # one-unit declarations
     tools/datac.py -p dat01 cd_queue 0x801600AC 0x801600F4 --strings [--write]
     tools/datac.py -p dat00 6991C --releases [--write]             # every release
 
@@ -78,6 +79,13 @@ between the functions whose literals it falls between.
 --commons moves each common (`int x;`, no extern) that a single unit uses
 from the program's variables.h into that unit, unchanged: the same `.comm`,
 placed by the linker as before, declared where it is used.
+
+--decls moves each declaration of the program's variables.h, `extern` or
+common, that a single unit uses (tools/decls.py: a file that only defines
+the object, such as commons.c, is not a user) into that unit, as the same
+line, with the comment above it, after the unit's `#include` lines. The
+compiler sees the same declaration before the same code, so nothing in the
+build changes. A declaration under `#if` in the header is listed and left.
 
 --owners lists every symbol of the range (default: all the writable data in
 the image) with the units whose objects refer to it, which is where the
@@ -1689,6 +1697,128 @@ def move_commons(prog, write):
     return 0
 
 
+HEADING = "/* Used by this file alone; defined in another (a common in commons.c). */"
+
+
+def include_end(lines):
+    """Index of the line after the unit's opening `#include` lines: where
+    declarations go so that everything below sees them."""
+    end = 0
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if s.startswith("#include"):
+            end = i + 1
+        elif s and not s.startswith(("#", "/*", "*", "//")):
+            break
+    return end
+
+
+def guarded(lines):
+    """The indexes of the header lines inside an `#if` other than the
+    include guard (`#ifndef X_H`)."""
+    out, stack = set(), []
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if re.match(r"#\s*if", s):
+            stack.append(not re.match(r"#\s*ifndef\s+\w+_H\b", s))
+        elif re.match(r"#\s*endif", s) and stack:
+            stack.pop()
+        elif any(stack):
+            out.add(i)
+    return out
+
+
+TAG_COMMENT = re.compile(r"^(/\*|//)\s*(ALIAS|PROTO|FAKE\(\w+\))\b")
+
+
+def _is_decl(line):
+    s = line.strip()
+    return bool(s) and not s.startswith(("/*", "//", "#", "*")) and not s.endswith("*/")
+
+
+def plan_decls(lines, moves):
+    """moves: {header line index: unit}. Returns (the header's lines without
+    the moved ones, {unit: [lines to add]}): each declaration goes with the
+    comment directly above its group (the declarations up to a blank line or
+    comment) when the whole group leaves; a group spread over several units
+    gives each of them the comment. A tag comment is copied with a line that
+    leaves its group."""
+    drop = set(moves)
+    blocks = collections.OrderedDict()
+    gone, seen = set(), set()
+    last = {}                          # unit: (group start, whether commented)
+    for i in sorted(moves):
+        k = i
+        while k > 0 and _is_decl(lines[k - 1]):
+            k -= 1
+        c = header_comment(lines, k)
+        text = []
+        goes = c < k and comment_goes(lines, k, drop)
+        # A tag comment (ALIAS, FAKE, PROTO: docs/tags.md) marks each line of
+        # its group, so a line that leaves takes a copy when others stay.
+        if goes or (c < k and TAG_COMMENT.match(lines[c].strip())):
+            if goes:
+                gone.update(range(c, k))
+            if (c, moves[i]) not in seen:
+                seen.add((c, moves[i]))
+                text = lines[c:k]
+        block = blocks.setdefault(moves[i], [])
+        prev = last.get(moves[i])
+        commented = (c, moves[i]) in seen
+        if block and prev and prev[0] != k and (prev[1] or commented):
+            block.append("")             # a commented group stands apart
+        last[moves[i]] = (k, commented)
+        block.extend(text + [lines[i]])
+    kept = [l for j, l in enumerate(lines) if j not in drop and j not in gone]
+    return kept, blocks
+
+
+def add_decls(path, block):
+    """Put block (declaration lines) after the unit's #include lines, under
+    HEADING (appended to the block already there)."""
+    block = [l.encode("utf-8").decode("latin-1") for l in block]
+    lines = read_text(path, encoding="latin-1").split("\n")
+    if HEADING in lines:
+        k = lines.index(HEADING) + 1
+        while k < len(lines) and lines[k].strip():
+            k += 1
+        new = lines[:k] + block + lines[k:]
+    else:
+        k = include_end(lines)
+        new = lines[:k] + ["", HEADING] + block + lines[k:]
+    write_text(path, "\n".join(new), encoding="latin-1")
+
+
+def move_decls(prog, write):
+    """Move each declaration that one unit alone uses from the program's
+    variables.h into that unit (--decls)."""
+    import decls
+    path = os.path.join(REPO, VARIABLES[prog])
+    lines, hdecls = header_decls(path)
+    skip = guarded(lines)
+    moves = {}
+    for kind in ("extern", "common"):
+        for name, users in decls.classify(prog).get((kind, "one unit"), []):
+            if name not in hdecls:
+                print(f"{name}: not a one-line declaration, left", file=sys.stderr)
+                continue
+            i, _ = hdecls[name]
+            if i in skip:
+                print(f"{name}: under #if in the header, left", file=sys.stderr)
+                continue
+            moves[i] = os.path.basename(users[0])[:-2]
+    kept, blocks = plan_decls(lines, moves)
+    for unit, block in blocks.items():
+        if write:
+            add_decls(os.path.join(REPO, SRC[prog], unit + ".c"), block)
+        else:
+            print("\n".join([f"// {SRC[prog]}/{unit}.c"] + block + [""]))
+    if write:
+        write_text(path, "\n".join(kept))
+        print(f"{len(moves)} declaration(s) moved into {len(blocks)} unit(s)", file=sys.stderr)
+    return 0
+
+
 # ------------------------------------------------------------------ main
 
 def resolve(prog, token):
@@ -1725,6 +1855,10 @@ def main(argv=None):
     ap.add_argument("--commons", action="store_true",
                     help="move the commons that one unit alone uses from variables.h into "
                          "that unit (with --write; without, print them)")
+    ap.add_argument("--decls", action="store_true",
+                    help="move every declaration that one unit alone uses (extern or common) "
+                         "from variables.h into that unit, after its #include lines (with "
+                         "--write; without, print them)")
     ap.add_argument("--strings", action="store_true",
                     help="read-only data: write the strings of the range as literals where "
                          "the unit's C names them, and make the range the unit's .rodata")
@@ -1755,6 +1889,8 @@ def main(argv=None):
     prog = args.program
     if args.commons:
         return move_commons(prog, args.write)
+    if args.decls:
+        return move_decls(prog, args.write)
     if args.owners:
         a = [resolve(prog, x) for x in args.args[-2:]] if len(args.args) >= 2 else [None, None]
         return owners(prog, a[0], a[1])

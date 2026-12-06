@@ -573,3 +573,48 @@ class MixedStringsTest(unittest.TestCase):
         out, bad = datac.string_objects(img, by_addr, LOAD, LOAD + len(data))
         self.assertIsNone(out)
         self.assertTrue(bad)
+
+
+class MoveDeclsTest(unittest.TestCase):
+    HEADER = ["#ifndef V_H", "#define V_H", "",
+              "/* Shared state. */", "extern int a;", "extern int b;", "",
+              "/* The loader's pair. */", "extern int c;", "extern int d;",
+              "extern int e; /* trailing */",
+              "#ifdef REGION_X", "extern int f;", "#endif", "", "#endif /* V_H */"]
+
+    def test_guarded_lines(self):
+        self.assertEqual(datac.guarded(self.HEADER), {12})
+
+    def test_a_group_comment_goes_when_the_whole_group_leaves(self):
+        # c and d (the commented group, with e) leave, to two units; a stays
+        kept, blocks = datac.plan_decls(self.HEADER, {8: "u1", 9: "u2", 10: "u1", 5: "u3"})
+        self.assertEqual(blocks["u1"], ["/* The loader's pair. */", "extern int c;",
+                                        "extern int e; /* trailing */"])
+        self.assertEqual(blocks["u2"], ["/* The loader's pair. */", "extern int d;"])
+        self.assertEqual(blocks["u3"], ["extern int b;"])      # a stays: so does its comment
+        self.assertIn("/* Shared state. */", kept)
+        self.assertNotIn("/* The loader's pair. */", kept)
+        self.assertNotIn("extern int c;", kept)
+
+    def test_the_comment_stays_with_a_declaration_that_stays(self):
+        kept, blocks = datac.plan_decls(self.HEADER, {8: "u1"})
+        self.assertEqual(blocks["u1"], ["extern int c;"])
+        self.assertIn("/* The loader's pair. */", kept)
+
+    def test_a_commented_group_stands_apart(self):
+        kept, blocks = datac.plan_decls(self.HEADER, {5: "u", 8: "u", 9: "u", 10: "u"})
+        self.assertEqual(blocks["u"], ["extern int b;", "", "/* The loader's pair. */",
+                                       "extern int c;", "extern int d;",
+                                       "extern int e; /* trailing */"])
+
+    def test_a_tag_comment_is_copied(self):
+        lines = ["/* ALIAS: fields under their own names */", "extern int f1[];", "extern int f2[];"]
+        kept, blocks = datac.plan_decls(lines, {2: "u"})
+        self.assertEqual(blocks["u"], lines[:1] + ["extern int f2[];"])
+        self.assertEqual(kept, lines[:2])
+
+    def test_after_the_include_lines(self):
+        src = ["/* unit */", '#include "common.h"', '#include "v.h"', "", "#define N 3",
+               "int x = 0;", '#include "late.h"']
+        self.assertEqual(datac.include_end(src), 3)
+        self.assertEqual(datac.include_end(["int x;"]), 0)

@@ -13,12 +13,19 @@ include/<program>/, as stagecoach.toml says) is put in one of four classes:
   several    used by more than one file: stays in a header, ideally one per
              subsystem;
   unused     declared and used nowhere;
-  absolute   not a symbol the program's ELF places in a section: another
-             program's memory, the BIOS area, an address inside an object,
-             or a small common the linker script defines at retail's address.
-             Moving the data does not touch these; typing the objects does.
+  absolute   used, but not a symbol any release's ELF places in a section:
+             another program's memory, the BIOS area, an address inside an
+             object, or a small common the linker script defines at retail's
+             address. Moving the data does not touch these; typing the
+             objects does.
 
-Comments are ignored when counting uses. Reads the linked ELFs (run make).
+A declaration only some releases build (under `#if`) is placed if any
+release's ELF places it. Only top-level declarations count: the members of a
+struct written in the header are not declarations of their own, and neither
+is a struct or union definition with no declarator.
+
+Comments are ignored when counting uses. Reads the linked ELFs of every
+release that is built (run make, or tools/allregions.sh).
 This measures the header half of moving the data into C (README roadmap).
 """
 import argparse
@@ -38,17 +45,22 @@ CROSS = "mipsel-linux-gnu-"
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 
 
-def placed_symbols(prog, region=P.reference):
-    """The names the program's ELF places in a section (not absolute)."""
-    elf = os.path.join(REPO, "build", region, f"{prog}.elf")
-    if not os.path.exists(elf):
-        sys.exit(f"no {os.path.relpath(elf, REPO)}: run make first")
+def placed_symbols(prog, regions=None):
+    """The names the program's ELF places in a section (not absolute), in
+    the reference release's ELF and every other release's that is built."""
+    regions = regions or [P.reference] + [r for r in P.releases if r != P.reference]
+    elfs = [os.path.join(REPO, "build", r, f"{prog}.elf") for r in regions]
+    if not os.path.exists(elfs[0]):
+        sys.exit(f"no {os.path.relpath(elfs[0], REPO)}: run make first")
     out = set()
-    r = subprocess.run([CROSS + "readelf", "-sW", elf], capture_output=True, text=True)
-    for line in r.stdout.splitlines():
-        c = line.split()
-        if len(c) >= 8 and c[6].isdigit():
-            out.add(c[7])
+    for elf in elfs:
+        if not os.path.exists(elf):
+            continue
+        r = subprocess.run([CROSS + "readelf", "-sW", elf], capture_output=True, text=True)
+        for line in r.stdout.splitlines():
+            c = line.split()
+            if len(c) >= 8 and c[6].isdigit():
+                out.add(c[7])
     return out
 
 
@@ -57,12 +69,35 @@ DECL = re.compile(r"(\w+)\s*(?:\[[^\]]*\])*\s*;")
 CLASSES = ("one unit", "several", "unused", "absolute")
 
 
-def declarations(path):
-    """[(name, 'extern' | 'common', line)] for the top-level declarations."""
-    out = []
-    for line in open(path):
+BODY = re.compile(r"\{[^{}]*\}")
+NO_DECLARATOR = re.compile(r"\}\s*;$")
+
+
+def statements(text):
+    """The top-level statements of a header (comments and preprocessor
+    lines left out), each on one line, with struct bodies emptied (`{}`)."""
+    out, cur, depth = [], [], 0
+    for line in COMMENT.sub(" ", text).splitlines():
         s = line.strip()
-        if not s.endswith(";") or s.startswith(("#", "//", "/*", "*", "typedef", "struct", "}")):
+        if not s or (depth == 0 and not cur and s.startswith("#")):
+            continue
+        cur.append(s)
+        depth += s.count("{") - s.count("}")
+        if depth == 0 and s.endswith(";"):
+            st = " ".join(cur)
+            while BODY.search(st):         # innermost first
+                st = BODY.sub("@", st)
+            st = st.replace("@", "{}")
+            out.append(re.sub(r"\s+", " ", st).strip())
+            cur = []
+    return out
+
+
+def declarations(path):
+    """[(name, 'extern' | 'common', statement)] for the top-level declarations."""
+    out = []
+    for s in statements(open(path).read()):
+        if s.startswith("typedef") or NO_DECLARATOR.search(s):
             continue
         m = DECL.search(s)
         if m:
@@ -70,18 +105,63 @@ def declarations(path):
     return out
 
 
+def uses(text):
+    """The parts of a C file (comments removed) that use a name rather than
+    declare or define it: function bodies (and their signatures), the
+    initialisers of top-level definitions, and preprocessor lines (a macro
+    may reach it). The declarators of top-level statements, `extern` lines
+    and a macro call that defines a name (`ALIAS_AT(name, base, 4);`) are
+    left out, so a file that only defines an object (a commons.c) does not
+    count as one of its users. Each branch of an `#if` starts at the brace
+    depth the `#if` had (a function's two signatures under `#if`/`#else`)."""
+    out, cur, depth, body, stack = [], [], 0, False, []
+    text = re.sub(r"\\\n", " ", text)    # a macro's continuation lines
+    text = re.sub(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'', '""', text)
+    for line in text.splitlines():
+        pp = re.match(r"\s*#\s*(\w+)", line)
+        if pp:
+            out.append(line)
+            d = pp.group(1)
+            if d.startswith("if"):
+                stack.append((depth, body))
+            elif d in ("elif", "else") and stack:
+                depth, body = stack[-1]
+            elif d == "endif" and stack:
+                stack.pop()
+            continue
+        for ch in line + "\n":
+            if depth == 0 and ch == "{" and not body:
+                if "".join(cur).rstrip().endswith(")"):
+                    body = True          # a function definition
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            cur.append(ch)
+            if depth == 0 and (ch == ";" or (ch == "}" and body)):
+                st = "".join(cur)
+                if body:
+                    out.append(st)
+                else:
+                    eq = re.search(r"(?<![=!<>])=(?!=)", st)
+                    if eq:
+                        out.append(st[eq.end():])
+                cur, body = [], False
+    return "\n".join(out + cur)
+
+
 def classify(prog):
     """{(kind, class): [(name, units)]} for one program's header."""
     header, src = HEADERS[prog]
     defined = placed_symbols(prog)
-    texts = {os.path.relpath(f, REPO): COMMENT.sub(" ", open(f).read())
+    texts = {os.path.relpath(f, REPO): uses(COMMENT.sub(" ", open(f).read()))
              for f in sorted(glob.glob(os.path.join(REPO, src, "*.c")))}
     out = collections.defaultdict(list)
     for name, kind, _ in declarations(os.path.join(REPO, header)):
         pat = re.compile(r"\b%s\b" % re.escape(name))
         users = [f for f, t in texts.items() if pat.search(t)]
-        cls = ("absolute" if name not in defined else
-               "unused" if not users else "one unit" if len(users) == 1 else "several")
+        cls = ("unused" if not users else "absolute" if name not in defined else
+               "one unit" if len(users) == 1 else "several")
         out[(kind, cls)].append((name, users))
     return out
 

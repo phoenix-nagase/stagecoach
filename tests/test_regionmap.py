@@ -67,6 +67,30 @@ class OwnLabelsTest(unittest.TestCase):
                                               0x80010000, set()), [])
 
 
+class CDataRangesTest(unittest.TestCase):
+    def test_the_last_data_piece_ends_where_the_cleared_data_starts(self):
+        """With no raw piece after it, a C file's last .sdata piece runs to
+        the offset the cleared pieces start at, not to the segment's end."""
+        yaml = ("      - [0x100, .data, unit]\n"
+                "      - {start: 0x180, type: .sdata, name: unit, linker_section_order: .data}\n"
+                "      - {start: 0x184, type: sbss, vram: 0x80010188, name: sbss_crt0}\n"
+                "      - {start: 0x184, type: .sbss, vram: 0x80010190, name: unit}\n"
+                "      - {start: 0x184, type: .bss, vram: 0x800101A0, name: unit}\n"
+                "  - [0x800]\n")
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "config", "usa"))
+            with open(os.path.join(d, "config", "usa", "dat00.yaml"), "w") as f:
+                f.write(yaml)
+            repo = regionmap.REPO
+            regionmap.REPO = d
+            try:
+                got = regionmap.c_data_ranges("dat00", "usa", 0x80010000, here=True)
+            finally:
+                regionmap.REPO = repo
+        self.assertEqual(got, [(0x80010100, 0x80010180, False), (0x80010180, 0x80010184, False),
+                               (0x80010190, 0x800101A0, True)])
+
+
 class AbsoluteFuncsTest(unittest.TestCase):
     def test_usa_undefined_funcs_reach_the_linker_unless_named_here(self):
         """A jal in data inside the code (a "Ps" stamp) targets a fixed address

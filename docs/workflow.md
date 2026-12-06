@@ -778,6 +778,15 @@ git commit                                        # one unit per commit
    moves every common (`int x;`) that a single unit uses from `variables.h`
    into that unit, unchanged, for all units at once. Nothing in the build
    changes; `tools/allregions.sh --no-map` confirms it.
+7. **One-unit declarations**: `tools/datac.py -p <program> --decls --write`
+   does the same for every declaration, `extern` or common, that a single
+   unit uses: once the commons are defined in `commons.c` (or an object in
+   another unit's C), the file that defines an object is not one of its
+   users (`tools/decls.py`), and the `extern` moves after the user's
+   `#include` lines, with the comment above it. A tag comment (`ALIAS`)
+   over a group goes with each line that leaves it, so end such a group
+   with a blank line first. A declaration under `#if` in the header is
+   left for a hand move.
 
 `tools/decls.py` and the data line of `tools/datacheck.sh` show the move:
 a unit's `one unit` externs drop by the objects defined, and its bytes move
@@ -1223,8 +1232,16 @@ Traps:
   another release's linker.
 - maspsx treats an indexed access of a small `.sbss` static
   (`sym($reg)` with a register other than `$gp`) as a `$gp` access and adds
-  a `nop` retail does not have; such a unit's `.sbss` stays a raw piece of
-  labels for its commons (dat00 `keycfg`).
+  a load-delay `nop` before it that retail does not have (ASPSX expands it
+  through `$at`, which needs none). Reach the static under a second
+  assembler name that maspsx does not know as small, with an `ALIAS` tag:
+  `__asm__(".set x_at, x");` and `extern T x_at[];` for the indexed accesses
+  (dat00 `keycfg_axes_saved`).
+- The cleared data of a program can start on a multiple of 8 past the end
+  of its initialised data (dat00): `tools/ldalign.py --start` aligns it, and
+  the zero word between is the image's padding (`tools/padimage.py`), no
+  object's. In the boot module and dat01 crt0's raw `.sbss` piece holds that
+  word instead.
 - A second name for a later byte of a static (`x + 2`) can change what CSE
   shares and so the frame; keep it as an `ALIAS` asm label when it does.
 - A colour or other word that reads as an address inside the cleared data
@@ -1245,11 +1262,12 @@ Traps:
   and a `-G0` unit cannot define a `.sbss` static. The reports count them as
   matched, as they count the routines. The padding word before `.sbss` is
   in crt0's piece.
-- **Statics maspsx cannot address.** dat00's `keycfg` indexes a small
-  static, which maspsx takes for a `$gp` access with a `nop` retail has not
-  ("Traps" below), so its `.sbss` stays a raw piece of labels; so do eight
-  bytes in dat00's `.sbss` between `cd_queue`'s and `title_screens`'s runs
-  that nothing reaches, an object's or a hole nothing tells which.
+- **Bytes no object can be shown to own.** Eight bytes in dat00's `.sbss`
+  between `cd_queue`'s and `title_screens`'s runs and a zero word in its
+  `.sdata` between `62720`'s and `6991C`'s literals: nothing reaches them,
+  and no alignment rule says which object's they are, so they stay named
+  raw pieces with the reason in the yaml (`sbss_cd_queue_end`,
+  `sdata_62720_end`).
 - The commons were a raw piece too until each program got a `commons.c`
   ("Cleared data", step 6): GNU ld orders the commons of an object by its
   symbol hash, so no script repeats the original linker's order, but a
