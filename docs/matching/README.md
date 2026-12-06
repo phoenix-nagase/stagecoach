@@ -146,6 +146,7 @@ runs; most alias problems are a record that should be a struct.
 | A constant kept in a saved register | [global-alloc.md#constants](global-alloc.md#constants), [loop.md#hoisted-literals](loop.md#hoisted-literals) |
 | A test reads the other of two equal registers | [cse.md#class-head](cse.md#class-head) |
 | A list walk reads `p->next` through the copy (`lw v1,4(a0)` for `lw v1,4(v1)`) | [cse.md#class-head](cse.md#class-head) |
+| An address computed into the base pointer's register where retail computes it into the cursor's and copies; the copy and a derived address in the other order | [cse.md#base-and-cursor](cse.md#base-and-cursor) |
 | A stack argument stored before the jal where retail has it in the delay slot | [frontend.md#call-args](frontend.md#call-args) |
 | Address kept in an `s` register where retail recomputes it (or the reverse) | [cse.md#same-symbol-twice](cse.md#same-symbol-twice), [cse.md#recompute-address](cse.md#recompute-address), [cse.md#extended-block](cse.md#extended-block) |
 | `la sym+K` and offsets from it, or full `lui/addiu` pairs | [cse.md#extended-block](cse.md#extended-block), [cse.md#related-values](cse.md#related-values) |

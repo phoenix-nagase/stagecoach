@@ -9,13 +9,11 @@ idea.
 
 ## <a id="cse"></a>cse
 
-- **A copy and an address computation in the other order before a loop.**
-  `boot_init_prims` (Europe and Japan, 2 words): sched1's tie-break keeps
-  source order, but writing the copy first makes its longer-lived variable
-  the head of cse's equivalence class, and cse2 then rewrites the later
-  computation through it, so the copy and the computation cannot both come
-  out as retail has them (18 or 31 words off). Draft and attempts in
-  `drafts/eur/boot_init_prims.main.c`.
+- (`boot_init_prims` is solved in all six releases: the base pointer is
+  written first and the cursor copied from it, and the cursor has to be the
+  later-used of the two, see [cse.md](cse.md#base-and-cursor). What gave the
+  cursor its later use in the original is not known: the C has a dead
+  `sp = 0;` at the end of the loop body.)
 - (`setIntr` is solved: its environment is one struct variable, see
   [cse.md](cse.md#related-values).)
 
