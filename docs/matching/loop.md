@@ -363,8 +363,9 @@ or reduced, and its references count at depth 1 for the allocators. A `while
 duplicated.
 
 **Change it.**
-- `top: ... if (i < n) goto top;` with `int i = 0` declared first in the block
-  keeps a load at a fixed offset unreduced (`menu_update`).
+- A load at a fixed offset that is not reduced does not by itself mean a
+  goto loop: see the indexed `do`-`while` below (`menu_update`, once written
+  `top: ... if (i < n) goto top;`).
 - Signs of a goto-closed outer loop around real inner loops: the inner loops'
   constants stay in the inner preheaders, an `addiu v0,s7,8; slt v0,s1,v0`
   end test is recomputed in every pass (`if ((int)p5 < (int)(base + 2)) goto
