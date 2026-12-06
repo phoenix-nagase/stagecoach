@@ -22,6 +22,12 @@ the series can start from it. Details and evidence are in the documents named.
   their own repository when the second game starts and shows which parts
   are general, not before. Check a reference project's licence before
   reading it into drafts (sotn-decomp's AGPL-3.0 means read, never copy).
+- Describe the game once, in `stagecoach.toml` (README, "Starting a new
+  game"), and have every tool read it through `project.py`; give a tool a
+  game-specific step as a hook in the game repository, not a table in the
+  tool. Ace Combat 2's tools grew a copy of the program list, load addresses
+  and release names each, and the copies drifted: one tool's code ranges ran
+  on to `$gp` and took in the data that another's stopped short of.
 
 ## Layout
 

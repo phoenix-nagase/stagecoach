@@ -6,8 +6,9 @@ with GCC 2.7.2 and Sony's ASPSX assembler.
 Stagecoach is developed alongside the
 [Ace Combat 2 decompilation](https://github.com/phoenix-nagase/bellissima),
 where it is the `tools/` submodule. The method and the compiler reference
-apply to any game built with the same toolchain; some tables (program names,
-load addresses, the `ACE2.DAT` archive) are still specific to Ace Combat 2.
+apply to any game built with the same toolchain; what the tools know of one
+game (its programs, addresses, releases and disc) is in the game repository's
+`stagecoach.toml` ([Starting a new game](#starting-a-new-game)).
 
 The tools and documentation were written with Anthropic's Claude models
 under human direction.
@@ -25,9 +26,60 @@ bash tools/get_toolchain.sh   # GCC 2.7.2 from source, maspsx, decomp-permuter
 Building the compiler needs `clang` on macOS or Docker on Linux; the build
 needs GNU binutils for `mipsel-linux-gnu`. The game repository provides a
 `.venv/` with splat, spimdisasm and rabbitizer, a splat-based `Makefile`,
-`config/<region>/` (splat configuration, symbol files, `gp.ld`), and
-`src/` and `include/` per program. `asm/`, `build/` and `disc/` are
-generated locally.
+`config/<region>/` (splat configuration, symbol files, `gp.ld`), `src/` and
+`include/` per program, and `stagecoach.toml`. `asm/`, `build/` and `disc/`
+are generated locally. The tools need Python 3.11 or later (`tomllib`); run
+through their shebang, they start again under the repository's `.venv`.
+
+## Starting a new game
+
+Every tool reads the game through `project.py`, from `stagecoach.toml` at
+the game repository's root (the directory above `tools/`; the environment
+variable `STAGECOACH_PROJECT` names another file). `tools/project.py show`
+prints what the tools read. Addresses are the reference release's; a range is
+`[start, end]`, end exclusive.
+
+| Key | What it holds |
+|---|---|
+| `[game] name` | the game's name, in reports |
+| `[game] reference` | the release the C is written for (default: the first `[[releases]]`) |
+| `[game] shared_headers` | headers under `include/` that every program's units include |
+| `[game] default_program` | the program a tool's `-p` means when not given (default: the boot program) |
+| `[game] include` | the include root (default `include`) |
+| `[disc] volume_id` | the volume id `extract.py` expects, so a wrong disc is refused |
+| `[disc] files` | files copied out of the disc besides `SYSTEM.CNF` and the boot file |
+| `[disc] extract_hook` | the game's hook for programs packed inside its files (below) |
+| `[programs.<name>]` | one per linked program, the boot executable first |
+| `load`, `gp`, `end` | where its image loads, its `$gp`, the end of its address space with bss |
+| `text` | `[start, end]` of its code; what precedes it is read-only data |
+| `sources`, `include` | its C units and its own headers (default `src/` and `include/` for the boot program, `src/<name>/` and `include/<name>/` for the others) |
+| `symbols` | its splat symbol file in `config/<release>/` (default `symbol_addrs.txt`, `symbol_addrs.<name>.txt`); the other splat files share its suffix |
+| `sdata_g` | the `-G` most of its units are built with |
+| `doc`, `description`, `category` | its document, its row in README.md's Status table (`progress.py --readme`), its category in an objdiff report |
+| `[[releases]]` | one per release, in build order |
+| `tag`, `boot` | its short name (`config/<tag>/`, `disc/<tag>/`) and the boot file `SYSTEM.CNF` names |
+| `date` | the volume's creation date, `YYYYMMDD`, for a release that keeps another's boot file name |
+| `version` | the version name a progress tracker shows (default: the boot file) |
+| `macros`, `pieces` | C macros its build defines besides `REGION_<TAG>`; the pieces that need a regional variant (`progress.py`) |
+
+The conventions the file does not state: a program's image is
+`disc/<release>/<name>.text` and its link `build/<release>/<name>.elf`, its
+splat configuration `config/<release>/<name>.yaml` and linker script
+`<name>.ld`; the boot program's `$gp` in another release is in
+`config/<release>/gp.ld`, the others' in their yaml's `gp_value`.
+
+Hooks are Python files in the game repository that the project file names;
+`project.load().hook(key)` imports one. There is one:
+
+- `extract_hook`: `extract(region_dir)`, called by `extract.py` after it has
+  copied the disc's files into `disc/<release>/`. It writes each program
+  that is packed inside a file as `<name>.text` (the image splat reads) and
+  `<name>.exe`, and returns `{name: {"size": ..., "sha1": ...}}` for the
+  manifest. Ace Combat 2's (`scripts/ace2dat.py` in Bellissima) reads the
+  programs out of `ACE2.DAT`.
+
+The tests read `tests/fixtures/stagecoach.toml`, so they run without a game
+checkout.
 
 ## Tools
 
@@ -36,7 +88,7 @@ file describes it in full.
 
 | Area | Tools |
 |---|---|
-| Build | `get_toolchain.sh` (compiler and assemblers), `extract.py` (programs from a disc image), `psxdisc.py`, `ace2dat.py`, `mkexe.py`, `psxexe.py`, `verify.py` (compare with retail), `ungpopt.py`, `bininc.py` (a binary object's bytes as a generated initialiser list) |
+| Build | `get_toolchain.sh` (compiler and assemblers), `extract.py` (programs from a disc image), `psxdisc.py`, `mkexe.py`, `psxexe.py`, `verify.py` (compare with retail), `ungpopt.py`, `bininc.py` (a binary object's bytes as a generated initialiser list) |
 | Comparing | `trycc.py` (compile one function and diff it against retail), `asmdiff.py`, `showfn.py`, `ccasm.sh` |
 | Compiler internals | `ccdump.py` (cc1's RTL dumps, read for a difference), `permute.py` (decomp-permuter with the unit's flags), `volsearch.py` |
 | Drafting | `autodraft.py` (m2c drafts that already match), `idioms.py`, `families.py`, `siblings.py`, `twins.py` (shared functions across programs), `funcsig.py`, `ghidra.py` |
@@ -44,6 +96,7 @@ file describes it in full.
 | Names and types | `rename.py`, `renameunit.py`, `structs.py` (raw offsets to struct fields, field renames by type), `dataref.py`, `decls.py` (where each declaration belongs) |
 | Data | `datac.py` (a unit's data as C definitions with initialisers, from the image), `datacheck.sh` (the checks after each unit) |
 | Releases | `regionmap.py` (another release's configuration from the reference one), `allregions.sh` (split and build every release) |
+| Project | `project.py` (the game's `stagecoach.toml`, read once for every tool) |
 | Progress | `progress.py` (`make progress`), `objdiff_report.py` (objdiff report format, for progress trackers), `tags.py` (compiler-steering forms and their lint), `stubs.py` (assembly stubs against the parked list), `checkdrafts.py` (drafts that no longer compile) |
 | Language models | `llmloop.py` (a model converts functions, with compiler feedback each round), `llmname.py` (names and struct fields from a model, by batch), `llmcost.py` (prices, keys and an optional spending ledger) |
 | Publishing | `audit.py` (a repository's tracked files hold no disassembly, game data, keys or private names; run before every push and in CI) |
@@ -65,12 +118,14 @@ file describes it in full.
 ## Tests
 
 ```sh
-python3 -m unittest discover -s tests -p "test_*.py"
+python3 -m unittest discover -s tests -p "test_*.py"   # Python 3.11 or later
 ```
 
-From a game repository, use `-s tools/tests`. No game data is needed; tests
-that need `clang` or the built compiler skip without it, and the check of the
-game's parked list skips where there is no `drafts/parked.txt`.
+From a game repository, use `-s tools/tests` (and `./.venv/bin/python`). No
+game data or project file is needed (the tests read
+`tests/fixtures/stagecoach.toml`); tests that need `clang` or the built
+compiler skip without it, and the check of the game's parked list skips where
+there is no `drafts/parked.txt`.
 
 ## Licence
 
