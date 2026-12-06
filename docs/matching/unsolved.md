@@ -79,7 +79,26 @@ For the 70DCC pointer constants (`pB8 = (int *)0x1F8003B8; ...`), assigning only
 
 These are in C but through a form the original probably did not have:
 - `hud_init_prims`: an empty `__asm__("");` after a call (what it stands
-  for and what was tried: [sched.md](sched.md#barrier)).
+  for, why the sibling `hud_init_radar` needs none and what was tried:
+  [sched.md](sched.md#barrier)). Open: a natural statement in the first block
+  whose insn depends on the call, is not raised and emits no instruction.
+- `flt_update`, 0x21 block: `register int v __asm__("$2")` and a `volatile`
+  re-read. Found so far: (1) the re-read of `flt_stage_model_y_ofs` after
+  the vertex stores, and the `map_objs` load staying below them, come out
+  with no `volatile` when the global is read as an array element
+  ([alias.md](alias.md#array-of-one): an in-struct value is forgotten at any
+  store through a pointer); the 0x19 block then re-reads it inside its loop
+  where retail keeps the first value, so that block would hold it in a local,
+  and `flt_main` stores to it twice. Not applied: it changes the global's
+  type for both units. (2) `v` has to be unraised (set twice) and still
+  local-alloc's (one block, one death: retail gives it `v0` ahead of the byte
+  load's temporary). One function-scope `v` for the 0x21 and 0x19 blocks
+  gives retail's instruction order in both with no two-step set, but it is a
+  global pseudo: `a1`, and a `move` for the chained stores' short temporary.
+  A second set by the re-read (`v = G; ...; v = G;`) is two deaths, global
+  again. Twelve orders of the four statements before the stores leave the
+  2 words (the unraised `c = a + 8` fills the byte load's delay) or move the
+  byte load above the flag store.
 - `title_init_slots`: one dead store as `*(volatile int *)&D_800B8008 = ...`.
 - `hud_msg_post`, `acsel_frame`, `mnv_rise_turn`: an empty `do { } while (0);`
   after a store; `mnv_rise_turn` also matches with `-fno-schedule-insns` and no
