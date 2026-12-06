@@ -186,6 +186,13 @@ class Lint(unittest.TestCase):
         src = tags.Source("/* FAKE(section): in .data */\n" + attr)
         self.assertEqual([(s, k) for s, e, k, r in src.tags], [(1, "section")])
 
+    def test_cleared_section_attribute(self):
+        attr = 'char x[4] __attribute__((section(".sbss")));\n'
+        self.assertEqual(lint(attr), [(1, "link")])
+        self.assertEqual(lint("/* FAKE(link): the commons in the linker's order */\n" + attr), [])
+        src = tags.Source("/* FAKE(link): the commons in the linker's order */\n" + attr)
+        self.assertEqual([(s, k) for s, e, k, r in src.tags], [(1, "link")])
+
     def test_unprototyped_func_declarations(self):
         self.assertEqual(lint("extern int func_80012345();\n"), [(1, "proto")])
         self.assertEqual(lint("extern int func_80012345(); /* PROTO: callers pass 1 */\n"), [])

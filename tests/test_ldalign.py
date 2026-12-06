@@ -16,6 +16,7 @@ SCRIPT = """    .prog_bss (NOLOAD) : SUBALIGN(4)
         build/src/a.c.o(.bss);
         build/src/b.c.o(.bss);
         build/asm/data/tail.bss.s.o(.bss);
+        prog_BSS_END = .;
     }
 """
 
@@ -41,6 +42,13 @@ class Aligned(unittest.TestCase):
         out = ldalign.aligned(SCRIPT, 16, ".sbss")
         self.assertIn("        . = ALIGN(16);\n        build/src/a.c.o(.sbss);\n", out)
         self.assertNotIn("ALIGN(16);\n        build/src/a.c.o(.bss)", out)
+
+    def test_end_of_the_cleared_data(self):
+        self.assertNotIn("ALIGN(8);\n        prog_BSS_END", ldalign.aligned(SCRIPT))
+        once = ldalign.aligned(SCRIPT, end=True)
+        self.assertIn("        . = ALIGN(8);\n        prog_BSS_END = .;\n", once)
+        self.assertEqual(once.count(". = ALIGN(8);"), 3)
+        self.assertEqual(ldalign.aligned(once, end=True), once)
 
 
 class LoadedSection(unittest.TestCase):

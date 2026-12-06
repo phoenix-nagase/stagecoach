@@ -31,7 +31,11 @@ It also writes cc1's switch for `__attribute__((section(".data")))`,
 `.section .data,"aw",@progbits`, as `.data`, the same section: maspsx's
 small-data scan ends a `.sdata` run at `.data` but stops with an error at
 the long form, which follows a `.sdata` run when the object before it had
-short literals.
+short literals. A section attribute that names a cleared section
+(`.bss`, `.sbss`, on a definition built with -fno-common) gets the same long
+form, `@progbits` and all, which gas warns about and, for `.sbss`, obeys:
+those are written `.section .bss` and `.section .sbss`, as maspsx writes its
+own.
 
     tools/ungpopt.py in.s out.s
 
@@ -60,9 +64,15 @@ def include_rodata(lines, i):
 
 
 def plain_data_switch(lines):
-    """`.section .data,"aw",@progbits` written as `.data` (see above)."""
-    return ["\t.data\n" if re.match(r'\s*\.section\s+\.data,"aw",@progbits\s*$', l) else l
-            for l in lines]
+    """`.section .data,"aw",@progbits` written as `.data`, and the cleared
+    sections' long forms as `.section .bss`, `.section .sbss` (see above)."""
+    out = []
+    for l in lines:
+        m = re.match(r'\s*\.section\s+\.(data|bss|sbss),"aw",@progbits\s*$', l)
+        if m:
+            l = "\t.data\n" if m.group(1) == "data" else "\t.section .%s\n" % m.group(1)
+        out.append(l)
+    return out
 
 
 def main():
