@@ -642,7 +642,7 @@ def rehome(program):
         for name in expected_stubs(unit):
             if name in present:
                 continue
-            stub = f'INCLUDE_ASM("asm/usa/{PROGRAM}/nonmatchings/{unit}", {name});\n'
+            stub = f'INCLUDE_ASM("asm/{REF}/{PROGRAM}/nonmatchings/{unit}", {name});\n'
             texts[unit] = insert_in_order(texts[unit], stub,
                                           address_of(name, named) or 0, named)
             added += 1

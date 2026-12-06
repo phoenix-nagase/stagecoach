@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Find each function's twin in another program, and the address map it implies.
 
-The boot module and the two programs in ACE2.DAT were linked from the same SDK
-release, so much of the code occurs in more than one of them, differing only in
-the addresses it was linked against. Comparing instructions with relocated
-fields masked finds those twins; pairing the masked fields of matched
-instructions then says which address in one program is which in the other, so
-names and C carry over.
+A game's programs (stagecoach.toml: the boot module and those it loads) are
+often linked from the same SDK release, so much of the code occurs in more
+than one of them, differing only in the addresses it was linked against.
+Comparing instructions with relocated fields masked finds those twins;
+pairing the masked fields of matched instructions then says which address in
+one program is which in the other, so names and C carry over.
 
 Fields masked: `jal`/`j` targets outside the function, `lui` + `%lo` pairs and
 `$gp` offsets whose address falls inside the program. Branches and jumps

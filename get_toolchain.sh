@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the period GCC that Ace Combat 2 was compiled with, from source.
+# Build the period GCC (2.7.2 with the PlayStation patches) from source.
 #
 # Why 2.7.2: Namco shipped AC2 with Psy-Q whose libapi carries RCS stamps from
 # December 1996, and 282 of 340 epilogue delay slots in the retail executable
