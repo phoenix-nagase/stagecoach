@@ -53,6 +53,13 @@ the literal, the header lines go, and the range becomes the unit's `.rodata`
 in the yaml (joined to the piece the unit already has, such as a jump table
 after the strings). The compiler emits a literal when the first function
 that uses it is compiled, so the build tells whether the order is retail's.
+The other releases are compared as for data: a string one of them changes
+is written with the region macro that fits, `USA_FRA_GER("TARGET AIR ", ...)`.
+With --section .sdata the range is a -G8 unit's small data instead (literals
+of up to 8 bytes go there), cut from the raw `data` split; a variable among
+the strings is written by a run without --strings on its own range, which
+the yaml joins to the unit's piece, and its definition placed by hand
+between the functions whose literals it falls between.
 
 --commons moves each common (`int x;`, no extern) that a single unit uses
 from the program's variables.h into that unit, unchanged: the same `.comm`,
@@ -319,6 +326,42 @@ def unit_references(prog):
 
 # ------------------------------------------------------------------ values
 
+def region_choice(vals, fmt):
+    """(C text, problem or None) for one value that differs between releases:
+    vals is [(region, raw or None)], USA first; fmt writes one raw value.
+    The region macro that fits the pattern (include/common.h), or USA's value
+    with a REGION(data) comment when none does."""
+    v = dict(vals)
+    f = lambda r: fmt(v[r])
+    have = [r for r in REGIONS if v.get(r) is not None]
+
+    def same(group):
+        g = [v[r] for r in group if r in have]
+        return len(set(g)) <= 1
+
+    def split(*groups):
+        gs = [[r for r in g if r in have] for g in groups]
+        if not all(gs) or sum(map(len, gs)) != len(have):
+            return False
+        firsts = [v[g[0]] for g in gs]
+        return all(same(g) for g in groups) and len(set(firsts)) == len(firsts)
+
+    if split(["usa", "jpn", "jpn1"], ["eur", "fra", "ger"]):
+        return f"USA_EUR({f('usa')}, {f([r for r in ('eur', 'fra', 'ger') if r in have][0])})", None
+    if split(["usa", "eur", "fra", "ger"], ["jpn", "jpn1"]):
+        return f"USA_JPN({f('usa')}, {f([r for r in ('jpn1', 'jpn') if r in have][0])})", None
+    if split(["usa"], ["eur", "fra", "ger", "jpn", "jpn1"]):
+        return f"USA_EUR_JPN({f('usa')}, {f(have[1])})", None
+    if split(["usa", "eur", "jpn", "jpn1"], ["fra", "ger"]):
+        return f"USA_FRG({f('usa')}, {f([r for r in ('fra', 'ger') if r in have][0])})", None
+    if "fra" in have and "ger" in have and split(["usa", "eur", "jpn", "jpn1"], ["fra"], ["ger"]):
+        return f"USA_FRA_GER({f('usa')}, {f('fra')}, {f('ger')})", None
+    if "jpn" in have and "jpn1" in have and split(["usa", "eur", "fra", "ger"], ["jpn"], ["jpn1"]):
+        return f"USA_JPN_JPN1({f('usa')}, {f('jpn')}, {f('jpn1')})", None
+    others = ", ".join(f"{r} {f(r)}" for r in have[1:] if v[r] != v["usa"])
+    return f"{f('usa')} /* REGION(data): {others} */", f"no region macro fits ({others})"
+
+
 class Writer:
     """Formats initialisers. `images` is [(region, Image, map)] with USA first;
     map(usa address) is the address in that release (None when unknown)."""
@@ -454,30 +497,10 @@ class Writer:
         return self.regional(t, texts, addr + off)
 
     def regional(self, t, vals, where):
-        v = dict(vals)
-        f = lambda r: self.scalar(t, v[r])
-        have = [r for r in REGIONS if v.get(r) is not None]
-
-        def same(group):
-            g = [v[r] for r in group if r in have]
-            return len(set(g)) <= 1
-
-        def split(a, b):
-            ga, gb = [r for r in a if r in have], [r for r in b if r in have]
-            return ga and gb and same(a) and same(b) and v[ga[0]] != v[gb[0]] \
-                and set(ga + gb) == set(have)
-
-        if split(["usa", "jpn", "jpn1"], ["eur", "fra", "ger"]):
-            return f"USA_EUR({f('usa')}, {f([r for r in ('eur', 'fra', 'ger') if r in have][0])})"
-        if split(["usa", "eur", "fra", "ger"], ["jpn", "jpn1"]):
-            return f"USA_JPN({f('usa')}, {f([r for r in ('jpn1', 'jpn') if r in have][0])})"
-        if split(["usa"], ["eur", "fra", "ger", "jpn", "jpn1"]):
-            return f"USA_EUR_JPN({f('usa')}, {f(have[1])})"
-        if split(["usa", "eur", "jpn", "jpn1"], ["fra", "ger"]):
-            return f"USA_FRG({f('usa')}, {f([r for r in ('fra', 'ger') if r in have][0])})"
-        others = ", ".join(f"{r} {f(r)}" for r in have[1:] if v[r] != v["usa"])
-        self.problems.append(f"0x{where:08X}: no region macro fits ({others})")
-        return f"{f('usa')} /* REGION(data): {others} */"
+        text, problem = region_choice(vals, lambda raw: self.scalar(t, raw))
+        if problem:
+            self.problems.append(f"0x{where:08X}: {problem}")
+        return text
 
     # -- aggregates
 
@@ -635,18 +658,11 @@ def release_map(mp, by_addr, names):
     return amap
 
 
-def plan(prog, unit, start, end, section, regions=None):
-    """The definitions for start..end: (lines, names defined, problems)."""
+def release_images(prog, usa, by_addr, regions=None):
+    """[(region, Image, USA address -> the release's)] for USA and each other
+    release that is extracted, one per distinct image."""
     import regionmap
     import regions as regs
-    path = os.path.join(SRC[prog], unit + ".c")
-    # What the definitions can name is what the file declares above them.
-    text = read_text(os.path.join(REPO, path), encoding="latin-1").split("\n")
-    variables, typedefs, functions = clang_unit(path, head=insertion_line(text))
-    later = clang_unit(path)[2]
-    types = unit_types(path, variables, typedefs)
-    by_addr, by_name = elf_symbols(prog)
-    usa = regs.Build("usa", prog)
     images = [("usa", Image(usa.load, usa.image), lambda a: a)]
     seen = {bytes(usa.image): "usa"}
     for r in (regions if regions is not None else REGIONS[1:]):
@@ -662,6 +678,22 @@ def plan(prog, unit, start, end, section, regions=None):
         seen[bytes(b.image)] = r
         mp = regionmap.Mapping(r, prog)
         images.append((r, Image(b.load, b.image), release_map(mp, by_addr, own_names(r, prog))))
+    return images
+
+
+def plan(prog, unit, start, end, section, regions=None):
+    """The definitions for start..end: (lines, names defined, problems)."""
+    import regionmap
+    import regions as regs
+    path = os.path.join(SRC[prog], unit + ".c")
+    # What the definitions can name is what the file declares above them.
+    text = read_text(os.path.join(REPO, path), encoding="latin-1").split("\n")
+    variables, typedefs, functions = clang_unit(path, head=insertion_line(text))
+    later = clang_unit(path)[2]
+    types = unit_types(path, variables, typedefs)
+    by_addr, by_name = elf_symbols(prog)
+    usa = regs.Build("usa", prog)
+    images = release_images(prog, usa, by_addr, regions)
     w = Writer(types, images, by_addr, by_name, variables, functions, (usa.load, usa.end))
     w.later = later
     _, hdecls = header_decls(os.path.join(REPO, VARIABLES[prog]))
@@ -1192,17 +1224,68 @@ def write_rodata_yaml(path, unit, start, end, load):
     return f"no subsegment holds 0x{s_off:X}"
 
 
-def strings_to_literals(prog, unit, start, end, write):
+def strings_yaml(path, unit, start, end, load, section):
+    """Give a range of strings to the unit: its `.rodata`, or with section
+    ".sdata" its small data, cut from the raw `data` split and joined to
+    the unit's `.sdata` piece just before."""
+    if section == ".sdata":
+        return write_yaml(path, unit, start, end, section, load)
+    return write_rodata_yaml(path, unit, start, end, load)
+
+
+def release_string(image, addr):
+    """The NUL-terminated bytes at addr in a release's image, or None."""
+    if addr is None:
+        return None
+    o = addr - image.load
+    if o < 0 or o >= len(image.data):
+        return None
+    e = image.data.find(b"\0", o)
+    return None if e < 0 else bytes(image.data[o:e])
+
+
+def regional_literals(strings, images, by_name):
+    """[(name, literal)] with each string the releases change written with
+    the region macro that fits (`USA_FRA_GER("TARGET AIR ", ...)`), and the
+    problems: a release whose mapping finds no address keeps USA's text."""
+    out, problems = [], []
+    for name, lit in strings:
+        addr = by_name[name][0]
+        vals = []
+        for region, image, amap in images:
+            try:
+                there = amap(addr)
+            except (KeyError, TypeError):
+                there = None
+            vals.append((region, release_string(image, there)))
+        missing = [r for r, v in vals if v is None]
+        if missing:
+            problems.append(f"{name}: no address in {' '.join(missing)}; written as USA's")
+        distinct = {v for _, v in vals if v is not None}
+        if len(distinct) > 1:
+            lit, problem = region_choice(vals, c_literal)
+            if problem:
+                problems.append(f"{name}: {problem}")
+        out.append((name, lit))
+    return out, problems
+
+
+def strings_to_literals(prog, unit, start, end, write, section=".rodata"):
     """The strings of start..end, which the unit's C reaches by name, as
     literals where they are used; their header lines go, and the range
-    becomes the unit's `.rodata` in the yaml. The build must then agree:
-    literals come out in the order of the functions that first use them."""
+    becomes the unit's `.rodata` in the yaml (its `.sdata` with section
+    ".sdata": a -G8 unit's literals of at most 8 bytes). The build must then
+    agree: literals come out in the order of the functions that first use
+    them."""
     import regions as regs
-    by_addr, _ = elf_symbols(prog)
+    by_addr, by_name = elf_symbols(prog)
     usa = regs.Build("usa", prog)
     strings, bad = string_objects(Image(usa.load, usa.image), by_addr, start, end)
     if strings is None:
         sys.exit("\n".join(["not only strings; nothing written:"] + bad))
+    strings, problems = regional_literals(strings, release_images(prog, usa, by_addr), by_name)
+    for problem in problems:
+        print("check: " + problem)
     path = os.path.join(REPO, SRC[prog], unit + ".c")
     text, uses = literals_in(read_text(path, encoding="latin-1"), strings)
     status = 0
@@ -1217,8 +1300,8 @@ def strings_to_literals(prog, unit, start, end, write):
     if status:
         sys.exit("nothing written: every string must be used in this unit and no other")
     if write:
-        err = write_rodata_yaml(os.path.join(REPO, "config", "usa", f"{prog}.yaml"),
-                                unit, start, end, usa.load)
+        err = strings_yaml(os.path.join(REPO, "config", "usa", f"{prog}.yaml"),
+                           unit, start, end, usa.load, section)
         if err:
             sys.exit(err)
         write_text(path, text, encoding="latin-1")
@@ -1324,7 +1407,8 @@ def main(argv=None):
     if not os.path.exists(os.path.join(REPO, SRC[prog], unit + ".c")):
         sys.exit(f"no {SRC[prog]}/{unit}.c")
     if args.strings:
-        return strings_to_literals(prog, unit, start, end, args.write)
+        return strings_to_literals(prog, unit, start, end, args.write,
+                                   ".sdata" if args.section == ".sdata" else ".rodata")
     lines, defined, problems, pin_lines = plan(prog, unit, start, end, args.section,
                                                regions=[] if args.usa_only else None)
     if args.pins:

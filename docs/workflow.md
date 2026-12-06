@@ -228,7 +228,10 @@ and save file name are literals.
 mechanical part for a range that is only strings which that unit's C alone
 reaches by name: each name in the C becomes its literal, the header lines go,
 and the range becomes the unit's `.rodata` in the yaml, joined to a piece the
-unit already has (a jump table after the strings). Without `--write` it lists
+unit already has (a jump table after the strings). It compares the other
+releases as for data: a string that one of them translates becomes the
+region macro that fits (`USA_FRA_GER("TARGET AIR ", " CIBLE AIR ", "  ZIEL AIR ")`
+in dat00's `flt_draw`). Without `--write` it lists
 the strings with their uses, and it refuses a range that holds anything else
 or a string another file uses. The build then says whether the literals come
 out in retail's order.
@@ -258,10 +261,68 @@ assembly stubs, keeps that order by moving the literals to the top of the
 file's assembly; until it did, a literal used by a function after one with a
 switch came out after the table (dat01's `cd_queue.c`).
 
+The compiler writes no `#NO_APP` before a constant it outputs right after
+a top-level `__asm__`, so a constant of the first C function after an
+assembly stub follows the stub with nothing marking the end of the stub's
+text; `tools/ungpopt.py` takes the compiler's `.rdata` as that end (the
+stubs' own read-only data is `.section .rodata`). Until it did, the Japanese
+`hud_msg.c`, where the functions before `hud_update` are assembly, had
+`hud_update`'s constants after those functions' jump tables.
+
+Where a function is C in USA and assembly in another release, the constants
+its C writes as initialised locals are missing from that release's object:
+put `INCLUDE_RODATA` of them (splat writes each as its own file under the
+function's folder) above its `INCLUDE_REGION_ASM`, as for `death_update` in
+dat00's `ai_air.c`. `tools/ungpopt.py` hoists those lines with the literals,
+in source order, and the macro include they need ahead of them.
+
+A constant table that a function copies whole into a local, written while
+the table was still assembly as a struct copy from a named object (`Blk16 tb
+= hud_missile_hit_msgs;`), is a local array with an initialiser: `int tb[4]
+= { 13, 14, 17, 18 };` compiles to the same copy, and the constant lands in
+the unit's `.rodata` in the order of the functions that use it (dat00's
+`hud_msg.c`, `hud_draw.c`). Where the copy is inside a loop the array is
+declared in the loop's block; locals get their frame slots in the order
+blocks are reached, so locals declared at function scope that only a later
+block uses may have to move into that block to keep the frame
+(`hud_init_prims`'s `out`, `rot` and `flag`).
+
 A local array initialised from a string, `char name[21] = "..."`, compiles to
 a literal plus a block copy, `lwl`/`lwr` pairs and a final byte. The same
 copy from a named object is how to match it before the slice is the file's
 own, as with the frame-buffer rectangle in boot.c.
+
+The copy of an initialised local happens at its declaration. Where retail
+sets scalars first (`int ret = 0;` in a register before the copy), declare
+those first. Where the copy comes after other statements, open a block
+there for the array and for the locals declared after it, so that the
+frame keeps its order (dat00's `death_chain_blasts`,
+`ai_vertical_launch_step`). A table that three functions copy is one
+constant only if all three declare it with the same record type (dat00's
+zero `V16`); a 12-byte table copied into a 16-byte slot is `int a[3]`.
+
+A `-G8` unit's literals of up to 8 bytes are in its `.sdata`, among its
+initialised small variables, in source order: `--strings --section .sdata`
+writes them, cutting the raw `data` split as for `.data`. A variable among
+them is written by a run without `--strings` on its own range (the yaml
+joins the pieces) and its definition moved by hand between the functions
+whose literals it falls between (dat00's `pause_cursor`). A string with more
+room than its length and the 4-byte alignment give (`"Buy"` in 8 bytes) is a
+char array, `char str_buy[8] = "Buy";`, not a literal. Two equal literals
+in one unit's range mean two objects: the compiler would share them
+(dat00's `536B0.c`, whose second `""` is an array of its own, tagged). An
+initialised variable that no unit reaches through `$gp` (`game_state`,
+only ever read with `lui`) shows no owner; it goes to the unit whose
+`.sdata` it follows.
+
+A table's strings cannot be literals where the table is C for USA only
+(`REGION(data)`): the other releases' assembly data names them. Their
+range stays raw, and a unit's piece can only take the function literals
+before or after them (dat00's `title_screens`, `62720`, `menu_select`).
+The jump-table alignment above also bounds such a piece: a slice that
+cannot start at an offset 8-aligned from its tables is not one object
+(dat00's `536B0.c` strings at `0x80018F1C`; `menu_select.c` starts at the
+string its USA-only data reads).
 
 ## Unused locals
 
@@ -799,6 +860,14 @@ address:
   `libetc.c`'s data is placed at the end of `video_mode` by a `subsegment`
   line, not at the mapped stack-size word.
 
+- **A `jal` in data inside the code.** A library's "Ps" stamp disassembles
+  as a `jal` to a fixed address (`func_8001CD40` in dat00's libetc), which
+  USA's split leaves to `undefined_funcs_auto`. In France and Germany the
+  same address is in the read-only data, and once a C file owns that range
+  the split's label for it sits in assembly that is not linked: the link
+  fails on the name. `tools/regionmap.py` writes USA's `undefined_funcs_auto`
+  names into each release's `code_labels.<program>.txt` (the value is the
+  address in every release), unless the release's symbol file names them.
 - **A pin in bytes this release changes.** A name pinned in USA reaches
   another release only through the mapping, which follows bytes: the boot
   module's first title image (`boot_image0`) is at the same address
@@ -815,6 +884,16 @@ address:
   small data ends four bytes short of a multiple of 8; that word is the
   linker's alignment of `.sbss`, not an object: end the unit's range before
   it and leave it in the raw split.
+
+- **A release's own small data inside a mapped `.sdata` piece.** The
+  piece after a converted one starts where USA's next symbol maps to, which
+  is wrong when the release has an object USA lacks just before it: the
+  Japanese `hud_msg.c`'s kanji `RECT`, the `""` that French, German and
+  Japanese title captions point to. `subsegment` lines in
+  `config/<release>/regionmap.txt` move the start to that object. The same
+  keeps strings raw that only a release's assembly function names (the
+  Japanese `title_save_prompt`'s `"NO@@:"` and `"Button"`), after the
+  literals its C emits.
 
 ### What stays
 

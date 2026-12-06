@@ -36,6 +36,23 @@ import re
 import sys
 
 
+def compiler_rdata(s):
+    """The compiler's own switch to read-only data. It writes `#NO_APP` only
+    before the next instruction, so a constant it outputs right after a
+    top-level __asm__ (a local array's initialiser in the function after an
+    assembly stub) follows the stub with no `#NO_APP` between. The stubs'
+    own read-only data is `.section .rodata`, never `.rdata`."""
+    return re.match(r"\.rdata\b", s) is not None
+
+
+def include_rodata(lines, i):
+    """Whether lines[i] starts the text of an INCLUDE_RODATA (include_asm.h):
+    `.section .rodata`, `.include "..."`, `.section .text`."""
+    three = [x.strip() for x in lines[i:i + 3]]
+    return len(three) == 3 and re.match(r"\.section\s+\.rodata$", three[0]) is not None \
+        and three[1].startswith(".include") and re.match(r"\.section\s+\.text$", three[2]) is not None
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit("usage: ungpopt.py in.s out.s")
@@ -78,9 +95,10 @@ def main():
         if s == "#APP":
             in_app = True
             continue
-        if s == "#NO_APP":
+        if s == "#NO_APP" or (in_app and compiler_rdata(s)):
             in_app = False
-            continue
+            if s == "#NO_APP":
+                continue
         if in_app:
             continue
         m = re.match(r"\.(text|data|rdata|sdata|bss|sbss)\b", s)
@@ -104,6 +122,9 @@ def main():
     # The main stream's own read-only data (literals, constants), which the
     # compiler wrote ahead of every deferred body and so ahead of every jump
     # table: it goes to the top, in order.
+    # INCLUDE_RODATA's three lines in an #APP block (a constant that a
+    # function still in assembly uses) are main-stream read-only data too,
+    # and go with it in order.
     hoisted, keep, in_app, in_rdata = [], [True] * len(main_part), False, False
     for i, l in enumerate(main_part):
         s = l.strip()
@@ -111,7 +132,14 @@ def main():
             in_app, in_rdata = True, False
         elif s == "#NO_APP":
             in_app = False
-        elif not in_app:
+        if in_app and compiler_rdata(s):
+            in_app = False
+        if in_app and include_rodata(main_part, i) and i not in insert_at:
+            for k in range(i, i + 3):
+                hoisted.append(main_part[k])
+                keep[k] = False
+            continue
+        if not in_app and s not in ("#APP", "#NO_APP"):
             if re.match(r"\.rdata\b", s):
                 in_rdata = True
             elif re.match(r"\.(text|data|sdata|bss|sbss|section)\b", s):
@@ -120,6 +148,14 @@ def main():
                 hoisted.append(l)
                 keep[i] = False
 
+    if any(include_rodata(main_part, i) and not keep[i] for i in range(len(main_part))):
+        # The included assembly uses the macros of include_asm.h's first
+        # block (`.include "include/macro.inc"`): they go first.
+        for i, l in enumerate(main_part):
+            if keep[i] and re.match(r'\s*\.include\s+"include/[^"]*\.inc"', l):
+                hoisted.insert(0, l)
+                keep[i] = False
+                break
     out = []
     for i, l in enumerate(main_part):
         if keep[i]:
