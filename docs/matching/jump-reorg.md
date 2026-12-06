@@ -284,9 +284,18 @@ same (a `goto` shares all of it and comes out smaller).
   the copies merge but registers swap, count the references the copies add:
   a variable set in each copied tail (`arg = 0` in a `NEXT_STATE` macro,
   `return s2`) can rise above a neighbour in global-alloc (`save_menu_run`,
-  `ai_run_op`, both kept as gotos); two variables left at equal priority
+  kept as gotos; in `ai_run_op` each copy written as `if (s2 != 0) { ... }
+  break;`, to the function's one `return s2;`, has no such reference and
+  matched); two variables left at equal priority
   fall back on pseudo order, so swapping their declarations
-  (`short b, a, c;`) settles it (`brief_map_draw`).
+  (`short b, a, c;`) settled it in `brief_map_draw`, whose three locals
+  turned out to be a `setXYWH` ([local-alloc.md](local-alloc.md#order)).
+- Thirteen `goto next;` and `goto chk;` from the cases of a state switch to
+  one `next: f(self); break;` tail: each case's exits written as one
+  condition holding the call, `if (t == 0 || !alive(f) || (f == 0 &&
+  rank(self) != 1)) f(self); break;`, merged back byte for byte; the `goto
+  dec;` over the checks in front of the switch became those checks nested in
+  `if (!(flags & 1))`, the second an `else if` (`ai_fighter_step`).
 - Which copy cross-jumping keeps follows the arm order: in `menu_init`
   the two `menu_init_async()` / `menu_init_sync()` arms landed in retail's
   shared blocks only with the inner test written `if (x >= 0)

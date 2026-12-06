@@ -109,6 +109,12 @@ These are in C but through a form the original probably did not have:
   so global-alloc doubles its life (priority 164 against `n`'s 300); with an
   undoubled life it would rank first. Open: what made the original's `i` not
   a constant (a parameter, or a second set).
+  `ai_scripted_step` (dat00/ai_air) has the same `i` (13 refs, needs 14;
+  a `do { } while (0)` around one `a[i] = 4` store). It and
+  `ai_evasive_step` also keep a `goto` from a case of the threat switch
+  into the body of the state check after it: retail's branch lands past
+  the `a[i] == 3` (or `== 6`) test, and since `i` sits in a register (not
+  folded to 0) a `break` reaches that test and nothing threads it.
 - `brief_text_frame` (dat00/70DCC): a `do { } while (0)` around the confirm
   arm doubles the weight of `v` (`v = brief_text_state; if (v == 1)`), which
   then takes `a0` before the first test's load; without it the two swap
