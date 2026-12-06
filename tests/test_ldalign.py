@@ -43,6 +43,19 @@ class Aligned(unittest.TestCase):
         self.assertNotIn("ALIGN(16);\n        build/src/a.c.o(.bss)", out)
 
 
+class LoadedSection(unittest.TestCase):
+    def test_a_section_the_image_holds_is_left_alone(self):
+        loaded = ("    .prog 0x80010000 : AT(prog_ROM_START) SUBALIGN(4)\n"
+                  "    {\n"
+                  "        build/src/a.c.o(.data);\n"
+                  "        build/src/a.c.o(.bss);\n"
+                  "    }\n")
+        self.assertEqual(ldalign.aligned(loaded), loaded)
+        both = ldalign.aligned(loaded + SCRIPT)
+        self.assertTrue(both.startswith(loaded))
+        self.assertEqual(both.count(". = ALIGN(8);"), 2)
+
+
 class Files(unittest.TestCase):
     def test_rewrites_in_place_and_refuses_a_bad_alignment(self):
         with tempfile.TemporaryDirectory() as d:

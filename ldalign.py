@@ -10,8 +10,8 @@ what the objects ask for, so it cannot say that. This inserts
 
     . = ALIGN(8);
 
-above every `<object>.c.o(.bss);` line: the C objects, which the link places
-and sizes. A raw split of cleared data is left alone, since its size is the
+above every `<object>.c.o(.bss);` line of a cleared (`NOLOAD`) output
+section: the C objects, which the link places and sizes. A raw split of cleared data is left alone, since its size is the
 distance to the next piece's address and already holds any such gap. Run it
 after every split (the Makefile's `split` target does); a script that has
 the lines already is left as it is.
@@ -24,9 +24,16 @@ import sys
 def aligned(text, align=8, section=".bss"):
     """text with an ALIGN line above each C object's `section` input."""
     entry = re.compile(r"^(\s*)\S+\.c\.o\(%s\);\s*$" % re.escape(section))
-    out, prev = [], ""
+    out, prev, cleared = [], "", False
     for line in text.splitlines(keepends=True):
-        m = entry.match(line)
+        # Only in a cleared (NOLOAD) output section: where the script keeps
+        # the cleared sections in the image, an ALIGN after the data would
+        # add bytes to it.
+        if "(NOLOAD)" in line:
+            cleared = True
+        elif line.strip() == "}":
+            cleared = False
+        m = entry.match(line) if cleared else None
         if m:
             want = f"{m.group(1)}. = ALIGN({align});\n"
             if prev != want:
