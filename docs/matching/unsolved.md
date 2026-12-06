@@ -103,6 +103,17 @@ These are in C but through a form the original probably did not have:
 - `hud_msg_post`, `acsel_frame`, `mnv_rise_turn`: an empty `do { } while (0);`
   after a store; `mnv_rise_turn` also matches with `-fno-schedule-insns` and no
   `do`, so the original form there is unknown.
+- `ai_follow_obj` (dat00/38640): two `do { ... } while (0)` around uses of
+  the state index `i` (`int i = 0;`, never changed). Without them `i` and the
+  object index `n` swap `s5`/`s6` (13 words): `i` is set once to a constant,
+  so global-alloc doubles its life (priority 164 against `n`'s 300); with an
+  undoubled life it would rank first. Open: what made the original's `i` not
+  a constant (a parameter, or a second set).
+- `brief_text_frame` (dat00/70DCC): a `do { } while (0)` around the confirm
+  arm doubles the weight of `v` (`v = brief_text_state; if (v == 1)`), which
+  then takes `a0` before the first test's load; without it the two swap
+  `a0`/`a1` (5 words). Reading `brief_text_state` again, or storing `1`,
+  is worse.
 
 ## <a id="leads-only"></a>Parked with leads but no recorded blocker
 
