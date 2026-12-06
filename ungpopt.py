@@ -27,6 +27,12 @@ emits before switching streams, followed by `.globl name` if the function is
 global. This puts each deferred body back after its marker, in order, and moves
 the `.extern` declarations to the top so they still precede every use.
 
+It also writes cc1's switch for `__attribute__((section(".data")))`,
+`.section .data,"aw",@progbits`, as `.data`, the same section: maspsx's
+small-data scan ends a `.sdata` run at `.data` but stops with an error at
+the long form, which follows a `.sdata` run when the object before it had
+short literals.
+
     tools/ungpopt.py in.s out.s
 
 It refuses rather than guesses: if the markers and the bodies do not pair up
@@ -53,10 +59,16 @@ def include_rodata(lines, i):
         and three[1].startswith(".include") and re.match(r"\.section\s+\.text$", three[2]) is not None
 
 
+def plain_data_switch(lines):
+    """`.section .data,"aw",@progbits` written as `.data` (see above)."""
+    return ["\t.data\n" if re.match(r'\s*\.section\s+\.data,"aw",@progbits\s*$', l) else l
+            for l in lines]
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit("usage: ungpopt.py in.s out.s")
-    lines = open(sys.argv[1]).read().splitlines(keepends=True)
+    lines = plain_data_switch(open(sys.argv[1]).read().splitlines(keepends=True))
 
     ent = [i for i, l in enumerate(lines) if re.match(r"\s*\.ent\s", l)]
     if not ent:

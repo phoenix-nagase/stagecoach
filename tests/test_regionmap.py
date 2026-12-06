@@ -38,8 +38,9 @@ class SubsegmentTest(unittest.TestCase):
         self.assertTrue(regionmap.C_DATA.match("      - [0x92874, .data, flt_main]"))
         self.assertTrue(regionmap.C_DATA.match(
             "      - {start: 0x22A40, type: .sdata, name: cd_loader, linker_section_order: .data}"))
+        self.assertTrue(regionmap.C_DATA.match("      - [0x68, .rodata, flt_main]"))
         for line in ("      - [0x92A50, data]", "      - [0x3F24, c, flt_main]",
-                     "      - [0x68, .rodata, flt_main]", "      # - [0x92874, .data, flt_main]"):
+                     "      - [0x11C4, rodata]", "      # - [0x92874, .data, flt_main]"):
             self.assertIsNone(regionmap.C_DATA.match(line), line)
 
     def test_a_comment_is_not_a_subsegment(self):

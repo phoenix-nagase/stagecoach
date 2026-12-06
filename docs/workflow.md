@@ -1095,7 +1095,18 @@ address:
   without linking it, so splat does not list the name as undefined.
   `tools/regionmap.py` writes such a name into that release's
   `code_labels.<program>.txt` (a name of the USA symbol file, absent from
-  the USA ELF, inside a `.data`/`.sdata` piece a C file owns).
+  the USA ELF, inside a `.data`/`.sdata` piece a C file owns). Inside a
+  `.rodata` piece a C file owns it does so only for names that the
+  assembly of a still-stubbed function uses (`INCLUDE_ASM`,
+  `INCLUDE_REGION_ASM`): every string of a cut piece has a USA name, and
+  the others would only crowd the file. A release's own symbol (or one
+  from `names-from`) that falls inside its C-owned data and that such
+  assembly uses gets a label the same way: Japan's `title_save_prompt`,
+  still assembly there, reads the save messages through two words in the
+  middle of a table the C now defines.
+- **`.section .data` after a literal in `.sdata`.** cc1 writes a data
+  object that follows a short literal under `.section .data,"aw",@progbits`,
+  which maspsx does not parse; `tools/ungpopt.py` rewrites it as `.data`.
 
 - `tools/datac.py` reads `build/usa/<program>.elf` for symbols. After a
   failed attempt, restore the sources and rebuild before running it again,

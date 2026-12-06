@@ -119,6 +119,21 @@ class UngpoptTest(unittest.TestCase):
         out = self.run_tool(COMPILED)
         self.assertLess(out.index("count:"), out.index("\t.globl\tf\n"))
 
+    def test_a_data_section_attribute_is_written_as_data(self):
+        text = """\t.sdata
+\t.align\t2
+$LC0:
+\t.ascii\t"EASY\\000"
+\t.globl\tlabels
+\t.section .data,"aw",@progbits
+\t.align\t2
+labels:
+\t.word\t$LC0
+"""
+        out = self.run_tool(text)
+        self.assertNotIn(".section .data", out)
+        self.assertIn("\t.globl\tlabels\n\t.data\n\t.align\t2\nlabels:", out)
+
 
 if __name__ == "__main__":
     unittest.main()
