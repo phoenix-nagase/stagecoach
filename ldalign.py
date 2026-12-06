@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Align each C object's cleared section in a generated linker script.
+
+Usage: ldalign.py <script.ld> [...] [--align 8] [--section .bss]
+
+Sony's linker started every object's `.bss` on a multiple of 8, while the
+objects inside the other sections follow each other on multiples of 4. The
+script splat writes has one `SUBALIGN` for the whole program, which overrides
+what the objects ask for, so it cannot say that. This inserts
+
+    . = ALIGN(8);
+
+above every `<object>.c.o(.bss);` line: the C objects, which the link places
+and sizes. A raw split of cleared data is left alone, since its size is the
+distance to the next piece's address and already holds any such gap. Run it
+after every split (the Makefile's `split` target does); a script that has
+the lines already is left as it is.
+"""
+import argparse
+import re
+import sys
+
+
+def aligned(text, align=8, section=".bss"):
+    """text with an ALIGN line above each C object's `section` input."""
+    entry = re.compile(r"^(\s*)\S+\.c\.o\(%s\);\s*$" % re.escape(section))
+    out, prev = [], ""
+    for line in text.splitlines(keepends=True):
+        m = entry.match(line)
+        if m:
+            want = f"{m.group(1)}. = ALIGN({align});\n"
+            if prev != want:
+                out.append(want)
+        out.append(line)
+        prev = line
+    return "".join(out)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("scripts", nargs="+")
+    ap.add_argument("--align", type=lambda x: int(x, 0), default=8)
+    ap.add_argument("--section", default=".bss")
+    args = ap.parse_args(argv)
+    if args.align <= 0 or args.align & (args.align - 1):
+        sys.exit("ldalign.py: --align must be a power of two")
+    for path in args.scripts:
+        with open(path) as f:
+            text = f.read()
+        new = aligned(text, args.align, args.section)
+        if new != text:
+            with open(path, "w") as f:
+                f.write(new)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

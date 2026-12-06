@@ -26,7 +26,8 @@ offset), and failing that the address is reported as unmapped.
 Two equal images (Japan's dat01 and USA's) map every address to itself.
 
 --write turns config/usa/<program>.yaml into config/<region>/<program>.yaml
-by mapping every subsegment's start, and writes symbol_addrs.<program>.txt for
+by mapping every subsegment's start (and, for a piece of cleared data, its
+`vram:` address, and the segment's `bss_size:`), and writes symbol_addrs.<program>.txt for
 the release: every symbol of the USA ELF (the names in config/usa's symbol
 files with their attributes, and the func_/D_ names the C reaches), at its
 address in the release, so the shared C links against the release's split
@@ -53,7 +54,9 @@ import twins  # noqa: E402
 CROSS = "mipsel-linux-gnu-"
 SYMFILE = {p.name: p.symbols for p in twins.P.programs.values()}
 OWN_MARKER = "// --- own symbols of this release ---"
-LINKER_NAME = re.compile(r"^(%s)_[A-Z_]+$" % "|".join(twins.P.programs))
+# A symbol the generated linker script defines: <program>_DATA_END, and
+# <program>_bss_VRAM for the program's cleared (NOLOAD) output section.
+LINKER_NAME = re.compile(r"^(%s)_(bss_)?[A-Z_]+$" % "|".join(twins.P.programs))
 ADDRESS_NAME = re.compile(r"^(D|func)_[0-9A-Fa-f]{8}$")
 SYMLINE = re.compile(r"^\s*([A-Za-z_.$][\w.$]*)\s*=\s*(0x[0-9A-Fa-f]+)\s*;(.*)$")
 
@@ -74,6 +77,24 @@ def elf_symbols(prog):
         if name.endswith(".NON_MATCHING") or name.startswith(("_gp", "__")):
             continue
         out.append((int(c[1], 16), name, c[3], int(c[2], 0)))
+    return out
+
+
+def elf_statics(prog):
+    """The names of the USA ELF's local data symbols: statics a C file
+    defines. Each object reaches its own, so no other release's link needs
+    one supplied."""
+    elf = os.path.join(REPO, "build", "usa", f"{prog}.elf")
+    r = subprocess.run([CROSS + "readelf", "-sW", elf], capture_output=True, text=True)
+    return static_names(r.stdout)
+
+
+def static_names(readelf_symbols):
+    out = set()
+    for line in readelf_symbols.splitlines():
+        c = line.split()
+        if len(c) >= 8 and c[4] == "LOCAL" and c[3] in ("OBJECT", "NOTYPE") and c[6].isdigit():
+            out.add(c[7])
     return out
 
 
@@ -243,10 +264,12 @@ def region_config(region):
     subsegment start the mapping gets wrong (with a unit, only that unit's
     piece: for two USA pieces at one offset, one of them empty there); `names-from <release>` names this release's
     data that USA lacks after that release's split (both built from one C);
+    `vram <program> <usa address> <address here>` fixes the address of a
+    piece of cleared data (a subsegment with `vram:`);
     `raw <program> <usa offset>` keeps as assembly here a piece of data that
     a C file owns in USA (its definitions are under `#ifdef REGION_USA`,
     tagged REGION(data): docs/workflow.md, "Moving data into C")."""
-    out = {"subsegment": {}, "names-from": None, "raw": set()}
+    out = {"subsegment": {}, "names-from": None, "raw": set(), "vram": {}}
     path = os.path.join(REPO, "config", region, "regionmap.txt")
     if os.path.exists(path):
         for line in open(path):
@@ -258,6 +281,8 @@ def region_config(region):
                 out["names-from"] = c[1]
             elif len(c) == 3 and c[0] == "raw":
                 out["raw"].add((c[1], int(c[2], 16)))
+            elif len(c) == 4 and c[0] == "vram":
+                out["vram"][(c[1], int(c[2], 16))] = int(c[3], 16)
     return out
 
 
@@ -269,6 +294,36 @@ def subsegment_text(prefix, offset, rest, raw=False):
         indent = prefix[:len(prefix) - len(prefix.lstrip())]
         return f"{indent}- [0x{offset:X}, data]\n"
     return f"{prefix}0x{offset:X}{rest}\n"
+
+
+# The address of a piece of cleared data: `vram: 0x801DEC18` in a dictionary
+# subsegment. Such pieces have no bytes in the image, so they all start at
+# the offset where the initialised data ends and are told apart by address.
+VRAM = re.compile(r"(\bvram:\s*)(0x[0-9A-Fa-f]+)")
+BSS_SIZE = re.compile(r"^(\s*bss_size:\s*)(0x[0-9A-Fa-f]+)(.*)$")
+
+
+def vram_text(rest, usa_start, start, addr):
+    """rest (a subsegment line after its start) with its `vram:` mapped.
+    usa_start, start: the addresses of the piece's start offset in USA and
+    here. A piece whose address is that offset's (the first cleared piece,
+    which begins where the data ends) stays so; any other goes through addr,
+    which returns the address here or None."""
+    m = VRAM.search(rest)
+    if not m:
+        return rest, None
+    a = int(m.group(2), 16)
+    b = start if a == usa_start else addr(a)
+    if b is None:
+        return rest, a
+    return rest[:m.start(2)] + f"0x{b:08X}" + rest[m.end(2):], None
+
+
+def bss_size_here(usa_size, usa_image_end, image_end, addr):
+    """A top-level segment's `bss_size` for this release: the cleared data
+    runs from the end of the image to the address the end of USA's maps to."""
+    end = addr(usa_image_end + usa_size)
+    return None if end is None or end < image_end else end - image_end
 
 
 def subsegment_unit(rest):
@@ -371,8 +426,23 @@ def write_yaml(mp, out_dir, problems):
     prev = None                   # (usa address, release address) of the last start
     fixed = subsegment_overrides(region, prog)
     raws = region_config(region)["raw"]
+    vrams = {a: b for (p, a), b in region_config(region)["vram"].items() if p == prog}
+    usa_end = load + 4 * len(mp.usa.words)
+
+    def cleared(a):
+        return vrams[a] if a in vrams else mp.addr(a)[0]
+
     for line in open(src):
         m = SUBSEG.match(line)
+        size = BSS_SIZE.match(line)
+        if size:
+            n = bss_size_here(int(size.group(2), 16), usa_end, other_end, cleared)
+            if n is None:
+                problems.append(f"{prog}.yaml: bss_size unmapped (the end of the cleared data)")
+            else:
+                line = f"{size.group(1)}0x{n:X}{size.group(3)}\n"
+            lines.append(line)
+            continue
         if m:
             off = int(m.group(2), 16)
             a = load + off
@@ -397,8 +467,12 @@ def write_yaml(mp, out_dir, problems):
                     problems.append(f"{prog}.yaml: subsegment 0x{off:X} unmapped")
                     b = a
             prev = (a, b)
-            line = subsegment_text(m.group(1), b - mp.other.load, m.group(3),
-                                   raw=(prog, off) in raws)
+            rest, bad = vram_text(m.group(3), a, b, cleared)
+            if bad is not None:
+                problems.append(f"{prog}.yaml: cleared piece at 0x{bad:08X} unmapped "
+                                f"(regionmap.txt: vram {prog} 0x{bad:08X} <address here>)")
+            line = subsegment_text(m.group(1), b - mp.other.load, rest,
+                                   raw=(prog, off) in raws and "vram:" not in rest)
         else:
             line = line.replace("config/usa/", f"config/{region}/") \
                        .replace("asm/usa/", f"asm/{region}/") \
@@ -582,6 +656,7 @@ def write_symbols(mp, out_dir, problems):
     # linking it: a function still assembly here that refers to it needs the
     # linker to supply it, as a label inside a function.
     c_data = c_data_ranges(prog, mp.region, mp.usa.load)
+    statics = elf_statics(prog)
     for line in open(os.path.join(REPO, "config", "usa", SYMFILE[prog])):
         m = SYMLINE.match(line)
         if m and m.group(1) not in have:
@@ -615,9 +690,11 @@ def write_symbols(mp, out_dir, problems):
             attr = (attr + " " if attr else " // ") + f"segment:{prog}"
         rows.append((b, name, attr, a))
         # In read-only data only the names an assembly function here uses:
-        # a string the C writes as a literal has no other user.
-        if name not in have and any(lo <= a < hi and (not ro or name in asm_words(mp.region, prog))
-                                    for lo, hi, ro in c_data):
+        # a string the C writes as a literal has no other user. A static the
+        # C defines is placed by the link and needs no label.
+        if name not in have and name not in statics and \
+                any(lo <= a < hi and (not ro or name in asm_words(mp.region, prog))
+                    for lo, hi, ro in c_data):
             labels.append((b, name))
     # Data of this release that USA lacks or leaves unnamed: the names the
     # split of the release named by `names-from` gives it, so that C shared

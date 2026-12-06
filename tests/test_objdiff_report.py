@@ -68,6 +68,15 @@ class Parsing(unittest.TestCase):
         got = [(m.group(1), int(m.group(3), 16), m.group(4)) for m in od.SECTION.finditer(text)]
         self.assertEqual(got, [(".text", 0x1a0, "AX"), (".rodata", 0x24, "A"), (".sbss", 4, "WAp")])
 
+    def test_cleared_sections_are_not_data(self):
+        text = ("  [ 1] .text             PROGBITS        00000000 000040 0001a0 00  AX  0   0 16\n"
+                "  [ 3] .rodata           PROGBITS        00000000 0001e0 000024 00   A  0   0  8\n"
+                "  [ 4] .sbss             NOBITS          00000000 000204 000004 00 WAp  0   0  4\n"
+                "  [ 5] .bss              NOBITS          00000000 000204 010000 00  WA  0   0 16\n"
+                "  [ 6] .sdata            PROGBITS        00000000 000204 000008 00 WAp  0   0  4\n"
+                "  [ 7] .reginfo          MIPS_REGINFO    00000000 00020c 000018 18   A  0   0  4\n")
+        self.assertEqual(od.image_data(text), [(".rodata", 0x24), (".sdata", 8)])
+
     def test_include_lines(self):
         masm = ('.include "include/macro.inc"\n'
                 '.include "asm/usa/dat00/nonmatchings/3F24/_start.s"\n'
