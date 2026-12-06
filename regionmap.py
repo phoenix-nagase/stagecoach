@@ -578,6 +578,9 @@ def asm_words(region, prog):
 C_DATA = re.compile(r"^\s*-\s*(?:\[\s*0x[0-9A-Fa-f]+\s*,\s*|\{\s*start:\s*0x[0-9A-Fa-f]+\s*,\s*type:\s*)"
                     r"(\.data|\.sdata|\.rodata)\b")
 
+# A C file's cleared piece: `{start: .., type: .sbss, vram: .., name: unit}`.
+C_CLEARED = re.compile(r"^\s*-\s*\{\s*start:\s*0x[0-9A-Fa-f]+\s*,\s*type:\s*\.s?bss\b")
+
 # The same with read-only data: every piece a C file defines.
 C_PIECE = re.compile(r"^\s*-\s*(?:\[\s*0x[0-9A-Fa-f]+\s*,\s*|\{\s*start:\s*0x[0-9A-Fa-f]+\s*,\s*type:\s*)"
                      r"(\.data|\.sdata|\.rodata)\b")
@@ -586,22 +589,38 @@ C_PIECE = re.compile(r"^\s*-\s*(?:\[\s*0x[0-9A-Fa-f]+\s*,\s*|\{\s*start:\s*0x[0-
 def c_data_ranges(prog, region, load, here=False):
     """[(lo, hi, read_only)] USA addresses of the data pieces a C file
     defines (`[off, .data, unit]`, `{start: off, type: .sdata, ...}`,
-    `.rodata`), leaving out those this release keeps raw (regionmap.txt
+    `.rodata`, and the cleared `.sbss`/`.bss` by their `vram:`, flagged as
+    read-only: cleared_ranges), leaving out those this release keeps raw (regionmap.txt
     `raw`). With here, the release's own addresses, from its own yaml
     (write_yaml's)."""
     offs = []
+    cleared = []
     raws = set() if here else region_config(region)["raw"]
     for line in open(os.path.join(REPO, "config", region if here else "usa", f"{prog}.yaml")):
         m = SUBSEG.match(line)
         if m:
             off = int(m.group(2), 16)
+            v = VRAM.search(line)
+            if v:
+                cleared.append((int(v.group(2), 16), bool(C_CLEARED.match(line))))
+                continue
             c = C_DATA.match(line)
             offs.append((off, bool(c) and (prog, off) not in raws, bool(c) and c.group(1) == ".rodata"))
     out = []
     for (off, c, ro), (nxt, _, _) in zip(offs, offs[1:]):
         if c:
             out.append((load + off, load + nxt, ro))
-    return out
+    return out + cleared_ranges(cleared)
+
+
+def cleared_ranges(cleared):
+    """[(lo, hi, True)] for the cleared pieces (`vram:`) a C file defines,
+    from [(vram, is_c)] in the yaml's order: each runs to the next piece's
+    address (a last one has no end there and is left out). Flagged as
+    read-only data is: a name inside one needs a label only where an
+    assembly function uses it (an element of a static the C reaches as an
+    element)."""
+    return [(a, b, True) for (a, c), (b, _) in zip(cleared, cleared[1:]) if c]
 
 
 def own_labels(own, yaml_lines, load, words):
