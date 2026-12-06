@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Side-by-side disassembly of retail and a candidate, aligned by difflib.
 
-    tools/asmdiff.py cand.c 0x80051F30 0x568 [G=8] [program; default: the project's default_program] [--warnings] [--diff]
+    tools/asmdiff.py cand.c <addr> <size> [G=8] [program; default: the project's default_program] [--warnings] [--diff]
                      [--region eur]   (another release's image and symbols)
 
 --warnings shows cpp/cc1's header warnings, which are left out by default.
@@ -72,7 +72,7 @@ trycc.host_check(src, region)
 with tempfile.TemporaryDirectory() as tmp:
     j=lambda n: os.path.join(tmp,n)
     trycc.run([os.path.join(trycc.TOOLCHAIN,"cpp"),"-lang-c","-undef","-D__GNUC__=2",trycc.region_def(region),"-I"+REPO+"/include",src,j("t.i")])
-    trycc.run([os.path.join(trycc.TOOLCHAIN,"cc1"),"-quiet","-O2","-G"+G,j("t.i"),"-o",j("t.s")])
+    trycc.run(trycc.cc1_cmd(os.path.join(trycc.TOOLCHAIN,"cc1"),G)+[j("t.i"),"-o",j("t.s")])
     subprocess.run(trycc.maspsx_cmd(G, bool(os.environ.get("EXPAND_DIV"))),stdin=open(j("t.s")),stdout=open(j("t.masm"),"w"),check=True)
     trycc.run(trycc.AS_CMD+["-o",j("t.o"),j("t.masm")])
     trycc.run([CROSS+"objcopy","-O","binary","--only-section=.text",j("t.o"),j("t.bin")])
