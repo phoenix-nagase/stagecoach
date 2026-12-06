@@ -38,7 +38,13 @@ which comes first. `o + (k << 3)` put the base first where `o + k * 8` gave
 `addiu` kept apart from the displacement is `q = (u8 *)(k + (int)base + C);
 q[j] = ...`; `base[k + j + C]` folds the constant into the displacement. A
 chain `p->f = (int)p + p->f` is written in ascending offset order, and `+=`
-gives the wrong order. For base first: `b + idx` on a struct pointer (`S58 *e =
+gives the wrong order. `base + 0x400 + off` (an `int` global) gave retail's
+order where `base + (off + 0x400)` and `base + off + 0x400` did not
+(`sndtest_draw`, once a separate `o2 = off + 0x400`). A local
+`e = (T *)(k * 0x34 + (int)G)` read in a few cases is `G[k].f` written at each
+use: inside the dereference the product comes first (`flt_init_player`). For
+base first: `e = b + v;` as a statement of its own, not `b[v].f` in the test
+(`ai_escort`, once a comma expression); `b + idx` on a struct pointer (`S58 *e =
 b + k; b += e->f[1];`), a record reached as a struct (`p->thr[i]`) instead of
 `p[0xF + i]`, `ub = base + idx * 28; ub[0x11]` (the single expression adds the
 index first). `y = b->w + a->w` (not `a->w + b->w`) for an `addu` operand
@@ -55,7 +61,7 @@ Two globals loaded before the first add: write `tA = (int)filetab_count; tB = (i
 **Examples.** `rank_grid_label` (dat00/70DCC), `rank_windows_new_ac` (dat00/70DCC), `flt_init_player` (dat00/flt_main, still assembly),
 `col_test_world` (dat00/flt_main), `rec_log_layout` (dat00/menu_select), `filetab_read` (dat01/cd_loader), `title_game_update` (dat00/title_screens),
 `disp_slot_draw` (dat00/disp_slot), `hud_init` (dat00/1CEC8), `keycfg_save_record` (dat00/keycfg), `tgt_target_unclaimed` (dat00/tgt),
-`mnv_pick_by_frame` (dat00/441E4), `ai_fire_ahead` (dat00/3296C), `save_sys_merge` (dat00/62720), `hud_msg_post` (dat00/hud_msg),
+`mnv_pick_by_frame` (dat00/441E4), `ai_fire_ahead` (dat00/ai_air), `save_sys_merge` (dat00/62720), `hud_msg_post` (dat00/hud_msg),
 `debrief_commit_campaign` (dat00/70DCC).
 
 ## <a id="reassociation"></a>fold moves constants between operands
@@ -128,7 +134,7 @@ expression is turned into shifts; one in a variable stays a `mult`.
   '0')` gives `addiu -48` then `addu`, and without the parentheses the order
   flips.
 
-**Examples.** `mnv_bank_turn_step` (dat00/3296C), `dmgcost_frame` (dat00/70DCC), `debrief_log_kill` (dat00/441E4),
+**Examples.** `mnv_bank_turn_step` (dat00/33634), `dmgcost_frame` (dat00/70DCC), `debrief_log_kill` (dat00/441E4),
 `ai_attack_pass` (dat00/38640), `ai_approach_obj` (dat00/38640), `flt_init` (dat00/flt_main), `mnv_op6_step` (dat00/mnv_steps).
 
 ## <a id="bit-tests"></a>Bit tests and booleans
@@ -218,7 +224,7 @@ tested later. A separate variable for the magnitude leaves the parameter in
 
 **Examples.** `tgt_range_band` (dat00/tgt), `cdvol_fade` (dat00/cd_loader), `ai_fire_gun_lead` (dat00/tgt),
 `tgt_angle_diff` (dat00/tgt), `tgt_update_player` (dat00/tgt), `ai_step_speed` (dat00/tgt), `tgt_player_threat` (dat00/tgt),
-`ai_fire_ahead` (dat00/3296C), `demo_frame` (dat00/demo_main), `mnv_op10_step` (dat00/mnv_steps), `mnv_loop` (dat00/38640),
+`ai_fire_ahead` (dat00/ai_air), `demo_frame` (dat00/demo_main), `mnv_op10_step` (dat00/mnv_steps), `mnv_loop` (dat00/38640),
 `mnv_op6_step` (dat00/mnv_steps), `hud_draw_seeker` (dat00/2A064).
 
 ## <a id="widths"></a>Narrow types: `short`, `char` and the extensions
@@ -233,6 +239,12 @@ tested later. A separate variable for the magnitude leaves the parameter in
   registers in place where an `int` cast at the call copies them
   (`hud_msg_draw_box`). Short locals for values only stored with `sh`
   (`fx_sprite_update`).
+- A copy from one `short` field to another, or through a `short` local,
+  loads with `lhu` whatever the fields' signedness: the `(u16)` casts on such
+  copies were never needed (`rec_sorties_panel_init`, `rank_window_init`,
+  `save_menu_layout` with `short t` for an `int t`). A field read signed where
+  it meets an `int` says the field is signed: `Win.to_y` is `short`
+  (`acsel_draw`, `rec_log_frame`).
 - A halfword loaded with `lh` and stored narrow comes out as `lh` only when
   read into an `int` local first; otherwise `lhu`. A `short` local loaded from a
   `u16` gives `lhu`; `int y = *(s16 *)&G` gives `lh` (`hud_init_map`). `(*(short
@@ -668,17 +680,21 @@ copy has its own locals and its own returns.
   `plr_throttle` with `plr_speed_down`, `plr_speed_drift`). The second half of
   `hud_draw_number` is `hud_draw_small_text` inlined; integrating it needs the real
   function made `inline` in its unit.
-- Helpers from another unit, expanded inline: copies as `static inline` in the
-  caller's unit (the recursive one written as a loop, so no standalone copy is
-  emitted). Give each case its own locals (`ai_script_step` inlining
-  `ai_script_leaf`, `ai_script_next`, `ai_script_head`).
+- A helper that looks like another unit's, expanded inline, is the sign that
+  the unit boundary is wrong: an `inline` function is expanded only in its own
+  translation unit. Move the caller into the helper's file (or the reverse),
+  declare the helper plain `inline` and call it; one definition must give both
+  the standing copy and the expansion (`ai_script_step` with `ai_script_leaf`,
+  `ai_script_next` and `ai_script_head`, whose standing copy had to take the
+  expansion's form, an explicit result variable, to serve both).
+  `tools/analysis/inlines.py` lists such pairs.
 - Before scheduler work on a long function, look for blocks that are a matched
   function's body elsewhere (`tools/siblings.py` names it; compare the field
-  offsets relative to a pointer argument). `ai_surface_update` (dat00/3296C) sat at
+  offsets relative to a pointer argument). `ai_surface_update` (dat00/ai_air) sat at
   11 words with a z load scheduled above a store: its tail is
-  `obj_move_xz(&p->x, p->flags2 & 4)` and `obj_velocity_from_heading(p)` (dat00/2FC60)
-  expanded, and as `static inline` copies (argument `flag` evaluated before
-  the body, `q[2]` through the parameter) every word matched; the case-3
+  `obj_move_xz(&p->x, p->flags2 & 4)` and `obj_velocity_from_heading(p)`
+  expanded (inline functions of the same object, called directly: argument
+  `flag` evaluated before the body, `q[2]` through the parameter); the case-3
   `goto` became an inline helper with two returns, and an unused `int
   work[30]` that had sized the frame became the helper's own arrays.
 - A quicksort's swaps and comparison were `static inline swap(v, i, j)` and
@@ -703,8 +719,8 @@ copy has its own locals and its own returns.
   0x27FF)` in `SetDrawTPage`. With `if`/`else` and temporaries cross-jumping
   merges the final `or`, one word short.
 
-**Examples.** `ai_takeoff` (dat00/38640), `vec_bearing` (dat00/3296C), `ai_surface_update` (dat00/3296C), `plr_throttle` (dat00/plr_flight),
-`ai_script_step` (dat00/46A68), `cdq_sort` (dat01/cd_queue), `cdvol_fade` (dat01/cd_loader), `mmdl_draw_gt3` (dat00/70DCC),
+**Examples.** `ai_takeoff` (dat00/38640), `vec_bearing` (dat00/33634), `ai_surface_update` (dat00/ai_air), `plr_throttle` (dat00/plr_flight),
+`ai_script_step` (dat00/441E4), `cdq_sort` (dat01/cd_queue), `cdvol_fade` (dat01/cd_loader), `mmdl_draw_gt3` (dat00/70DCC),
 `GetTPage`, `SetDrawTPage`.
 
 ## <a id="library-forms"></a>Small library and runtime forms

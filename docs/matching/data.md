@@ -126,7 +126,8 @@ GPU, timer or DMA register pointers compared signed (`(s0 ^ *p) >= 0` in
 `VSync`) are `volatile int *`, not `unsigned`; libgpu's `get_alarm` reads
 `gpu_last_func` as a volatile array. `x++` (and `++x`, `--x`) on a volatile reads
 it again after the store even when the value is unused; `x += 1` and `x = x -
-1` do not. A dead volatile read in one arm (retail's `lhu v0, 0(a0)` never used)
+1` do not. So a store followed by a discarded read (`x = x + 1;
+*(volatile int *)&x;`) is `x++;` (`cdld_vsync`). A dead volatile read in one arm (retail's `lhu v0, 0(a0)` never used)
 is `else (void)hdr[0];`, which also makes the pointer reload at the join.
 
 **Change it.** Search, do not guess: write the candidate with each global on
@@ -159,9 +160,16 @@ declaration:
 - A local volatile read at one use is sometimes right: retail's `li v0,1; lw
   v0,G` for `G == 1` (where the build loaded first) is `*(volatile int *)&G ==
   1` in the one place it occurs; the global stays non-volatile
-  (`dmgcost_frame`). `brief_menu_frame` needed the `menu_page_step` store and the
-  `brief_data` load after it as volatile casts to keep the load below the
-  store; either alone, or a `do { } while (0)` between them, did not.
+  (`dmgcost_frame`). `brief_menu_frame` once needed the `menu_page_step` store
+  and the `brief_data` load after it as volatile casts to keep the load below
+  the store; the store written in each arm of the `if`/`else` that chose its
+  value (`menu_page_step = 2; else menu_page_step = 1;`, merged into one store
+  by cross-jumping) ends the block at the join and needs neither.
+- A flag that a completion callback sets is a volatile global in the header:
+  `menu_load_done` (set by `menu_load_done_cb`) as `volatile int` let
+  `debrief_frame` and `viewer_load_model` drop their casts with every release
+  identical; retail's unfilled slot before its load in `debrief_frame` is the
+  volatile read.
 - A function that takes the variable's address (`p = &X; ... *p`) reads it once
   per access either way; what breaks is the `-Werror` qualifier check. Keep the
   variable volatile and declare the pointer `volatile T *`: the CD-ROM status

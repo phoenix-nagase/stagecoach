@@ -42,7 +42,7 @@ a `void` draft has `li v0,-1` in the slot and `li v1,1` before its `sb`,
 `sys_load_pack` (dat00/536B0), `ai_pick_attack_state` (dat00/ai_air), `menu_box_step` (dat00/menu_widgets), `wpn_spawn_missile` (dat00/19078),
 `acsel_frame` (dat00/70DCC), `dbg_win_pick` (dat00/4BCA0), `plr_crash` (dat00/plr_flight), `dbg_menu_update` (dat00/debug_menu),
 `obj_draw_lines` (dat00/flt_main), `disp_init_slots` (dat00/disp_slots_init), `font_print` (dat00/497F0), `win_update` (dat00/menu_widgets),
-`keycfg_custom_enter` (dat00/keycfg), `death_pick_fall` (dat00/2FC60).
+`keycfg_custom_enter` (dat00/keycfg), `death_pick_fall` (dat00/ai_air).
 
 ## <a id="what-moves"></a>What can go into a delay slot
 
@@ -59,8 +59,9 @@ in a `jal` delay slot is not volatile: write it through a plain pointer (`*(u8
 a slot insn from before a conditional branch, and `mark_target_live_regs`
 keeps a counter live at the loop's increment block.
 
-**Change it.** A poll flag set by a callback (`while (*(volatile int
-*)&menu_load_done == 0)`) took its clear before the call as a volatile store too.
+**Change it.** A poll flag set by a callback (`while (menu_load_done == 0)`,
+the global declared `volatile int`) took its clear before the call as a
+volatile store too.
 
 A volatile *read* also stops reorg looking further down a thread: any
 volatile reference among the skipped insns counts as a conflict, so an insn
@@ -463,6 +464,16 @@ loop, in place of `if (i > q) return 1;`, kept the return-0 block inline (reorg
 then steals `li v0,1` into the break's slot and deletes that block, so nothing
 of it shows).
 
+A goto into a shared tail (`goto snd1;` to a later arm's `snd_play(snd,
+..); return 1;`) is often an if/else-if chain whose arms set the tail's
+argument and fall into one call after it (`if (a) { if (c == 0) st = 2; else
+{ ...; break; } } else if (b) { ...; snd = 2; } else return 1;
+snd_play(snd, ..);`, `title_game_update`); written with the inverted test
+(`if (c != 0) { ...; break; } st = 2;`) the swap above moves the `st = 2` arm
+below the chain. A goto that leaves an `if` body to skip the next `if` is that
+next `if` with its own test in front: `if (cnt != 0 && --cnt == 0 && ...)`
+compiles to the code of the goto (`hud_update_targets`).
+
 When retail keeps a then-arm above an else-chain whose arms all jump to one
 shared tail, suspect that the source repeated the tail in every arm. In
 `debrief_replay` the loop body ended `if (f(idx) == 0) return 0; cnt++; idx++;`
@@ -529,4 +540,4 @@ in `keycfg_draw_label`; a store to a never-used variable is deleted too early).
 Without it the first branch goes straight to the else arm, which then has two
 users and reorg cannot take its first insn for the slot.
 
-**Examples.** `mnv_turn_by` (dat00/3296C), `mmdl_draw_dark_ft3` (dat00/70DCC), `keycfg_draw_label` (dat00/keycfg).
+**Examples.** `mnv_turn_by` (dat00/33634), `mmdl_draw_dark_ft3` (dat00/70DCC), `keycfg_draw_label` (dat00/keycfg).

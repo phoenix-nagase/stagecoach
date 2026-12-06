@@ -103,6 +103,39 @@ These are in C but through a form the original probably did not have:
 - `hud_msg_post`, `acsel_frame`, `mnv_rise_turn`: an empty `do { } while (0);`
   after a store; `mnv_rise_turn` also matches with `-fno-schedule-insns` and no
   `do`, so the original form there is unknown.
+- `ai_follow_obj` (dat00/38640): two `do { ... } while (0)` around uses of
+  the state index `i` (`int i = 0;`, never changed). Without them `i` and the
+  object index `n` swap `s5`/`s6` (13 words): `i` is set once to a constant,
+  so global-alloc doubles its life (priority 164 against `n`'s 300); with an
+  undoubled life it would rank first. Open: what made the original's `i` not
+  a constant (a parameter, or a second set).
+- `brief_text_frame` (dat00/70DCC): a `do { } while (0)` around the confirm
+  arm doubles the weight of `v` (`v = brief_text_state; if (v == 1)`), which
+  then takes `a0` before the first test's load; without it the two swap
+  `a0`/`a1` (5 words). Reading `brief_text_state` again, or storing `1`,
+  is worse.
+
+- Tried and kept in a pass over the tags, with what the natural form gave:
+  `hud_draw_lock_marks` (`lock[flag != 0]` or a conditional between the
+  fields: the flag load below the table load and the branch inverted, 8 bytes
+  longer); `hud_update_targets` (member stores for the node let the
+  `hud_seek_tone` store sink; `D_800BC790[hud_target]` gives an 8-byte larger
+  frame; the argument read in the call leaves the fifth argument's store
+  out of the delay slot; a separate cursor for the marker loop is 2 words
+  shorter); `hud_draw_gauges` (member stores let the `hud_ot` and tag loads,
+  or the `hud_data` load, rise above them); `hud_fill_readout` (`c` set as a
+  statement before the store is computed before `i * 12`);
+  `keycfg_calib_update` (`menu_tile_prims[disp_buf] + menu_tile_count` and
+  `menu_font = 1` in any order: the `menu_font` store is scheduled above
+  the tile address); `keycfg_load_record` (a `do`/`while` reduces the
+  record pointer to a separate one at +776 and compares unsigned; a `for`
+  with a counter keeps the counter); `dma_execute` (`*dpcr |= 1 << (ch * 4 +
+  3)` computes the channel address before the bit); `title_top_update` (no
+  `do { } while (0)`: the link mask constants rise above the last vertex
+  stores and `x0` moves from `a0` to `a2`); `ai_evade` (without the unused
+  `tgt_records + tgt` the inlined helpers compute the address after the
+  `k` test); `plr_m21_accomplished` (the stop block as an `else if` arm, or
+  tested first, is one or two words off).
 
 ## <a id="leads-only"></a>Parked with leads but no recorded blocker
 
