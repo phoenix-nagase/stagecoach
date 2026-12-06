@@ -417,6 +417,15 @@ duplicated.
   (the mask's 13 refs are what put it in `t9` and, spilled, gave retail's
   0x80 frame). One wrapper over the whole body: a wrapper around part of it
   is a sched barrier and moves an if-arm whose join is outside it.
+- A scan drafted as `STEP; goto test; next: STEP; test: if (a) goto next; if
+  (b) goto next;` (an entry copy of the step, a jump to the test, the loop
+  copy above the test) is `STEP(); while (a || b) STEP();` (`brief_info_frame`,
+  both directions; the step a macro with an early `return`).
+- A bit search `again: if (!(x & (1 << k))) { k--; if (k >= 0) goto again; }`
+  is `for (k = 0x16; k >= 0; k--) if (x & (1 << k)) break;`
+  (`map_draw_rows`, `map_draw_rows_high`). Their column scan keeps a `goto
+  found` from inside the loop past the re-test after it: a `break` lands on
+  the re-test and reloads the mask (2 words).
 - Not every goto-closed loop is one: `L: ...; if (k < 8) goto L;` around two
   inner `for` loops matched as a plain `do { ... } while (k < 8);` in
   `menu_alloc_prims` (its constants were already in variables set before the
@@ -720,6 +729,10 @@ counts when the references are taken, though it is folded to `blez n`
 afterwards. That one reference can decide the counter against a pointer giv of
 equal references, and the duplicated test can cost a frame slot
 ([frame.md](frame.md#use-reg)).
+
+A guarded `do` whose guard tests the counter (`i = 0; if ((unsigned)i < n)
+do { ... i += 3; } while (i < n);`) is a `for (i = 0; i < n; i += 3)`
+(`mmdl_draw_gt`, `n` from a `u8` field: the entry test folds to `beqz`).
 
 **Change it.** Constants and loads after the loop guard mean `if (n != 0) {
 init; do { ... } while (...); }` with the initialising statements inside the

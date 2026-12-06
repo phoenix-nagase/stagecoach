@@ -59,8 +59,9 @@ in a `jal` delay slot is not volatile: write it through a plain pointer (`*(u8
 a slot insn from before a conditional branch, and `mark_target_live_regs`
 keeps a counter live at the loop's increment block.
 
-**Change it.** A poll flag set by a callback (`while (*(volatile int
-*)&menu_load_done == 0)`) took its clear before the call as a volatile store too.
+**Change it.** A poll flag set by a callback (`while (menu_load_done == 0)`,
+the global declared `volatile int`) took its clear before the call as a
+volatile store too.
 
 A volatile *read* also stops reorg looking further down a thread: any
 volatile reference among the skipped insns counts as a conflict, so an insn

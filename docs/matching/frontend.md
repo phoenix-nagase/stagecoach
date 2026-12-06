@@ -38,7 +38,13 @@ which comes first. `o + (k << 3)` put the base first where `o + k * 8` gave
 `addiu` kept apart from the displacement is `q = (u8 *)(k + (int)base + C);
 q[j] = ...`; `base[k + j + C]` folds the constant into the displacement. A
 chain `p->f = (int)p + p->f` is written in ascending offset order, and `+=`
-gives the wrong order. For base first: `b + idx` on a struct pointer (`S58 *e =
+gives the wrong order. `base + 0x400 + off` (an `int` global) gave retail's
+order where `base + (off + 0x400)` and `base + off + 0x400` did not
+(`sndtest_draw`, once a separate `o2 = off + 0x400`). A local
+`e = (T *)(k * 0x34 + (int)G)` read in a few cases is `G[k].f` written at each
+use: inside the dereference the product comes first (`flt_init_player`). For
+base first: `e = b + v;` as a statement of its own, not `b[v].f` in the test
+(`ai_escort`, once a comma expression); `b + idx` on a struct pointer (`S58 *e =
 b + k; b += e->f[1];`), a record reached as a struct (`p->thr[i]`) instead of
 `p[0xF + i]`, `ub = base + idx * 28; ub[0x11]` (the single expression adds the
 index first). `y = b->w + a->w` (not `a->w + b->w`) for an `addu` operand
@@ -233,6 +239,12 @@ tested later. A separate variable for the magnitude leaves the parameter in
   registers in place where an `int` cast at the call copies them
   (`hud_msg_draw_box`). Short locals for values only stored with `sh`
   (`fx_sprite_update`).
+- A copy from one `short` field to another, or through a `short` local,
+  loads with `lhu` whatever the fields' signedness: the `(u16)` casts on such
+  copies were never needed (`rec_sorties_panel_init`, `rank_window_init`,
+  `save_menu_layout` with `short t` for an `int t`). A field read signed where
+  it meets an `int` says the field is signed: `Win.to_y` is `short`
+  (`acsel_draw`, `rec_log_frame`).
 - A halfword loaded with `lh` and stored narrow comes out as `lh` only when
   read into an `int` local first; otherwise `lhu`. A `short` local loaded from a
   `u16` gives `lhu`; `int y = *(s16 *)&G` gives `lh` (`hud_init_map`). `(*(short
