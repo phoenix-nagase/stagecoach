@@ -392,7 +392,7 @@ duplicated.
   and the table loaded into locals in front under `if (count > 0)`: an
   indexed `do { if (a || b) if (p[i].step > 0) p[i].step--; i++; } while (i
   < n);` inside that `if`. A hand-stepped `p` in a `do`-`while` moved the
-  base to the field; a `for` kept a second entry test (`menu_frame`'s
+  base to the field; a `for` kept a second entry test (`menu_update`'s
   window loop, dat00/67AC4).
 - A wait loop whose exit is the callee's result and whose body has two
   `return 0` tests is `i = N; while (f(..) != 0) { if (stop) return 0; if

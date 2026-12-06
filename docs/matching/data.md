@@ -201,7 +201,7 @@ discarded `*(volatile int *)&x;` or `(void)x;` after it is needed
 polls (`sys_exec_load_done`) is declared `volatile` at its definition rather
 than cast at one store. Before keeping a `volatile` cast, compile without it:
 several were left from drafts made before the headers had the variable's
-type (`act_update`'s frame counter read, `title_frame`'s buffer flip, where
+type (`ai_update`'s frame counter read, `title_frame`'s buffer flip, where
 `v0 = disp_buf; ...; v0 ^= 1; disp_buf = v0;` keeps the load unraised
 instead).
 
