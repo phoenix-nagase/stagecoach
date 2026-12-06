@@ -371,8 +371,14 @@ duplicated.
   top;` with `base = p5` copied before the loop: `la s1; move s7,s1`), and a
   compared constant sits in a saved register set first in the preheader
   (`mode = 4;` before the pointers). All pointers are then plain stepped
-  variables in source order (`disp_init`, as its sibling
-  `demo_init_gfx`).
+  variables in source order (`disp_init`). Before writing that, try the real
+  loop over the arrays: in `demo_init_gfx` six stepped pointers and a counter
+  going 0, 4 under 8 were `for (i = 0; i < 2; i++)` with every
+  `prim_*_buf[i]` written out (in the calls' results and in each inner loop):
+  loop.c reduces the six `[i]` addresses to the stepped pointers and turns
+  the `i < 2` test into one on `i * 4`, and hoists none of the inner
+  constants. The same body as a `do`/`while` over the stepped pointers
+  hoists one inner constant to the outer preheader (2 words more).
 - A goto loop with the 1 in a variable set before the calls gives retail's
   test at the top and `j` at the bottom (`title_run`). A loop with a
   constant held in a saved register and no rotation:
@@ -385,9 +391,11 @@ duplicated.
   recursion: `return f(x, b);` calling itself in return position is turned
   into a jump to the entry with no loop notes, the same code as `a = x; goto
   top;` (`mnv_seq_leaf`, also where it is inlined).
-- A free-slot search matched only as `top: if (!flag) goto out; idx++; if (idx
-  < 0x10) goto top; out:` with the table base in a local read once
-  (`wpn_spawn_missile`).
+- A free-slot search over an index whose address is taken (`&idx` passed
+  later) is `for (idx = 0; idx < 0x10; idx++) if (!flag) break;`: the index
+  lives in memory, the entry test `0 < 0x10` folds away, and what is left is
+  retail's flag test at the top and count test at the bottom; a
+  `do`/`while` with `break` is 4 words longer (`wpn_spawn_missile`).
 - Hand-written steps (`p++; d1++; ...`) closed with `if (out < pend) goto
   top;` keep the walking pointer on the loaded register with every offset
   relative to it (a `for`/`do` form reduces one reference to a separate
