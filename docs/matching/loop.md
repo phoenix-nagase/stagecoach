@@ -379,6 +379,11 @@ duplicated.
   the `i < 2` test into one on `i * 4`, and hoists none of the inner
   constants. The same body as a `do`/`while` over the stepped pointers
   hoists one inner constant to the outer preheader (2 words more).
+  `menu_wipe_init` was the same (two stepped pointers, `i += 4` under 8, the
+  colours in variables and the last loop's counter set in a `do { } while
+  (0)`): `for (i = 0; i < 2; i++)` with `menu_wipe_strips[i]` and
+  `menu_wipe_bars[i]` written out and literal colours matched, loop.c
+  hoisting the 8 and 16 into the saved registers retail has.
 - A goto loop with the 1 in a variable set before the calls gives retail's
   test at the top and `j` at the bottom (`title_run`). A loop with a
   constant held in a saved register and no rotation:
