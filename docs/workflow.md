@@ -922,13 +922,64 @@ unit's `REGION(data)` block with the merged one. Then, by hand:
    piece, since two USA pieces share the offset (the directive is tested, but
    no unit has needed it yet).
 5. **A release that still has a function of the unit as assembly** names
-   the strings and the inner addresses its instructions reach: a table
-   element is given to the link by `code_labels.<program>.txt`
-   (`tools/regionmap.py` writes those for names inside C-owned data); a
-   string only the stub reaches stays raw after the unit's literals
-   (`subsegment`), as for `title_save_prompt`.
+   the strings and the inner addresses its instructions reach, and the C
+   must supply each under that name:
+   - an element of a table the C defines, or a literal a C function of
+     that release also uses: name the address in the release's
+     own-symbols section (under the name the stub's assembly uses; a
+     release that includes another's assembly needs that one's names at
+     its own addresses). `tools/regionmap.py` writes an own name that no C
+     source uses and that lies in a piece a C file defines into
+     `code_labels.<program>.txt`, as it does USA's inner names;
+   - a string or constant only the stub reaches: define it in the stub's
+     `#if` branch, `const char D_x[] = "..."` for the read-only data,
+     `char D_x[] = "..."` for a `-G8` unit's small data (up to 8 bytes).
+     Do not `INCLUDE_RODATA` splat's file for it unless it holds that
+     string alone: the file runs to the next address splat has a name
+     for, and carries the table strings in between a second time (the
+     image grows by their size);
+   - **cc1 names no section for data that follows assembly.** It tracks
+     the section it last wrote data to and an `INCLUDE_ASM` changes it
+     behind its back, so a definition after a stub lands in `.text` when
+     the last data before the stub was in the same section (the image
+     keeps its size or grows a little and every later address moves).
+     Put such definitions in one run before the first of the stubs, after
+     a C function or data of another section (dat00's `menu_select.c`:
+     Japan's three save-screen stubs);
+   - a string that one revision misspells is two definitions
+     (`"CANSEL: "` in the first Japanese release).
 6. `tools/allregions.sh`, six times "rebuilds byte-identical"; the tag is
    gone with the block, `tools/tags.py --data` no longer lists the unit.
+
+More that the units after it showed:
+
+- **A literal is deferred in the order it is first met.** The reverse
+  order of an initialiser's strings is the reverse of first use, so a
+  `""` that the first element holds comes out last however many later
+  elements repeat it, and an object whose strings come before another's
+  in the read-only data is defined before it, whatever their addresses
+  in `.data` suggest: three "tables" in a row (names, their translations,
+  button names) showed as three objects that way.
+- **Tables among the functions.** A table whose short strings lie
+  between two functions' literals in `.sdata` is defined between those
+  functions (keycfg's value names, each above the function that draws
+  its row); the tables without strings before it in `.data` can stay at
+  the top.
+- **A small string that is a variable.** Where retail loads the address
+  of the same short string twice and the literal makes cc1 keep it in a
+  register, or where the strings' order in `.sdata` is not the order of
+  use, they are initialised arrays defined at file scope
+  (`char s[] = "Button";`), in the order they lie.
+- **Constants a function copies** (`rec_times_order`, the marker
+  positions): initialised locals of the same type as the copy
+  (`Order30 order = { { ... } };`); at most 8 bytes they are in `.sdata`
+  among the literals.
+- `--releases` prints one size for an array whose length differs between
+  releases; correct the others by hand. Declare the caption arrays sized
+  per release in the header first, or the next symbol cuts them.
+- `names-from` reads the base release's split for names, and splat leaves
+  old files in `asm/`: remove `asm/` and run `tools/allregions.sh` once
+  before the last commit, so that no name depends on a stale file.
 
 6991C was done this way first: its three objects turned out equal in all
 six releases once the captions after them went to menu_select.

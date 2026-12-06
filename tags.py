@@ -132,7 +132,21 @@ class Source:
         depth = 0
         header = ""
         start = 0
+        saved = []              # brace depth at each open #if
         for i, l in enumerate(self.code, 1):
+            # The branches of a conditional are alternatives: each starts at
+            # the depth its #if had, so a function written once per release
+            # with its braces split over the branches closes once.
+            d = re.match(r"\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b", self.raw[i - 1])
+            if d:
+                if d.group(1) in ("if", "ifdef", "ifndef"):
+                    saved.append(depth)
+                elif d.group(1) in ("elif", "else"):
+                    if saved:
+                        depth = saved[-1]
+                elif saved:
+                    saved.pop()
+                continue
             for ch in l:
                 if ch == "{":
                     if depth == 0:

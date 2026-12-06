@@ -45,6 +45,26 @@ class SubsegmentTest(unittest.TestCase):
         self.assertIsNone(regionmap.SUBSEG.match("      # - [0x100, c, old]"))
 
 
+class OwnLabelsTest(unittest.TestCase):
+    YAML = ["      - [0x100, .data, unit]\n", "      - [0x200, data]\n",
+            "      - {start: 0x300, type: .sdata, name: unit, linker_section_order: .data}\n",
+            "      - [0x400, data]\n", "      - [0x500, .rodata, unit]\n", "      - [0x600, rodata]\n"]
+
+    def test_an_own_name_inside_a_c_piece_that_no_c_uses_is_a_label(self):
+        own = ("D_80010110 = 0x80010110;\ncaptions = 0x80010108;\n"
+               "D_80010210 = 0x80010210;\nD_80010304 = 0x80010304; // note\n"
+               "func_80010120 = 0x80010120; // type:func\n"
+               "D_80010504 = 0x80010504;\nD_80010604 = 0x80010604;\n")
+        self.assertEqual(regionmap.own_labels(own, self.YAML, 0x80010000, {"captions"}),
+                         [(0x80010110, "D_80010110"), (0x80010304, "D_80010304"),
+                          (0x80010504, "D_80010504")])
+
+    def test_nothing_without_c_pieces(self):
+        self.assertEqual(regionmap.own_labels("D_80010110 = 0x80010110;\n",
+                                              ["      - [0x100, data]\n", "      - [0x200, data]\n"],
+                                              0x80010000, set()), [])
+
+
 class AbsoluteFuncsTest(unittest.TestCase):
     def test_usa_undefined_funcs_reach_the_linker_unless_named_here(self):
         """A jal in data inside the code (a "Ps" stamp) targets a fixed address

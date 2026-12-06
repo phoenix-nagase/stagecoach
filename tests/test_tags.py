@@ -42,6 +42,13 @@ class Parse(unittest.TestCase):
         src = tags.Source('void f(void)\n{\n    char *s = "}{";\n    /* } */\n}\nvoid g(void)\n{\n}\n')
         self.assertEqual([f[0] for f in src.funcs], ["f", "g"])
 
+    def test_branches_of_a_conditional_are_alternatives(self):
+        """A function whose braces are split over #if branches closes once,
+        so what follows it at file scope is not taken for its locals."""
+        src = tags.Source("void f(int a)\n{\n#ifdef X\n    if (a) {\n        g();\n#else\n"
+                          "    if (!a) {\n#endif\n    }\n}\nchar s[] = \"x\";\nvoid h(void)\n{\n}\n")
+        self.assertEqual([(f[0], f[1], f[2]) for f in src.funcs], [("f", 2, 10), ("h", 13, 14)])
+
 
 class Lint(unittest.TestCase):
     BODY = "void f(void)\n{\n%s\n}\n"
