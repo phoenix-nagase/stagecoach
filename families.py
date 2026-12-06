@@ -28,7 +28,12 @@ import struct
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOAD_ADDR = 0x801C8000
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
+
+P = project.load()
+BOOT = P.boot
+LOAD_ADDR = BOOT.load
 
 BOLD, DIM, GREEN, RESET = "\033[1m", "\033[2m", "\033[32m", "\033[0m"
 
@@ -56,9 +61,9 @@ def load_functions(region):
     out = []
     # The boot module's: the image read is main.text, and a real name (printf)
     # is in every program, so the other programs' C must not count.
-    pattern = os.path.join(REPO, "asm", region, "main", "nonmatchings", "**", "*.s")
+    pattern = os.path.join(REPO, "asm", region, BOOT.name, "nonmatchings", "**", "*.s")
     converted = set()
-    for path in glob.glob(os.path.join(REPO, "src", "*.c")):
+    for path in glob.glob(os.path.join(REPO, BOOT.source_glob)):
         text = open(path).read()
         stubs = set(re.findall(r'INCLUDE_ASM\("[^"]+",\s*(\w+)\)', text))
         for name in re.findall(r"^\w[\w \*]*?(\w+)\(", text, re.M):
@@ -84,14 +89,14 @@ def load_functions(region):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--region", default="usa")
+    ap.add_argument("--region", default=P.reference)
     ap.add_argument("--kind", choices=("exact", "shape", "both"), default="both")
     ap.add_argument("--min-members", type=int, default=2)
     ap.add_argument("--max-size", type=lambda s: int(s, 0), default=0x200)
     ap.add_argument("--show", help="address of a family member; list its immediates")
     args = ap.parse_args()
 
-    target = os.path.join(REPO, "disc", args.region, "main.text")
+    target = os.path.join(REPO, "disc", args.region, BOOT.name + ".text")
     if not os.path.exists(target):
         sys.exit("no extracted image; run `make setup DISC=...` first")
     image = open(target, "rb").read()
