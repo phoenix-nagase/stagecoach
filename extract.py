@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""Extract the files the build needs from your own Ace Combat 2 disc dump.
+"""Extract the files the build needs from your own dump of the game's disc.
 
-Usage:  tools/extract.py [--region TAG] /path/to/"Ace Combat 2 (USA).bin"
+Usage:  tools/extract.py [--region TAG] /path/to/disc.bin
 
-The region tag (usa, jpn, jpn1, eur, fra, ger) follows from the boot file
-SYSTEM.CNF names; Japan's Rev 1 keeps the first release's name and is told
-apart by the volume's date (--region overrides either).
+The release tag follows from the boot file SYSTEM.CNF names, looked up in
+the project file's [[releases]]; a release that keeps another's boot file
+name is told apart by the volume's creation date (its `date`). --region
+overrides either.
 
-Writes disc/<region>/ with the boot executable, SYSTEM.CNF and the archive,
-then writes the two programs held in the archive (entries 0 and 1, both PS-X
-EXEs) beside it as dat00 and dat01.
+Writes disc/<release>/ with the boot executable, SYSTEM.CNF and the files the
+project file lists under [disc] `files`, and the boot executable's image
+without its header as <boot program>.text, what splat targets. A game whose
+other programs are packed inside a file names a hook under [disc]
+`extract_hook`: a Python file in the game repository whose
+`extract(region_dir)` writes each such program as <name>.text (and
+returns {name: {"size": ..., "sha1": ...}} for the manifest).
 No game data is redistributed with this project.
 """
 import argparse
@@ -19,31 +24,23 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import ace2dat
-import psxdisc
-import psxexe
+import project  # noqa: E402
+import psxdisc  # noqa: E402
+import psxexe  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+P = project.load()
 
-# Boot executable name -> short region tag used for paths and config.
-REGIONS = {
-    "SLUS_004.04": "usa",
-    "SLPS_008.30": "jpn",
-    "SCES_006.99": "eur",
-    "SCES_009.01": "fra",
-    "SCES_009.02": "ger",
-}
+# Boot executable name -> release tag, for the releases a boot file names alone.
+REGIONS = {r.boot: r.tag for r in P.releases.values() if not r.date}
 
 # A revision that keeps its boot file name: (name, volume date) -> tag.
-# Japan's Rev 1 is dated 1997-07-10, the first release 1997-04-25.
-REVISIONS = {
-    ("SLPS_008.30", "19970710"): "jpn1",
-}
+REVISIONS = {(r.boot, r.date): r.tag for r in P.releases.values() if r.date}
 
 
 def region_of(boot, created):
-    """The region tag of a disc by its boot file and volume creation date."""
-    return REVISIONS.get((boot, (created or "")[:8])) or REGIONS.get(boot)
+    """The release tag of a disc by its boot file and volume creation date."""
+    return P.release_of(boot, created)
 
 
 def boot_name(cnf):
@@ -72,27 +69,26 @@ def main():
 
     disc = psxdisc.Disc(args.image)
     info = disc.volume_info()
-    if info["volume_id"] != "ACECOMBAT2":
-        sys.exit(f"not an Ace Combat 2 disc (volume id {info['volume_id']!r})")
+    if P.volume_id and info["volume_id"] != P.volume_id:
+        sys.exit(f"not a {P.name} disc (volume id {info['volume_id']!r})")
 
     files = {p.lstrip("/"): (l, s) for p, l, s in disc.files() if not p.endswith("/")}
     boot = None
     if "SYSTEM.CNF" in files:
         boot = boot_name(disc.read(*files["SYSTEM.CNF"]))
     if boot not in files:
-        boot = next((n for n in files if n in REGIONS), None)
+        boot = next((n for n in files if n in P.boot_files()), None)
     region = args.region or region_of(boot, info.get("created"))
     if not region:
         sys.exit(f"could not identify region; disc holds {sorted(files)}")
 
     out = os.path.join(REPO, "disc", region)
     os.makedirs(out, exist_ok=True)
-    print(f"Ace Combat 2 [{region}]  {info['publisher']}  built {info['created'][:8]}")
+    print(f"{P.name} [{region}]  {info['publisher']}  built {info['created'][:8]}")
 
     manifest = {"region": region, "boot": boot, "volume": info, "files": {}}
 
-    # The streaming audio track is 400 MB of CD-XA and is not needed to build.
-    for name in (boot, "SYSTEM.CNF", "ACE2.DAT", "ACE2.STH"):
+    for name in (boot, "SYSTEM.CNF") + P.disc_files:
         lba, size = files[name]
         dest = os.path.join(out, name)
         disc.extract(lba, size, dest)
@@ -104,27 +100,25 @@ def main():
     print(psxexe.describe(open(os.path.join(out, boot), "rb").read(0x800)))
     manifest["exe"] = {k: v for k, v in hdr.items()}
 
-    # Write out the archive's programs; the data entries stay in the archive.
-    arch = ace2dat.Archive(os.path.join(out, "ACE2.DAT"))
-    problems = arch.validate()
-    if problems:
-        print("  archive warnings:", *problems, sep="\n    ")
-    print(f"  {len(arch.entries)} archive entries; extracting the programs")
-    manifest["programs"] = ace2dat.extract_programs(out)
-    for name, p in manifest["programs"].items():
-        print(f"    {name}.exe    {p['size']:>10,} bytes  {p['sha1']}")
+    # The game's own step: programs packed inside its files.
+    hook = P.hook("extract_hook")
+    if hook:
+        manifest["programs"] = hook.extract(out)
+        for name, p in manifest["programs"].items():
+            print(f"    {name}.exe    {p['size']:>10,} bytes  {p['sha1']}")
 
     # The loadable image without the 2 KB PS-EXE header; splat targets this.
     with open(os.path.join(out, boot), "rb") as f:
         f.seek(0x800)
         payload = f.read()
-    with open(os.path.join(out, "main.text"), "wb") as f:
+    text = P.boot.name + ".text"
+    with open(os.path.join(out, text), "wb") as f:
         f.write(payload)
-    manifest["files"]["main.text"] = {
-        "size": len(payload), "sha1": sha1(os.path.join(out, "main.text"))
+    manifest["files"][text] = {
+        "size": len(payload), "sha1": sha1(os.path.join(out, text))
     }
-    print(f"  main.text      {len(payload):>10,} bytes  "
-          f"{manifest['files']['main.text']['sha1']}")
+    print(f"  {text:<14} {len(payload):>10,} bytes  "
+          f"{manifest['files'][text]['sha1']}")
 
     with open(os.path.join(out, "manifest.json"), "w") as f:
         json.dump(manifest, f, indent=2)

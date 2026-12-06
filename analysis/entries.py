@@ -15,7 +15,10 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from ace2dat import Archive  # noqa: E402
+import project  # noqa: E402
+
+# ACE2.DAT's reader is the game's extract hook (stagecoach.toml).
+Archive = project.load().hook("extract_hook").Archive
 
 
 def u32(d, o):
