@@ -393,6 +393,13 @@ because the definition used to be above the use, it adds the prototype to
 unit that absorbs another is missing stubs for what it absorbed, and rehome
 adds them in address order and deletes the emptied file. It is idempotent.
 
+What it leaves to move by hand when a unit is cut in two (met splitting three
+dat00 files): file-scope `const` definitions between a function's comment and
+its body, commons, and `.data` definitions, which stay in the old file; and the
+`INCLUDE_RODATA` stubs splat writes into the new file, which go once its
+read-only data is C. A raw piece must still be `[start, rodata]` for
+`datac.py --strings --write`, and `make split` runs before `make`.
+
 A split made on a branch meets a main whose old file has gone on gaining
 functions. Merge with the old file as main has it (the new files come from
 the branch) and run `tools/rehome.py`: a function now defined in both places
