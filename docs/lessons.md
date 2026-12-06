@@ -70,6 +70,17 @@ the series can start from it. Details and evidence are in the documents named.
 - Have every tool read the unit list from one place (which units are `-G8`,
   which own read-only data). A list of files kept by hand in the Makefile
   and parsed by two tools would have needed editing at every split.
+- Read-only data that seems to interleave two owners usually has one: the
+  compiler emits a literal where its function is defined (an inline
+  function's at its definition, not its uses) and a string in a table's
+  initialiser where the table is defined, so the order of a slice gives the
+  order of the source, definitions among the functions included.
+- Art and other binary objects inside a C unit's slice (compressed title
+  screens between two functions' strings) need not be typed into the
+  source: define the array with a generated `#include` as its initialiser
+  and let the build write the list from the user's own image
+  (`tools/bininc.py`). The unit's slice becomes whole and the repository
+  still holds no game data.
 - A twin unit's read-only data lines up too: the jump tables of entry 1's
   loader sit at the same offsets from their slices' starts as in the boot
   module, which is enough to place them.
