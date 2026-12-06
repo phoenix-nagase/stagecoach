@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """How each game function of dat00 reaches small data: $gp or lui.
 
+Written for Ace Combat 2 (Bellissima): it reads dat00's yaml and units by
+name; adapt it for another game.
+
     tools/analysis/gpmode.py [--all] [--unit STEM]
 
 Under -G 8 a unit reaches a small variable it declared with a size through

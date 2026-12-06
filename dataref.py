@@ -10,8 +10,8 @@ every access across the whole module, with its width and whether it is indexed.
     tools/dataref.py                      # summary, widest-disagreement first
     tools/dataref.py --range A B          # only symbols in [A, B)
     tools/dataref.py --symbol D_801DCFD0  # every access to one symbol
-    tools/dataref.py --structs -p dat00   # candidate typedefs for records
-    tools/dataref.py --structs --unit 70DCC --range 0x800B7000 0x800C0000
+    tools/dataref.py --structs -p <program>   # candidate typedefs for records
+    tools/dataref.py --structs --unit <unit> --range <start> <end>
 
 --structs reads the linked program (build/, the way tools/siblings.py does), so
 every function counts, in C or not. Per basic block it follows what registers

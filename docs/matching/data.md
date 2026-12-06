@@ -201,6 +201,18 @@ again once the rest matches.
 **Examples.** `StGetNext` (dat01/libcd), `StCdInterrupt` (dat01/libcd), `title_story_cam_step` (dat00/title_screens), `CD_flush`,
 `dmgcost_frame` (dat00/70DCC), `brief_menu_frame` (dat00/70DCC), `sup_draw_aircraft` (dat00/70DCC), `viewer_load` (dat00/62720).
 
+A counter retail re-reads right after storing it (`lw; addiu; sw; lw`) on a
+variable that is already `volatile`: write `x++;` or `x--;`. The statement's
+value is read back from the volatile, which `x = x + 1;` does not do; no
+discarded `*(volatile int *)&x;` or `(void)x;` after it is needed
+(`cdld_vsync`, `mov_watchdog_cb`). A flag a callback sets and the main line
+polls (`sys_exec_load_done`) is declared `volatile` at its definition rather
+than cast at one store. Before keeping a `volatile` cast, compile without it:
+several were left from drafts made before the headers had the variable's
+type (`ai_update`'s frame counter read, `title_frame`'s buffer flip, where
+`v0 = disp_buf; ...; v0 ^= 1; disp_buf = v0;` keeps the load unraised
+instead).
+
 ## <a id="define"></a>Defining an object: where the compiler puts it
 
 **Why.** cc1 emits initialised objects in the order they are defined, into

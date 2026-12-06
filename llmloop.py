@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Convert functions with a cheap model on OpenRouter, one small prompt per try.
 
-    tools/batch.py dat00 -n 25 | tools/llmloop.py -m z-ai/glm-5.3 -o out/glm
+    tools/batch.py <program> -n 25 | tools/llmloop.py -m z-ai/glm-5.3 -o out/glm
     tools/llmloop.py -m qwen/qwen3-coder-next -o out/q funcs.txt --rounds 6
     tools/llmloop.py -m claude-opus-5-5 --region fra --region-stubs -o out/fra
 
@@ -28,7 +28,7 @@ The key is read from openrouter.key in $LLM_KEYS (default ~/.config/stagecoach/)
 and never printed (tools/llmcost.py).
 Requests ask OpenRouter for providers that do not keep or train on prompts.
 
---region eur|fra|ger|jpn1|jpn works on another release: its split (asm/<region>), its
+--region <tag> works on another release (not the reference): its split (asm/<region>), its
 image, and trycc with that release's REGION_ macro; --region-stubs takes the
 release's functions still in assembly (INCLUDE_REGION_ASM without HASM) as
 input. The prompt then also shows the function's C as the unit has it (the
@@ -117,7 +117,7 @@ def parse_line(line, asm_root, gp, notes, region=REF):
     if size is None:
         size = int(re.search(r"nonmatching \w+, (0x[0-9A-Fa-f]+)", text).group(1), 16)
     if G is None:
-        G = 8 if f"{prog}/{unit}" in gp else 0
+        G = gp.get(f"{prog}/{unit}", 0)
     return dict(prog=prog, unit=unit, func=func, addr=addr, size=size, G=G,
                 asm_path=path, note=notes.get((prog, func)), region=region)
 

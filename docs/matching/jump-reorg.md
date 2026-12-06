@@ -205,6 +205,18 @@ constants stored to one field (`s2[14]`), the if/else of local sets became the
 default form again; the store in each arm matched and, being a real join,
 also stopped cse from folding a later `q + 4` into `s2 + 52`
 (`plr_land`, case 0).
+
+The same constant in both arms is still an `if/else`. `if (c == 2) y = K;
+else y = K;` leaves one `li` for `y` just before the branch, *behind* the
+compare's load and constant in insn order, and when the same test follows
+(`if (c == 2) f(9, .., y - 4); else f(4, .., y - 4);`) cse reuses the first
+test's operands and jump drops the first branch. What is left is retail's
+`li v1,2; lw v0,c; li s0,K; bne` (sched1 keeps the load off the branch, so
+the set with the highest luid goes lowest, then the load, then the 2). `y =
+K;` in front of the tests, or `y = K; if (c == 2) y = K;`, puts `y` first in
+insn order and gives `li s0; lw; li 2` with the compare's registers swapped
+(`keycfg_calib_update`, France and Germany: the other releases have two
+different rows there).
 `bnez v0, Ljoin; lui a0,K` with the long arm falling into `Ljoin` (no `j` at
 its end) is the constant in the *then* arm: `if (y < MIN) lim = K; else {
 long arm }`. reorg puts the `lui` in the slot of the `j Ljoin` after it and
@@ -262,14 +274,28 @@ same (a `goto` shares all of it and comes out smaller).
   `hud_draw_markers`, `plr_orbit_view`, `brief_map_draw`, `plr_m21_accomplished`,
   `menu_init`). Not merged: a copy whose operand cse turns into a
   constant (`snd = 1; ... f(snd, ...)` in the copy became `li a0,1`,
-  `title_game_update`), a store copied into an arm that sched1 moves up before
-  the merge (`mnv_yaw_by`), and a long call block (`debrief_tally_log`). When
+  `title_game_update`) and a long call block (`debrief_tally_log`). A goto
+  from one arm to the other arm's store of a constant can be one variable
+  holding the constant in both: `if (dir < 0) { dir = -1; RAMP(dir) } else
+  { dir = 1; RAMP(dir) }`, the unit's ramp macro in each arm with `dir`
+  itself set first; cse folds `c - dir` to `c + 1` and cross-jumping merges
+  the two `rate = dir` stores, where a literal `-1` / `1` in each store is
+  not merged (`mnv_yaw_by`). When
   the copies merge but registers swap, count the references the copies add:
   a variable set in each copied tail (`arg = 0` in a `NEXT_STATE` macro,
   `return s2`) can rise above a neighbour in global-alloc (`save_menu_run`,
-  `ai_run_op`, both kept as gotos); two variables left at equal priority
+  kept as gotos; in `ai_run_op` each copy written as `if (s2 != 0) { ... }
+  break;`, to the function's one `return s2;`, has no such reference and
+  matched); two variables left at equal priority
   fall back on pseudo order, so swapping their declarations
-  (`short b, a, c;`) settles it (`brief_map_draw`).
+  (`short b, a, c;`) settled it in `brief_map_draw`, whose three locals
+  turned out to be a `setXYWH` ([local-alloc.md](local-alloc.md#order)).
+- Thirteen `goto next;` and `goto chk;` from the cases of a state switch to
+  one `next: f(self); break;` tail: each case's exits written as one
+  condition holding the call, `if (t == 0 || !alive(f) || (f == 0 &&
+  rank(self) != 1)) f(self); break;`, merged back byte for byte; the `goto
+  dec;` over the checks in front of the switch became those checks nested in
+  `if (!(flags & 1))`, the second an `else if` (`ai_fighter_step`).
 - Which copy cross-jumping keeps follows the arm order: in `menu_init`
   the two `menu_init_async()` / `menu_init_sync()` arms landed in retail's
   shared blocks only with the inner test written `if (x >= 0)

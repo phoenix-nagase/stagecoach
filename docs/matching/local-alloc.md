@@ -72,6 +72,13 @@ order the load comes out first and takes `v1`, the sum gets `a0`, and with
 into it as retail has. A sum sitting inside the
 previous prim's link is this, not a variable set twice.
 
+Short locals set to constants and reused for a quad's corners (`c = 0x8E;
+q->y0 = c; q->y1 = c; a = 0x70; b = 0xD1; c = 0x150; q->x0 = a; ...`), with a
+`do { } while (0)` around one copy, were `setXYWH(q, 0x70, 0x8E, 0x61, 0xC2)`:
+the macro's repeated `_x0`, `_y0`, `_x0 + _w` and `_y0 + _h` are the shared
+values; a width and height common to every copy is the sign
+(`brief_map_draw`).
+
 The reference count is the one flow took before combine, and a quantity
 includes the values tied to it. With the SDK `addPrim` (bit-fields) the
 0xFFFFFF mask has 7 refs where the final code shows 5: each `setaddr(p,

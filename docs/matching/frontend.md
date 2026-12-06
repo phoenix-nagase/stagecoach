@@ -566,6 +566,13 @@ q->f38 = i * 2;` and `q->f3C = q->f44 = -i;` gave a last block's store order.
 **Examples.** `msel_data_layout` (dat00/menu_select), `rank_grid_label` (dat00/70DCC), `flt_init_light` (dat00/flt_main),
 `fx_spawn_debris` (dat00/19078), `save_sys_merge` (dat00/62720).
 
+A call's result stored to a record field and then tested, where the field
+form came out three instructions longer than a word-indexed store (`r = f();
+((int *)LIST)[i * 3] = (int)r; if (r == 0)`): write the store in the test,
+`if ((LIST[i].entry = f(..)) == 0) return 0;`. The index is then scaled after
+the call, as retail has it (`cdq_stream_ctl`, `cdq_set_stream_list`, the three
+programs' cd_queue).
+
 ## <a id="bitfields"></a>Bitfields
 
 **Seen.** A value computed before the word is read, an `lh` for a 9-bit field,
@@ -612,8 +619,9 @@ the ot pointer after the tag store, write the tag as a plain word (`p[0] =
 `setaddr(*(u32 **)&s[0x228 / 4], p)` (`map_subdiv_tri`). A scalar global store
 between two addPrim links stops cse2 forwarding `*tp`. A link word read back
 after its store (retail reloads `*p` after `*(int *)p = 0x04000000`): the
-colour word written before a `volatile` tag store, then `addPrim`
-(`font_put_kana_alt`, `font_put_char`, `font_put_kana`). `q = p; p += 0x14;` then
+tag word stored first, then the colour word, then `addPrim`; the second
+store makes cse forget the first ([cse.md](cse.md#keep-value)), no
+`volatile` (`font_put_kana_alt`, `font_put_char`, `font_put_kana`). `q = p; p += 0x14;` then
 `p = q + 0x28; addPrim(ot, p);` for retail storing the second primitive through
 the advanced pointer and the rest through the old one (`obj_draw_exhaust`). A
 separate write pointer advanced between two linked primitives (`l += 0x10`),
@@ -680,6 +688,11 @@ copy has its own locals and its own returns.
   `plr_throttle` with `plr_speed_down`, `plr_speed_drift`). The second half of
   `hud_draw_number` is `hud_draw_small_text` inlined; integrating it needs the real
   function made `inline` in its unit.
+- A search written with a `goto` to a shared check (`for (..) if (key ==
+  *p) { r = i + 1; goto check; }` then `r = 0; check:`) is the lookup
+  function defined just above, inlined: its two returns are the two sets of
+  `r`. `r = tgt_attacker_rank(a)` with that function declared `inline`
+  matched `tgt_attack_role` with no label.
 - A helper that looks like another unit's, expanded inline, is the sign that
   the unit boundary is wrong: an `inline` function is expanded only in its own
   translation unit. Move the caller into the helper's file (or the reverse),
@@ -736,9 +749,12 @@ copy has its own locals and its own returns.
   where a call to `func_X` is not; see "Built-in names" in `docs/workflow.md`.
 - A wrapper with four fixed `int` parameters that spills all of `a0`-`a3` (a
   `printf` front end) takes the address of each: `(void)&fmt; (void)&a2;`. With
-  `...` the compiler spills them in a different place. `va_arg` is a
-  comma-expression macro (clang's syntax check rejects lvalue casts), and an
-  address-taken scalar local (`(void)&ap;`) gets an 8-byte-aligned slot.
+  `...` the compiler spills them in a different place.
+- A `va_list` kept on the stack in a `...` function (`sprintf`): the SDK's
+  `va_arg` steps it with `(char *)(AP) += size`, a cast used as an lvalue,
+  which takes `AP`'s address. Clang's syntax check rejects lvalue casts, so
+  the macro is written `*(char **)&(AP) += size`: the same tree, and no
+  `(void)&ap;`. An address-taken scalar local gets an 8-byte-aligned slot.
 - A store through `char *` that depends on memory: retail storing, reloading
   and storing one global came from a cursor read through itself: `boot_hdr_cursor =
   p + 2; x = *boot_hdr_cursor; boot_hdr_cursor++;`.

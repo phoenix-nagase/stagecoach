@@ -1,6 +1,7 @@
 """Combine the per-unit constraints into the possible boundary positions.
 
-One-off analysis script; see tools/analysis/README.md.
+One-off analysis script written for Ace Combat 2's dat00 (its addresses and
+paths are in the code): adapt it for another game. See tools/analysis/README.md.
 """
 import pickle,collections,struct
 import os; S=os.environ.get("ANALYSIS_DIR", "build/analysis")  # where the other scripts wrote their output

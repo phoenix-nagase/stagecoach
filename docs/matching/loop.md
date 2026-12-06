@@ -363,20 +363,53 @@ or reduced, and its references count at depth 1 for the allocators. A `while
 duplicated.
 
 **Change it.**
-- `top: ... if (i < n) goto top;` with `int i = 0` declared first in the block
-  keeps a load at a fixed offset unreduced (`menu_update`).
+- A load at a fixed offset that is not reduced does not by itself mean a
+  goto loop: see the indexed `do`-`while` below (`menu_update`, once written
+  `top: ... if (i < n) goto top;`).
 - Signs of a goto-closed outer loop around real inner loops: the inner loops'
   constants stay in the inner preheaders, an `addiu v0,s7,8; slt v0,s1,v0`
   end test is recomputed in every pass (`if ((int)p5 < (int)(base + 2)) goto
   top;` with `base = p5` copied before the loop: `la s1; move s7,s1`), and a
   compared constant sits in a saved register set first in the preheader
   (`mode = 4;` before the pointers). All pointers are then plain stepped
-  variables in source order (`disp_init`, as its sibling
-  `demo_init_gfx`).
-- A goto loop with the 1 in a variable set before the calls gives retail's
-  test at the top and `j` at the bottom (`title_run`). A loop with a
-  constant held in a saved register and no rotation:
-  `one = 1; top: if (x != one) { ...; goto top; }`.
+  variables in source order (`disp_init`). Before writing that, try the real
+  loop over the arrays: in `demo_init_gfx` six stepped pointers and a counter
+  going 0, 4 under 8 were `for (i = 0; i < 2; i++)` with every
+  `prim_*_buf[i]` written out (in the calls' results and in each inner loop):
+  loop.c reduces the six `[i]` addresses to the stepped pointers and turns
+  the `i < 2` test into one on `i * 4`, and hoists none of the inner
+  constants. The same body as a `do`/`while` over the stepped pointers
+  hoists one inner constant to the outer preheader (2 words more).
+  `menu_wipe_init` was the same (two stepped pointers, `i += 4` under 8, the
+  colours in variables and the last loop's counter set in a `do { } while
+  (0)`): `for (i = 0; i < 2; i++)` with `menu_wipe_strips[i]` and
+  `menu_wipe_bars[i]` written out and literal colours matched, loop.c
+  hoisting the 8 and 16 into the saved registers retail has.
+- A test at the top with `j` back at the bottom and the compared constant
+  in a saved register is not a goto loop: `while (1) { if (x == 1) break;
+  ...calls... }` is left unrotated by jump (there is no entry jump to the
+  test for it to duplicate), loop.c still sees it and hoists the 1, and
+  sched1 places the hoisted `li` among the calls in front
+  (`title_run`). *Earlier belief:* this needed `one = 1; top: if (x != one)
+  { ...; goto top; }`.
+- Before settling on a goto for an outer loop around real inner loops, try
+  `do { ... } while ((int)p5 < (int)(base + 2));` with the same
+  hand-stepped pointers and the constant in a variable set first: it
+  matched `disp_init` with the end test recomputed in every pass, as the
+  goto did (the `base + 2` lives one insn, so it is not hoisted). The
+  constant has to stay a variable (`mode = 4;`): written as a literal it
+  was not put in a saved register.
+- A countdown over records that retail keeps as one base register with a
+  field offset (`lh 12(a0)`, `addiu a0,a0,44`), with the count, two flags
+  and the table loaded into locals in front under `if (count > 0)`: an
+  indexed `do { if (a || b) if (p[i].step > 0) p[i].step--; i++; } while (i
+  < n);` inside that `if`. A hand-stepped `p` in a `do`-`while` moved the
+  base to the field; a `for` kept a second entry test (`menu_update`'s
+  window loop, dat00/67AC4).
+- A wait loop whose exit is the callee's result and whose body has two
+  `return 0` tests is `i = N; while (f(..) != 0) { if (stop) return 0; if
+  (--i == 0) return 0; }`, not a `for` with a `goto` out (`mov_next`,
+  dat01/movie; the shape of the library sample's wait).
 - A loop body retail has twice is a goto loop (entry copy, `goto test;`, loop
   copy). When both copies end in the same call and return, put the label
   (`quit:`) on the first copy and `goto quit;` from the later one, since
@@ -385,9 +418,11 @@ duplicated.
   recursion: `return f(x, b);` calling itself in return position is turned
   into a jump to the entry with no loop notes, the same code as `a = x; goto
   top;` (`mnv_seq_leaf`, also where it is inlined).
-- A free-slot search matched only as `top: if (!flag) goto out; idx++; if (idx
-  < 0x10) goto top; out:` with the table base in a local read once
-  (`wpn_spawn_missile`).
+- A free-slot search over an index whose address is taken (`&idx` passed
+  later) is `for (idx = 0; idx < 0x10; idx++) if (!flag) break;`: the index
+  lives in memory, the entry test `0 < 0x10` folds away, and what is left is
+  retail's flag test at the top and count test at the bottom; a
+  `do`/`while` with `break` is 4 words longer (`wpn_spawn_missile`).
 - Hand-written steps (`p++; d1++; ...`) closed with `if (out < pend) goto
   top;` keep the walking pointer on the loaded register with every offset
   relative to it (a `for`/`do` form reduces one reference to a separate

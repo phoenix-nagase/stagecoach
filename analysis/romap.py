@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Print dat00's read-only data in address order with what uses each item.
+"""Print a program's read-only data in address order with what uses each item.
 
-    tools/analysis/romap.py [program]
+    tools/analysis/romap.py [program]     (default: the project's default_program)
 
 One line per referenced address in .rodata: kind (T jump table, S string,
 D other), size up to the next item, the functions that reference it, and for
@@ -12,11 +12,12 @@ import collections, os, struct, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import twins
 
-RO_END = {"dat00": 0x8001BF24, "dat01": 0x80160CBC, "main": 0x801CB60C}
+# Where each program's code starts: its read-only data ends there.
+RO_END = {p.name: p.text[0] for p in twins.P.programs.values()}
 
 
-def load(name="dat00"):
-    p = twins.Program(name, "usa")
+def load(name=twins.P.default_program):
+    p = twins.Program(name, twins.P.reference)
     p.name = name
     refs = collections.defaultdict(set)     # address -> functions
     ops = collections.defaultdict(set)
@@ -63,7 +64,7 @@ def table_len(p, fn, f, x, limit):
 
 
 def main():
-    name = sys.argv[1] if len(sys.argv) > 1 else "dat00"
+    name = sys.argv[1] if len(sys.argv) > 1 else twins.P.default_program
     p, fn, refs, ops = load(name)
     items = [x for x in sorted(refs) if p.load <= x < RO_END[name]]
     for i, x in enumerate(items):
