@@ -80,7 +80,8 @@ For the 70DCC pointer constants (`pB8 = (int *)0x1F8003B8; ...`), assigning only
 ## <a id="stand-ins"></a>Matched only with a stand-in
 
 These are in C but through a form the original probably did not have:
-- `hud_init_prims`: an empty `__asm__("");` after a call.
+- `hud_init_prims`: an empty `__asm__("");` after a call (what it stands
+  for and what was tried: [sched.md](sched.md#barrier)).
 - `title_init_slots`: one dead store as `*(volatile int *)&D_800B8008 = ...`.
 - `hud_msg_post`, `acsel_frame`, `mnv_rise_turn`: an empty `do { } while (0);`
   after a store; `mnv_rise_turn` also matches with `-fno-schedule-insns` and no
