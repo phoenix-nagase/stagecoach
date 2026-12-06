@@ -109,7 +109,9 @@ BINUTILS = "/opt/homebrew/opt/mipsel-linux-gnu-binutils/bin"
 TYPEDEFS = {"s8": "char", "u8": "unsigned char", "s16": "short",
             "u16": "unsigned short", "s32": "int", "u32": "unsigned int",
             "s64": "long long", "u64": "unsigned long long", "f32": "float",
-            "f64": "double"}
+            "f64": "double", "u_char": "unsigned char",
+            "u_short": "unsigned short", "u_long": "unsigned int",
+            "u_int": "unsigned int"}
 ALIASES = {"signed char": "char", "unsigned": "unsigned int", "signed": "int",
            "signed int": "int", "long": "int", "long int": "int",
            "unsigned long": "unsigned int", "unsigned long int": "unsigned int",
