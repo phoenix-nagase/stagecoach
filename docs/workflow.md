@@ -778,6 +778,15 @@ git commit                                        # one unit per commit
    moves every common (`int x;`) that a single unit uses from `variables.h`
    into that unit, unchanged, for all units at once. Nothing in the build
    changes; `tools/allregions.sh --no-map` confirms it.
+7. **One-unit declarations**: `tools/datac.py -p <program> --decls --write`
+   does the same for every declaration, `extern` or common, that a single
+   unit uses: once the commons are defined in `commons.c` (or an object in
+   another unit's C), the file that defines an object is not one of its
+   users (`tools/decls.py`), and the `extern` moves after the user's
+   `#include` lines, with the comment above it. A tag comment (`ALIAS`)
+   over a group goes with each line that leaves it, so end such a group
+   with a blank line first. A declaration under `#if` in the header is
+   left for a hand move.
 
 `tools/decls.py` and the data line of `tools/datacheck.sh` show the move:
 a unit's `one unit` externs drop by the objects defined, and its bytes move

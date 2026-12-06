@@ -49,5 +49,32 @@ class Declarations(unittest.TestCase):
             self.assertNotIn(member, names)
 
 
+class Uses(unittest.TestCase):
+    SRC = """#include "v.h"
+int defined_here = 0;
+int *init = &used_in_init;
+ALIAS_AT(alias_name, alias_base, 4);
+extern int only_declared;
+#define M(P) { int _x = (P); \\
+    if (_x) { _x = 0; } }
+#if A
+void f(int a) {
+#else
+void f(void) {
+    int a = 0;
+#endif
+    used_in_body = a;
+}
+int after = 1;
+"""
+
+    def test_uses(self):
+        u = decls.uses(self.SRC)
+        for name in ("used_in_init", "used_in_body"):
+            self.assertIn(name, u)
+        for name in ("defined_here", "alias_name", "alias_base", "only_declared", "after"):
+            self.assertNotIn(name, u)
+
+
 if __name__ == "__main__":
     unittest.main()

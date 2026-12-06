@@ -97,7 +97,7 @@ def declarations(path):
     """[(name, 'extern' | 'common', statement)] for the top-level declarations."""
     out = []
     for s in statements(open(path).read()):
-        if s.startswith("typedef") or NO_DECLARATOR.match(s):
+        if s.startswith("typedef") or NO_DECLARATOR.search(s):
             continue
         m = DECL.search(s)
         if m:
@@ -105,11 +105,56 @@ def declarations(path):
     return out
 
 
+def uses(text):
+    """The parts of a C file (comments removed) that use a name rather than
+    declare or define it: function bodies (and their signatures), the
+    initialisers of top-level definitions, and preprocessor lines (a macro
+    may reach it). The declarators of top-level statements, `extern` lines
+    and a macro call that defines a name (`ALIAS_AT(name, base, 4);`) are
+    left out, so a file that only defines an object (a commons.c) does not
+    count as one of its users. Each branch of an `#if` starts at the brace
+    depth the `#if` had (a function's two signatures under `#if`/`#else`)."""
+    out, cur, depth, body, stack = [], [], 0, False, []
+    text = re.sub(r"\\\n", " ", text)    # a macro's continuation lines
+    text = re.sub(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'', '""', text)
+    for line in text.splitlines():
+        pp = re.match(r"\s*#\s*(\w+)", line)
+        if pp:
+            out.append(line)
+            d = pp.group(1)
+            if d.startswith("if"):
+                stack.append((depth, body))
+            elif d in ("elif", "else") and stack:
+                depth, body = stack[-1]
+            elif d == "endif" and stack:
+                stack.pop()
+            continue
+        for ch in line + "\n":
+            if depth == 0 and ch == "{" and not body:
+                if "".join(cur).rstrip().endswith(")"):
+                    body = True          # a function definition
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            cur.append(ch)
+            if depth == 0 and (ch == ";" or (ch == "}" and body)):
+                st = "".join(cur)
+                if body:
+                    out.append(st)
+                else:
+                    eq = re.search(r"(?<![=!<>])=(?!=)", st)
+                    if eq:
+                        out.append(st[eq.end():])
+                cur, body = [], False
+    return "\n".join(out + cur)
+
+
 def classify(prog):
     """{(kind, class): [(name, units)]} for one program's header."""
     header, src = HEADERS[prog]
     defined = placed_symbols(prog)
-    texts = {os.path.relpath(f, REPO): COMMENT.sub(" ", open(f).read())
+    texts = {os.path.relpath(f, REPO): uses(COMMENT.sub(" ", open(f).read()))
              for f in sorted(glob.glob(os.path.join(REPO, src, "*.c")))}
     out = collections.defaultdict(list)
     for name, kind, _ in declarations(os.path.join(REPO, header)):
