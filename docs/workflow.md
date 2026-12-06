@@ -1115,6 +1115,10 @@ address a function reaches agrees with it in all six releases):
    objects together (the game's and the libraries' interleaved), in an order
    that is neither the objects' nor the declarations'.
 
+dat00 differs in one point: each object's `.sbss` starts on a multiple of 8
+as well (crt0's word is preceded by a zero word of padding, and the gaps
+between units' runs end on multiples of 8).
+
 An object's own part is its **statics** (`.lcomm`), in the order of their
 declarations, each on a multiple of 4 and padded to one, so two bytes that
 sit next to each other are one object (an array or a struct), and a `-G8`
@@ -1147,10 +1151,12 @@ elsewhere it is initialised, in `.sdata`).
    `type: bss`) for what stays labels: crt0's word with the padding before
    it, the library objects' own, and the commons. A raw piece's size is the
    distance to the next piece, so it also holds any alignment before that
-   one.
+   one. A raw piece that follows a C object's statics starts where they end,
+   not at the next multiple of 8: the `ALIGN` goes above C objects only, so
+   the raw piece holds the hole.
 4. `make split` runs `tools/ldalign.py` on the generated scripts: it puts
-   `. = ALIGN(8);` above each C object's `.bss`, which the script's one
-   `SUBALIGN(4)` cannot say.
+   `. = ALIGN(8);` above each C object's `.bss` (and, for dat00, `.sbss`:
+   `--section .sbss`), which the script's one `SUBALIGN(4)` cannot say.
 5. A common keeps its declaration without `extern` (`int x;`, sized if it is
    an array), in the header if several units use it and in its unit otherwise
    (`tools/datac.py --commons --write`); it resolves to the raw piece's
@@ -1160,7 +1166,12 @@ elsewhere it is initialised, in `.sdata`).
 6. `tools/allregions.sh`. `tools/regionmap.py` maps each piece's `vram:` and
    the `bss_size` like any data address (a piece whose address is where the
    data ends stays there; `vram <program> <usa address> <address here>` in
-   `config/<region>/regionmap.txt` fixes one it gets wrong). Check the end:
+   `config/<region>/regionmap.txt` fixes one it gets wrong, and
+   `subsegment` one whose offset differs). A release that still disassembles
+   a function naming a static gets a label for it from regionmap, as does
+   a name its assembly uses inside a C piece. A release whose unit declares
+   other statics (the Japanese `hud_msg`'s kanji buffer) says so with
+   `#ifdef` in the unit and a `vram` line. Check the end:
    `<program>_BSS_END` in each ELF is the address crt0 clears to.
 
 What proves it: a static has no label to fall back on, so every instruction
@@ -1175,6 +1186,15 @@ Traps:
 - The names in `config/usa/symbol_addrs*.txt` stay for the statics (the
   tools read them); `tools/regionmap.py` no longer hands a static's name to
   another release's linker.
+- maspsx treats an indexed access of a small `.sbss` static
+  (`sym($reg)` with a register other than `$gp`) as a `$gp` access and adds
+  a `nop` retail does not have; such a unit's `.sbss` stays a raw piece of
+  labels for its commons (dat00 `keycfg`).
+- A second name for a later byte of a static (`x + 2`) can change what CSE
+  shares and so the frame; keep it as an `ALIAS` asm label when it does.
+- A colour or other word that reads as an address inside the cleared data
+  makes splat put a label there in every release; `// ignore:True` on that
+  address in the symbol file stops it.
 - `ALIGN` inside an output section needs the one-argument form: with `.` as
   the first argument it aligns the offset in the section, not the address.
 - splat writes a C unit's cleared piece out as `<unit>.sbss.s`/`.bss.s` in
