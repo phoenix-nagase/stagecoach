@@ -133,6 +133,10 @@ the series can start from it. Details and evidence are in the documents named.
   and can be searched for (`tools/volsearch.py`).
 - Strings belong to the unit's read-only data. Reach them by name until every
   user is C, then make the slice the file's own and write literals.
+- The read-only data records the source's order: literals come out as each
+  function is expanded, and an inline function is expanded where it is
+  defined. Strings that come before the function that prints them are an
+  inline helper's, defined ahead of it.
 - A thunk that forwards its argument registers untouched still takes those
   arguments; give it the parameters and pass them on.
 
