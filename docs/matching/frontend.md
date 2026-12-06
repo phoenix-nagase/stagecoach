@@ -619,8 +619,9 @@ the ot pointer after the tag store, write the tag as a plain word (`p[0] =
 `setaddr(*(u32 **)&s[0x228 / 4], p)` (`map_subdiv_tri`). A scalar global store
 between two addPrim links stops cse2 forwarding `*tp`. A link word read back
 after its store (retail reloads `*p` after `*(int *)p = 0x04000000`): the
-colour word written before a `volatile` tag store, then `addPrim`
-(`font_put_kana_alt`, `font_put_char`, `font_put_kana`). `q = p; p += 0x14;` then
+tag word stored first, then the colour word, then `addPrim`; the second
+store makes cse forget the first ([cse.md](cse.md#keep-value)), no
+`volatile` (`font_put_kana_alt`, `font_put_char`, `font_put_kana`). `q = p; p += 0x14;` then
 `p = q + 0x28; addPrim(ot, p);` for retail storing the second primitive through
 the advanced pointer and the rest through the old one (`obj_draw_exhaust`). A
 separate write pointer advanced between two linked primitives (`l += 0x10`),
@@ -748,9 +749,12 @@ copy has its own locals and its own returns.
   where a call to `func_X` is not; see "Built-in names" in `docs/workflow.md`.
 - A wrapper with four fixed `int` parameters that spills all of `a0`-`a3` (a
   `printf` front end) takes the address of each: `(void)&fmt; (void)&a2;`. With
-  `...` the compiler spills them in a different place. `va_arg` is a
-  comma-expression macro (clang's syntax check rejects lvalue casts), and an
-  address-taken scalar local (`(void)&ap;`) gets an 8-byte-aligned slot.
+  `...` the compiler spills them in a different place.
+- A `va_list` kept on the stack in a `...` function (`sprintf`): the SDK's
+  `va_arg` steps it with `(char *)(AP) += size`, a cast used as an lvalue,
+  which takes `AP`'s address. Clang's syntax check rejects lvalue casts, so
+  the macro is written `*(char **)&(AP) += size`: the same tree, and no
+  `(void)&ap;`. An address-taken scalar local gets an 8-byte-aligned slot.
 - A store through `char *` that depends on memory: retail storing, reloading
   and storing one global came from a cursor read through itself: `boot_hdr_cursor =
   p + 2; x = *boot_hdr_cursor; boot_hdr_cursor++;`.

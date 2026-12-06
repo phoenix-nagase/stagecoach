@@ -104,7 +104,8 @@ unused `int pad[2]` gives 16, not 8 (`sup_order_layout`).
 lowest. An address-taken scalar local gets its slot when its address is
 first taken, an array local at its declaration; an array declared at the top is
 allocated below the address-taken scalars, in an inner block after them. An
-address-taken scalar (`(void)&ap;`) gets an 8-byte-aligned slot.
+address-taken scalar (a `va_list` stepped by the SDK's `va_arg`) gets an
+8-byte-aligned slot.
 
 **Change it.** Order the declarations (`fog_clut_fade`: the colour array at
 0x10, then the `RECT`, then the pixel buffer). To put an array above scalars,
