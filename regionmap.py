@@ -468,14 +468,22 @@ def asm_words(region, prog):
     too many at worst)."""
     key = (region, prog)
     if key not in _ASM_WORDS:
-        stubs = set()
-        for path in glob.glob(os.path.join(REPO, "src", "**", "*.c"), recursive=True):
-            stubs.update(re.findall(r"^\s*INCLUDE(?:_REGION)?_ASM\(\s*\"[^\"]*\"\s*,\s*(\w+)\s*\)",
-                                    open(path, errors="replace").read(), re.M))
-        words = set()
         # A release built partly from another's split (an INCLUDE_REGION_ASM
         # of asm/<names-from>/...) uses that split's names too.
         regions = [region] + [r for r in [region_config(region)["names-from"]] if r]
+        # Every INCLUDE_ASM stub counts; an INCLUDE_REGION_ASM one only for
+        # the release whose split it names, or the result would depend on
+        # which old split files a checkout happens to hold.
+        stubs = set()
+        for path in glob.glob(os.path.join(REPO, "src", "**", "*.c"), recursive=True):
+            text = open(path, errors="replace").read()
+            stubs.update(re.findall(r"^\s*INCLUDE_ASM\(\s*\"[^\"]*\"\s*,\s*(\w+)\s*\)", text, re.M))
+            for folder, name in re.findall(
+                    r"^\s*INCLUDE_REGION_ASM\(\s*\"([^\"]*)\"\s*,\s*(\w+)\s*\)", text, re.M):
+                parts = folder.split("/")
+                if len(parts) > 1 and parts[1] in regions:
+                    stubs.add(name)
+        words = set()
         for r in regions:
             for path in glob.glob(os.path.join(REPO, "asm", r, prog, "nonmatchings", "**", "*.s"),
                                   recursive=True):
