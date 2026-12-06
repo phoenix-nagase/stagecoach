@@ -603,6 +603,9 @@ def c_data_ranges(prog, region, load, here=False):
             v = VRAM.search(line)
             if v:
                 cleared.append((int(v.group(2), 16), bool(C_CLEARED.match(line))))
+                # The cleared pieces start where the initialised data ends:
+                # that offset ends the last data piece.
+                offs.append((off, False, False))
                 continue
             c = C_DATA.match(line)
             offs.append((off, bool(c) and (prog, off) not in raws, bool(c) and c.group(1) == ".rodata"))

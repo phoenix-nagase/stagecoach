@@ -51,6 +51,16 @@ class Aligned(unittest.TestCase):
         self.assertEqual(ldalign.aligned(once, end=True), once)
 
 
+    def test_start_of_the_cleared_data(self):
+        self.assertNotIn("ALIGN(8);\n        prog_SBSS_START", ldalign.aligned(SCRIPT))
+        once = ldalign.aligned(SCRIPT, start=True)
+        self.assertIn("    {\n        . = ALIGN(8);\n        prog_SBSS_START = .;\n", once)
+        # only the first start of the section: not prog_BSS_START
+        self.assertNotIn("ALIGN(8);\n        prog_BSS_START", once)
+        self.assertEqual(once.count(". = ALIGN(8);"), 3)
+        self.assertEqual(ldalign.aligned(once, start=True), once)
+
+
 class LoadedSection(unittest.TestCase):
     def test_a_section_the_image_holds_is_left_alone(self):
         loaded = ("    .prog 0x80010000 : AT(prog_ROM_START) SUBALIGN(4)\n"
