@@ -415,5 +415,68 @@ class StringsTest(unittest.TestCase):
                               "      - [0x80, rodata]\n      - [0x100, c, a]\n  - [0x400]\n")
 
 
+class ReleasesTest(unittest.TestCase):
+    """--releases: one block from each release's own definitions."""
+
+    ALL = ["usa", "eur", "fra", "ger", "jpn1", "jpn"]
+
+    def test_condition_uses_the_group_macros(self):
+        self.assertEqual(datac.region_condition(["fra", "ger"]), "defined(REGION_FRA_GER)")
+        self.assertEqual(datac.region_condition(["eur", "fra", "ger", "usa"]),
+                         "defined(REGION_EUROPE) || defined(REGION_USA)")
+        self.assertEqual(datac.region_condition(["jpn"]), "defined(REGION_JPN)")
+
+    def test_same_everywhere_is_one_definition(self):
+        got = datac.merge_object("x", {r: "int x = 1;" for r in self.ALL}, self.ALL)
+        self.assertEqual(got, [(None, "int x = 1;")])
+
+    def test_an_element_that_differs_takes_the_macro(self):
+        texts = {r: 'char *t[2] = {\n    "A",\n    "B",\n};' for r in self.ALL}
+        texts["fra"] = texts["fra"].replace('"B"', '"F"')
+        texts["ger"] = texts["ger"].replace('"B"', '"G"')
+        texts["jpn"] = texts["jpn1"] = texts["jpn"].replace('"B"', '"J"')
+        (cond, text), = datac.merge_object("t", texts, self.ALL)
+        self.assertIsNone(cond)
+        self.assertIn('    USA_FRA_GER_JPN("B", "F", "G", "J"),', text)
+        self.assertIn('    "A",', text)
+
+    def test_other_shapes_are_definitions_under_if(self):
+        texts = {r: "int t[2] = { 1, 2 };" for r in self.ALL}
+        texts["fra"] = "int t[3] = { 1, 2, 3 };"
+        got = datac.merge_object("t", texts, self.ALL)
+        self.assertEqual(got, [("defined(REGION_FRA)", "int t[3] = { 1, 2, 3 };"),
+                               ("else", "int t[2] = { 1, 2 };")])
+
+    def test_an_object_some_releases_lack(self):
+        got = datac.merge_object("t", {"fra": "int t = 1;", "ger": "int t = 1;"}, self.ALL)
+        self.assertEqual(got, [("defined(REGION_FRA_GER)", "int t = 1;")])
+        got = datac.merge_object("t", {"fra": "int t = 1;", "ger": "int t = 2;"}, self.ALL)
+        self.assertEqual([c for c, _ in got], ["defined(REGION_FRA)", "defined(REGION_GER)"])
+
+    def test_neighbours_with_the_same_conditions_share_the_if(self):
+        a = [("defined(REGION_FRA)", "int a = 1;"), ("else", "int a = 0;")]
+        b = [("defined(REGION_FRA)", "int b = 1;"), ("else", "int b = 0;")]
+        got = datac.conditional_lines([[(None, "int z;")], a, b])
+        self.assertEqual(got, ["int z;", "#if defined(REGION_FRA)", "int a = 1;", "int b = 1;",
+                               "#else", "int a = 0;", "int b = 0;", "#endif"])
+
+    def test_merged_order_inserts_a_release_s_own_objects(self):
+        per = {"usa": [("a", "int a;"), ("c", "int c;")],
+               "fra": [("a", "int a;"), ("b", "int b;"), ("c", "int c;")]}
+        lines, problems = datac.merge_releases(per)
+        self.assertEqual(lines, ["int a;", "#if defined(REGION_FRA)", "int b;", "#endif", "int c;"])
+        self.assertEqual(problems, [])
+
+    def test_a_pointed_to_string_is_a_literal_only_in_the_given_spans(self):
+        img = image({0x10: b"Hello\0\0\0", 0x40: w32(LOAD + 0x10)})
+        w = datac.Writer(datac.Types({}, {}), [("usa", img, lambda a: a)], {}, {}, {}, {},
+                         (LOAD, LOAD + 0x100))
+        t = datac.Type("ptr", 4, spelling="char *")
+        self.assertEqual(w.scalar(t, LOAD + 0x10), "(char *)0x80010010")
+        w.literal_spans = [(LOAD, LOAD + 0x20)]
+        self.assertEqual(w.scalar(t, LOAD + 0x10), '"Hello"')
+        self.assertEqual(w.scalar(datac.Type("int", 4, signed=True), LOAD + 0x10), '(int)"Hello"')
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -240,8 +240,9 @@ SUBSEG = re.compile(r"^(\s*- (?:\[|\{\s*start:\s*))(0x[0-9A-Fa-f]+)(.*)$")
 
 def region_config(region):
     """config/<region>/regionmap.txt, # comments allowed:
-    `subsegment <program> <usa offset> <offset here>` fixes a subsegment
-    start the mapping gets wrong; `names-from <release>` names this release's
+    `subsegment <program> <usa offset> <offset here> [<unit>]` fixes a
+    subsegment start the mapping gets wrong (with a unit, only that unit's
+    piece: for two USA pieces at one offset, one of them empty there); `names-from <release>` names this release's
     data that USA lacks after that release's split (both built from one C);
     `raw <program> <usa offset>` keeps as assembly here a piece of data that
     a C file owns in USA (its definitions are under `#ifdef REGION_USA`,
@@ -251,8 +252,9 @@ def region_config(region):
     if os.path.exists(path):
         for line in open(path):
             c = line.split("#", 1)[0].split()
-            if len(c) == 4 and c[0] == "subsegment":
-                out["subsegment"][(c[1], int(c[2], 16))] = int(c[3], 16)
+            if len(c) in (4, 5) and c[0] == "subsegment":
+                key = int(c[2], 16) if len(c) == 4 else (int(c[2], 16), c[4])
+                out["subsegment"][(c[1], key)] = int(c[3], 16)
             elif len(c) == 2 and c[0] == "names-from":
                 out["names-from"] = c[1]
             elif len(c) == 3 and c[0] == "raw":
@@ -268,6 +270,12 @@ def subsegment_text(prefix, offset, rest, raw=False):
         indent = prefix[:len(prefix) - len(prefix.lstrip())]
         return f"{indent}- [0x{offset:X}, data]\n"
     return f"{prefix}0x{offset:X}{rest}\n"
+
+
+def subsegment_unit(rest):
+    """The unit a subsegment line names (`, .rodata, unit]` or `name: unit`), or None."""
+    m = re.search(r"name:\s*([\w.]+)", rest) or re.match(r"\s*,\s*[.\w]+\s*,\s*([\w.]+)\s*\]", rest)
+    return m.group(1) if m else None
 
 
 def subsegment_overrides(region, prog):
@@ -373,6 +381,8 @@ def write_yaml(mp, out_dir, problems):
                 b = other_end
             elif off == 0:
                 b = mp.other.load
+            elif (off, subsegment_unit(m.group(3))) in fixed:
+                b = mp.other.load + fixed[(off, subsegment_unit(m.group(3)))]
             elif off in fixed:
                 b = mp.other.load + fixed[off]
             else:
