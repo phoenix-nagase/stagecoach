@@ -116,11 +116,23 @@ loop is not a loop to loop.c and its references count at depth 1.
   while (0)` in the two arms of case 9 gave `arg` 16 refs (1662 against
   1548). A macro that also held `menu_draw_confirm(mode)` raised `mode` as well
   and overshot (`save_menu_run`).
-- `dx` (5 refs over 31, 3225) lost `s1` to `dy` (2 over 6, 3333); the final
-  `if (dx >= 0) r += 0x800; else r -= 0x800;` inside a `do { } while (0)` gave
-  6 refs, 3870 (`vec_angles_to`).
-- `buf` (6 over 12, 10000) lost `v1` to a walker giv (7 over 9, 15555); the
-  statement after the loop wrapped gave 8 refs (20000) (`func_8006E7A0`).
+- Before wrapping, look for the references a later pass folds away; three
+  wrappers of this kind turned out to be that:
+  - `dx` (5 refs over 31, 3225) lost `s1` to `dy` (2 over 6, 3333). The
+    source was `dx = (a[0] >> 11) - (b[0] >> 11); dx = -dx;`, as the siblings
+    negate theirs (`dx = -m[0]`): two more references at flow, and combine
+    folds the negation into the subtraction, leaving `b - a` with `a` loaded
+    first. A separate `x0 = a[0] >> 11` gives the same instructions and one
+    reference too few (`vec_angles_to`).
+  - `buf` (6 over 12, 10000) lost `v1` to a walker giv (7 over 9, 15555).
+    The statement after the loop was the difference of two addresses in the
+    buffer, `(buf + h[0]) - (buf + h[3])`: two more references of `buf`,
+    which combine cancels (`func_8006E7A0`).
+  - A hex digit loop's pointer giv (11 refs over 17) lost `a0` to the value
+    (18 over 25). The digit was stored in each of the three arms (`if (d <
+    10) buf[i--] = d + '0'; else if (...) buf[i--] = d + 'a' - 10; else
+    ...`), which cross-jumping merges into retail's one store: 17 refs at
+    flow (`font_printf`).
 - A position pointer (26 refs over 333, 3123) lost `s3` to the first loop's
   counter (8 over 76, 3157); the two coordinate differences of that loop
   inside one `do { dx = ...; dz = ...; } while (0)` count its two reads three
@@ -178,9 +190,8 @@ another (`obj_draw_all`), but the listing shows at once what it did.
   temporary set after that call: the add stays there and `y` ranks above the
   loop counter as in retail (`rec_times_frame`: 45 words to a match).
 
-**Examples.** `mnv_bank_turn` (dat00/38640), `save_menu_run` (dat00/menu_select), `vec_angles_to` (dat00/33634),
-`func_8006E7A0` (dat00/title_main), `menu_wipe_init` (dat00/70DCC), `ai_scripted_step` (dat00/ai_air), `ai_follow_obj` (dat00/38640),
-`font_printf` (dat00/47220), `mmdl_draw_ft` (dat00/70DCC), `mnv_op9` (dat00/38640), `map_draw_rows` (dat00/flt_main), `rec_log_layout` (dat00/menu_select).
+**Examples.** `mnv_bank_turn` (dat00/38640), `save_menu_run` (dat00/menu_select), `menu_wipe_init` (dat00/70DCC), `ai_scripted_step` (dat00/ai_air), `ai_follow_obj` (dat00/38640),
+`mmdl_draw_ft` (dat00/70DCC), `mnv_op9` (dat00/38640), `map_draw_rows` (dat00/flt_main), `rec_log_layout` (dat00/menu_select).
 
 ## <a id="life"></a>A shorter or longer life
 

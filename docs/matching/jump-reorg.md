@@ -274,8 +274,13 @@ same (a `goto` shares all of it and comes out smaller).
   `hud_draw_markers`, `plr_orbit_view`, `brief_map_draw`, `plr_m21_accomplished`,
   `menu_init`). Not merged: a copy whose operand cse turns into a
   constant (`snd = 1; ... f(snd, ...)` in the copy became `li a0,1`,
-  `title_game_update`), a store copied into an arm that sched1 moves up before
-  the merge (`mnv_yaw_by`), and a long call block (`debrief_tally_log`). When
+  `title_game_update`) and a long call block (`debrief_tally_log`). A goto
+  from one arm to the other arm's store of a constant can be one variable
+  holding the constant in both: `if (dir < 0) { dir = -1; RAMP(dir) } else
+  { dir = 1; RAMP(dir) }`, the unit's ramp macro in each arm with `dir`
+  itself set first; cse folds `c - dir` to `c + 1` and cross-jumping merges
+  the two `rate = dir` stores, where a literal `-1` / `1` in each store is
+  not merged (`mnv_yaw_by`). When
   the copies merge but registers swap, count the references the copies add:
   a variable set in each copied tail (`arg = 0` in a `NEXT_STATE` macro,
   `return s2`) can rise above a neighbour in global-alloc (`save_menu_run`,
