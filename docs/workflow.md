@@ -861,15 +861,18 @@ adding a second one (libgpu's InitGeom word).
   it through `$gp`, and if a `-G8` unit reaches an initialised small
   variable with `lui`, another file defined it.
 - The exception is a unit's own `.data`: an object of at most eight bytes
-  there (dat00's `flt_str_replay`, a six-character string in a `char [8]`)
-  is in `.data` in retail and reached with `lui`, but cc1 `-G8` puts every
-  definition that small in `.sdata` (the link then fails: "defined in
-  discarded section `.sdata`"). `tools/datac.py` gives such an object
-  `__attribute__((section(".data")))`, which cc1 honours and which maspsx
-  then reaches with `lui`, and a `FAKE(section)` tag on the line above
-  ([tags.md](tags.md)). Some of these are likely elements of a larger
-  object in the original (consecutive pointers read one by one); the tag
-  marks them for that question.
+  there (dat00's `flt_str_replay`, six characters) is in `.data` in retail
+  and reached with `lui`, but cc1 `-G8` puts a definition that small in
+  `.sdata` (the link then fails: "defined in discarded section `.sdata`").
+  For an array the answer is the definition without its size,
+  `char flt_str_replay[] = { ... };`, which cc1 keeps in `.data`
+  ([matching/data.md](matching/data.md#unsized-small)); `tools/datac.py`
+  writes that form, with every element listed. Any other small object (a
+  scalar, a struct) gets `__attribute__((section(".data")))`, which cc1
+  honours and which maspsx then reaches with `lui`, and a `FAKE(section)`
+  tag on the line above ([tags.md](tags.md)). Some of these are likely
+  elements of a larger object in the original (consecutive pointers read one
+  by one); the tag marks them for that question.
 
 ### Values that differ between releases
 
@@ -1526,8 +1529,9 @@ matching C for libapi, libc, libcard, libcd, libetc, libgpu, libgs, libgte,
 libsnd and libspu, from an earlier PsyQ than ours (its `intr.c` is revision
 1.73, ours 1.74; its `sys.c` 1.83, ours 1.129). Read it to see how a library
 function was written; it is AGPL-3.0, so do not copy its text into this
-repository. Its `setIntr` is the same C as our parked draft, so the draft's C is not
-the problem; and the compiler version is not either: GCC 2.6.3 emits the same
+repository. Its `setIntr` is the same C as our parked draft was (the draft's fault was
+the declaration of the data, a symbol per field where the library has one
+struct variable, `matching/cse.md`); the compiler version was not the problem either: GCC 2.6.3 emits the same
 code as 2.7.2 for the four library drafts parked at the time (`setIntr`,
 `StGetNext`, `timeout`, `dma_execute`), and compiles the rest of the library units
 differently from retail (`docs/toolchain.md`). `tools/trycc.py --gcc

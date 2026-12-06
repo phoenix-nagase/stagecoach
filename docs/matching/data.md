@@ -212,6 +212,22 @@ the next symbol leaves. `(table + 1)[c]` compiles as the access to a symbol
 one byte into the table did (`D_8016F971[c]` in dat01's `prnt`), so an
 address inside an object needs no symbol of its own.
 
+<a id="unsized-small"></a>**A small array in `.data`, reached with `lui`, in
+a `-G8` unit** is an array defined without its size and with a brace list:
+`char rows[] = { 0, 1, 2, 6 };`, `char *names[] = { "ON", "OFF" };`. cc1
+decides whether an object is small data when it first sees the declarator,
+and an array with no size has none yet: it goes to `.data` and every access
+in the unit is absolute, whatever size the initialiser gives it. With the
+size written (`char rows[4] = ...`), or declared with a size earlier in the
+unit or a header, the same object goes to `.sdata` and is reached through
+`$gp`. A string initialiser completes the type before that decision
+(`char s[] = "abcdef";` is in `.sdata`), so a short run of characters that
+retail has in `.data` was written as a brace list, without a terminator.
+The zeros after a list that does not fill a word are the next object's
+alignment. Only a scalar or a struct of 8 bytes or less in `.data` still
+needs a section attribute (`FAKE(section)`); such an object is probably part
+of a larger one in the original.
+
 ## <a id="rodata"></a>Strings, literals and jump tables
 
 **Why.** The compiler emits a literal into `.rdata` when the first function

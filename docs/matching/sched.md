@@ -335,6 +335,19 @@ and is a barrier for both scheduling passes. Treat it as a last resort and
 say so in a comment. `__asm__("" :: "r"(k))` keeps a value live but costs a
 delay slot ([unsolved.md](unsolved.md)).
 
+What the barrier replaces, from sched1's log (`ccdump.py sched`): the copy
+of the call's result into its variable is "birthing" (a pseudo set once), so
+when its last user is placed it gets the raised priority, is placed at once,
+the call follows it, and the priority-1 leaves (`i = 0`, the constants
+hoisted out of the loop) end up above the call. A copy into a variable that
+is set twice is not raised, and the leaves then stay below the call. Tried
+for `hud_init_prims`: advancing the pointer for the last store (`base +=
+0x1FB0; hud_circle = base;`) keeps the constants below the call but puts
+them after the pointer's uses (6 words); reusing a variable of another block
+for the result makes it a global-alloc pseudo that loses `v0` to the block's
+temporaries. Still open: a second set of the result variable inside the
+first block that is not dead.
+
 **Examples.** `hud_init_prims` (dat00/hud_draw).
 
 ## <a id="ties"></a>Ties between raised insns, and between plain ones

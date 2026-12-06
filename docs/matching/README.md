@@ -152,6 +152,8 @@ runs; most alias problems are a record that should be a struct.
 | `sw v0,0(a0)` where retail has `lui at; sw v0,K(at)` | [cse.md#constant-address-pseudo](cse.md#constant-address-pseudo) |
 | A copy retail has twice, the build once (or folded into an argument) | [cse.md#combine-arg](cse.md#combine-arg) |
 | `$gp` access where retail uses `lui`, or the reverse | [data.md#gp](data.md#gp), [data.md#per-unit](data.md#per-unit), [assembler.md#indexed-gp](assembler.md#indexed-gp) |
+| An array of 8 bytes or less in `.data`, reached with `lui`, in a `-G8` unit | [data.md#unsized-small](data.md#unsized-small) |
+| A member's address as the base register, its neighbours at negative offsets (`la a1,sym+4`, `-4(a1)`) | [cse.md#related-values](cse.md#related-values) |
 | An extra load-delay `nop` after an indexed load | [assembler.md#indexed-gp](assembler.md#indexed-gp) |
 | `bnez; break 7` after a divide | [assembler.md#divide](assembler.md#divide) |
 | Struct copy: loads all before stores, or `lwl`/`lwr` | [frontend.md#copies](frontend.md#copies), [alias.md#blkmode](alias.md#blkmode) |

@@ -16,7 +16,8 @@ idea.
   computation through it, so the copy and the computation cannot both come
   out as retail has them (18 or 31 words off). Draft and attempts in
   `drafts/eur/boot_init_prims.main.c`.
-- `setIntr` is in C through a stand-in, see [below](#stand-ins).
+- (`setIntr` is solved: its environment is one struct variable, see
+  [cse.md](cse.md#related-values).)
 
 ## <a id="sched"></a>sched1
 
@@ -79,14 +80,9 @@ For the 70DCC pointer constants (`pB8 = (int *)0x1F8003B8; ...`), assigning only
 ## <a id="stand-ins"></a>Matched only with a stand-in
 
 These are in C but through a form the original probably did not have:
-- `hud_init_prims`: an empty `__asm__("");` after a call.
+- `hud_init_prims`: an empty `__asm__("");` after a call (what it stands
+  for and what was tried: [sched.md](sched.md#barrier)).
 - `title_init_slots`: one dead store as `*(volatile int *)&D_800B8008 = ...`.
-- <a id="setintr"></a>`setIntr` (all three programs): retail's `-4(a1)` and
-  `0x2C(a1)` are related-value addresses that the cse after loop folds back
-  to symbol+offset in every plain form (the original was likely built with
-  other cse flags; unit libcd (main) cannot take `-fno-rerun-cse-after-loop`). An
-  empty asm with an operand, `__asm__("" : "=r"(h) : "0"(intrEnv.handlers))`,
-  hides the table's address from cse ([cse.md](cse.md#related-values)).
 - `hud_msg_post`, `acsel_frame`, `mnv_rise_turn`: an empty `do { } while (0);`
   after a store; `mnv_rise_turn` also matches with `-fno-schedule-insns` and no
   `do`, so the original form there is unknown.
