@@ -726,6 +726,17 @@ init; do { ... } while (...); }` with the initialising statements inside the
 ## <a id="bounds"></a>Loop bounds
 
 **Change it.**
+- A clearing loop that keeps both a stepped pointer and an up-counter
+  compared with a literal (`sh zero,0(a1); addiu a0,1; slti v0,a0,10; bnez;
+  addiu a1,2`), where every plain form is reversed to a count-down or loses
+  the counter: the array is `volatile`. A volatile store in the body stops
+  loop.c reversing the loop and eliminating the counter, and the indexed
+  form `for (i = 0; i < 10; i++) T[i] = 0;` then gives retail's code
+  (`_spu_init`, which had needed a `goto` loop over a hand-stepped pointer).
+- A retry loop whose constants (`li v1,1`, `li v0,-1`) are loaded inside it:
+  write the retried call as the `while` condition and the give-up test in
+  the body, `while (f() != 1) { if (i-- == 0) { ...; return 0; } }`
+  (`CdInit`); a `for`/`do` around an `if (f() == 1)` hoists them.
 - `int n = 0x35C; while (i < n) { i++; ... }` keeps an up-counter compared with
   a register; a literal bound lets the loop be reduced to a pointer compare or
   a count-down (`save_sys_check_sum`).
