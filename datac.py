@@ -751,20 +751,52 @@ SECTION_TAG = ("/* FAKE(section): small object retail has in .data, reached with
                "cc1 -G8 would put it in .sdata */")
 
 
+SMALL_ARRAY = re.compile(r"(?P<head>[^=\[]*\b(?P<name>\w+))\[(?P<n>\d+)\] = \{ (?P<items>[^{}\"]*?),? \};(?P<tail>.*)$")
+
+
+def unsized_array(text, hdecls):
+    """A one-line, one-dimensional array definition with a brace list,
+    rewritten without its size and with every element listed, or None when
+    the text is not one or a header declares the array with a size.
+
+    cc1 decides whether an object is small data when it first sees its
+    declarator: an array with no size has none yet, so `char s[] = { 1, 2 };`
+    stays in .data and is reached with lui, whatever its final size (a string
+    initialiser completes the type first, so that form does not work)."""
+    m = SMALL_ARRAY.match(text)
+    if not m:
+        return None
+    h = hdecls.get(m.group("name"), (None, None))[1]
+    if h is not None and re.search(r"\[\s*\w+\s*\]", h.group("dims") or ""):
+        return None
+    items = [x.strip() for x in m.group("items").split(",")]
+    n = int(m.group("n"))
+    if not all(items) or len(items) > n:
+        return None
+    items += ["0"] * (n - len(items))
+    return f"{m.group('head')}[] = {{ {', '.join(items)} }};{m.group('tail')}"
+
+
 def lay_out(w, types, hdecls, unit, start, end, refs, small=0):
     """The definitions for start..end from a Writer's symbols, declarations
     and images: (lines, names defined, problems, symbol-file lines).
 
     small is the unit's -G threshold when the range is .data: cc1 puts an
     object of at most that many bytes in .sdata (and maspsx then reaches it
-    through $gp), so such an object gets a section attribute and a tag."""
+    through $gp). A small array is written without its size, which keeps it
+    in .data (unsized_array); any other small object gets a section
+    attribute and a tag."""
     by_addr, variables, images, later = w.by_addr, w.variables, w.images, w.later
     usa_image = images[0][1]
 
     def emit(text, size):
         if 0 < size <= small:
-            text = text.replace(" = ", ' __attribute__((section(".data"))) = ', 1)
-            out.append(SECTION_TAG)
+            unsized = unsized_array(text, hdecls)
+            if unsized:
+                text = unsized
+            else:
+                text = text.replace(" = ", ' __attribute__((section(".data"))) = ', 1)
+                out.append(SECTION_TAG)
         out.append(text)
 
     def declared_type(a):

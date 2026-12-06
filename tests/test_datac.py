@@ -159,14 +159,24 @@ class LayOutTest(unittest.TestCase):
 
     def test_small_objects_of_a_gp_unit_stay_in_data(self):
         """In a -G8 unit cc1 puts an object of at most 8 bytes in .sdata;
-        one in .data gets a section attribute, tagged on the line above."""
-        usa = image({0: b"ab\0\0" + bytes(4) + w32(1, 2, 3)})
-        out, _, _ = self.lay({"s": "char [8]", "t": "int [3]"},
-                             ["extern char s[];", "extern int t[];"],
-                             usa, {LOAD: "s", LOAD + 8: "t"}, 0, 20, small=8)
+        an array in .data is written without its size, which cc1 keeps in
+        .data, and any other object gets a section attribute, tagged on the
+        line above."""
+        usa = image({0: b"ab\0\0" + bytes(4) + w32(1, 2, 3) + w32(7)})
+        out, _, _ = self.lay({"s": "char [8]", "t": "int [3]", "v": "int"},
+                             ["extern char s[];", "extern int t[];", "extern int v;"],
+                             usa, {LOAD: "s", LOAD + 8: "t", LOAD + 20: "v"}, 0, 24, small=8)
+        self.assertEqual(out, ["char s[] = { 0x61, 0x62, 0, 0, 0, 0, 0, 0 };",
+                               "int t[3] = { 1, 2, 3 };",
+                               datac.SECTION_TAG,
+                               'int v __attribute__((section(".data"))) = 7;'])
+
+    def test_small_array_declared_with_a_size_keeps_the_attribute(self):
+        usa = image({0: b"ab\0\0"})
+        out, _, _ = self.lay({"s": "char [4]"}, ["extern char s[4];"],
+                             usa, {LOAD: "s"}, 0, 4, small=8)
         self.assertEqual(out, [datac.SECTION_TAG,
-                               'char s[8] __attribute__((section(".data"))) = { 0x61, 0x62 };',
-                               "int t[3] = { 1, 2, 3 };"])
+                               'char s[4] __attribute__((section(".data"))) = { 0x61, 0x62 };'])
 
     def test_definitions_from_the_header_lines(self):
         usa = image({0: w32(3, 0x10, 0x20, 0x40, 1)})

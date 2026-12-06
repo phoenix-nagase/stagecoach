@@ -861,15 +861,18 @@ adding a second one (libgpu's InitGeom word).
   it through `$gp`, and if a `-G8` unit reaches an initialised small
   variable with `lui`, another file defined it.
 - The exception is a unit's own `.data`: an object of at most eight bytes
-  there (dat00's `flt_str_replay`, a six-character string in a `char [8]`)
-  is in `.data` in retail and reached with `lui`, but cc1 `-G8` puts every
-  definition that small in `.sdata` (the link then fails: "defined in
-  discarded section `.sdata`"). `tools/datac.py` gives such an object
-  `__attribute__((section(".data")))`, which cc1 honours and which maspsx
-  then reaches with `lui`, and a `FAKE(section)` tag on the line above
-  ([tags.md](tags.md)). Some of these are likely elements of a larger
-  object in the original (consecutive pointers read one by one); the tag
-  marks them for that question.
+  there (dat00's `flt_str_replay`, six characters) is in `.data` in retail
+  and reached with `lui`, but cc1 `-G8` puts a definition that small in
+  `.sdata` (the link then fails: "defined in discarded section `.sdata`").
+  For an array the answer is the definition without its size,
+  `char flt_str_replay[] = { ... };`, which cc1 keeps in `.data`
+  ([matching/data.md](matching/data.md#unsized-small)); `tools/datac.py`
+  writes that form, with every element listed. Any other small object (a
+  scalar, a struct) gets `__attribute__((section(".data")))`, which cc1
+  honours and which maspsx then reaches with `lui`, and a `FAKE(section)`
+  tag on the line above ([tags.md](tags.md)). Some of these are likely
+  elements of a larger object in the original (consecutive pointers read one
+  by one); the tag marks them for that question.
 
 ### Values that differ between releases
 
