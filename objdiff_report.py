@@ -10,7 +10,7 @@ that use objdiff count when they compare the matching build with itself
 (Silent Hill's and FF7's decompilations, for example), in objdiff's format
 (report.proto in objdiff-core, version 2):
 
-- a unit for each C file, named `<program>/<file>` (`dat00/flt_main`), with the
+- a unit for each C file, named `<program>/<file>`, with the
   functions its object defines; functions of the code region that no C file
   defines go into a unit `<program>/asm`;
 - a function is matched (fuzzy match 100) when it is written in C, and
@@ -63,12 +63,16 @@ HASM = re.compile(r'^\s*INCLUDE(?:_REGION)?_ASM\(\s*"[^"]*"\s*,\s*(\w+)\s*\);\s*
 SECTION = re.compile(r"\]\s+(\S+)\s+(\S+)\s+[0-9a-f]+\s+[0-9a-f]+\s+([0-9a-f]+)\s+[0-9a-f]+\s+([A-Za-z]*)\s+\d+")
 # A raw data split that was never C: its yaml line follows a comment that
 # says so, `# HASM(data): the tables of a hand-written routine` (docs/tags.md).
-HASM_DATA = re.compile(r"((?:^[ \t]*#[^\n]*\n)+)[ \t]*- \[0x[0-9A-Fa-f]+,\s*\w+,\s*(\w+)\]", re.M)
+# The line is a list (`- [0xFB40, data, name]`) or, for a cleared piece, a
+# mapping with a name (`- {start: ..., type: sbss, vram: ..., name: name}`).
+HASM_DATA = re.compile(r"((?:^[ \t]*#[^\n]*\n)+)[ \t]*- (?:\[0x[0-9A-Fa-f]+,\s*\w+,\s*(\w+)\]"
+                       r"|\{[^}\n]*\bname:\s*(\w+)[^}\n]*\})", re.M)
 
 
 def hasm_data(yaml_text):
     """Names of the raw splits of a splat config marked HASM(data)."""
-    return {name for comment, name in HASM_DATA.findall(yaml_text) if "HASM(data):" in comment}
+    return {listed or mapped for comment, listed, mapped in HASM_DATA.findall(yaml_text)
+            if "HASM(data):" in comment}
 
 
 INCLUDE = re.compile(r'^\s*\.include\s+"asm/[^"]*/nonmatchings/[^"]*/(\w+)\.s"', re.M)

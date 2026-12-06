@@ -23,6 +23,7 @@ becomes the reason (shortened if long).
 | `FAKE(var)` | an extra variable, or a deliberately shared or split one, kept for register allocation or evaluation order; only where a comment already says so | `u32 m; /* FAKE(var): the mask is a variable set before the colour bytes */` |
 | `FAKE(asm)` | `__asm__("")` or other inline asm inside a function body | `__asm__(""); /* FAKE(asm): keeps the stores below the call's constants */` |
 | `FAKE(section)` | a section attribute on a data definition: a scalar or struct of at most 8 bytes that retail has in `.data` (reached with `lui`), defined in a `-G8` unit where cc1 would put it in `.sdata`; `tools/datac.py` writes it. An array needs none: defined without its size (`char s[] = { ... };`) it stays in `.data` | `/* FAKE(section): small object retail has in .data, ... */` above `char s[8] __attribute__((section(".data"))) = { ... };` |
+| `FAKE(link)` | a definition that stands in for the original linker: a common (`int x;`) defined at the address that linker gave it, with a section attribute (`.bss`, `.sbss`) and `-fno-common`, in a program's `commons.c` ([workflow.md](workflow.md), "Cleared data"); one tag above the definitions | `/* FAKE(link): the commons in the original linker's order */` above `COMMON(disp_buf, 4);` |
 | `ALIAS` | one piece of data reached under a second name: an `__asm__("D_...")` label on a declaration, a second symbol for the middle of an array or struct, a block-scope `extern` that re-declares a global with another type or size | `extern char *hud_gauge_prims_1; /* ALIAS: second element of hud_gauge_prims under its own name */` |
 | `PROTO` | a declaration that is knowingly not the real one: a function defined or declared unprototyped `()` on purpose, called with another argument count, or declared with another return type in one unit | `extern void f(); /* PROTO: defined with 3 arguments; callers pass 1 */` |
 
@@ -85,7 +86,7 @@ two kinds of range behind, each with a tag that `tools/tags.py --data` lists:
 
   It is the fallback for a range whose values differ between releases in ways
   the region macros (`USA_EUR(u, e)` and the rest, `include/common.h`) do not
-  cover: `tools/datac.py --usa-only` writes it, and each other release keeps
+  cover: `tools/datac.py --reference-only` writes it, and each other release keeps
   the range as a raw split through a `raw <program> <offset>` line in its
   `config/<region>/regionmap.txt`. `tools/datac.py` also writes the tag on a
   single value it could fit no macro to (`5 /* REGION(data): fra 6, ger 7 */`):

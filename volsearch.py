@@ -8,8 +8,8 @@ are volatile is not visible in a draft. This tries it: given a candidate where
 each global is declared on its own `extern` line, it marks subsets of them
 volatile, smallest subsets first, and reports the first that matches.
 
-    tools/volsearch.py candidate.c 0x801CDDE8 112 -G 8
-    tools/volsearch.py candidate.c 0x801CDDE8 112 -G 8 --max 3
+    tools/volsearch.py candidate.c <addr> <size> -G 8
+    tools/volsearch.py candidate.c <addr> <size> -G 8 --max 3
 
 Matching here is trycc's: an exact match, or one differing only in fields the
 linker fills in. Confirm with `make`.

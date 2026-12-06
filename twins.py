@@ -21,6 +21,8 @@ Tiers, best first:
   near    the closest source function by sequence similarity at or above
           --near (default 0.9) on the gp-tier tokens. Related, not the same.
 
+Examples from Bellissima (programs main, dat00, dat01):
+
     tools/twins.py dat01                  # summary, source main
     tools/twins.py dat01 --list           # every target function and its twin
     tools/twins.py dat01 --runs           # runs of twins of converted C
@@ -29,8 +31,8 @@ Tiers, best first:
     tools/twins.py dat01 --transplant src/dat01/libgpu.c   # stubs -> source C
     tools/twins.py dat00 --source dat01   # any pair of programs
 
---transplant into a program with shared headers (include/<program>/, as dat00
-and dat01 have) writes no declaration into the C file. A global or prototype
+--transplant into a program with headers of its own (include/<program>/, as
+Bellissima's dat00 and dat01 have) writes no declaration into the C file. A global or prototype
 the new C needs and the headers lack goes into variables.h or functions.h at
 its address's place, a missing typedef at the end of structs.h, and where
 functions.h already has a prototype for a function being transplanted, the
@@ -421,10 +423,8 @@ def small_data(path):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import batch
     rel = os.path.relpath(path, REPO)
-    m = re.fullmatch(r"src/(?:(\w+)/)?(\w+)\.c", rel)
-    if m and f"{m.group(1) or 'main'}/{m.group(2)}" in batch.gp_units():
-        return 8
-    return 0
+    unit = os.path.splitext(os.path.basename(rel))[0]
+    return batch.gp_units().get(f"{P.program_of_path(rel)}/{unit}", 0)
 
 
 # The parameter declarations of an old-style (K&R) definition, between its

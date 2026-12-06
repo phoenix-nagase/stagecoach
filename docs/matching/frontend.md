@@ -566,6 +566,13 @@ q->f38 = i * 2;` and `q->f3C = q->f44 = -i;` gave a last block's store order.
 **Examples.** `msel_data_layout` (dat00/menu_select), `rank_grid_label` (dat00/70DCC), `flt_init_light` (dat00/flt_main),
 `fx_spawn_debris` (dat00/19078), `save_sys_merge` (dat00/62720).
 
+A call's result stored to a record field and then tested, where the field
+form came out three instructions longer than a word-indexed store (`r = f();
+((int *)LIST)[i * 3] = (int)r; if (r == 0)`): write the store in the test,
+`if ((LIST[i].entry = f(..)) == 0) return 0;`. The index is then scaled after
+the call, as retail has it (`cdq_stream_ctl`, `cdq_set_stream_list`, the three
+programs' cd_queue).
+
 ## <a id="bitfields"></a>Bitfields
 
 **Seen.** A value computed before the word is read, an `lh` for a 9-bit field,
@@ -680,6 +687,11 @@ copy has its own locals and its own returns.
   `plr_throttle` with `plr_speed_down`, `plr_speed_drift`). The second half of
   `hud_draw_number` is `hud_draw_small_text` inlined; integrating it needs the real
   function made `inline` in its unit.
+- A search written with a `goto` to a shared check (`for (..) if (key ==
+  *p) { r = i + 1; goto check; }` then `r = 0; check:`) is the lookup
+  function defined just above, inlined: its two returns are the two sets of
+  `r`. `r = tgt_attacker_rank(a)` with that function declared `inline`
+  matched `tgt_attack_role` with no label.
 - A helper that looks like another unit's, expanded inline, is the sign that
   the unit boundary is wrong: an `inline` function is expanded only in its own
   translation unit. Move the caller into the helper's file (or the reverse),

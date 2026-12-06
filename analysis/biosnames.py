@@ -27,6 +27,11 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import project  # noqa: E402
+
+P = project.load()
+
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # (vector, function) -> PsyQ name. Numbers from the BIOS function summary
@@ -86,7 +91,7 @@ SHAPE = re.compile(
     r"addiu \$t1, \$zero, (0x[0-9A-F]+|\d+)$")
 
 
-def stubs(program, region="usa"):
+def stubs(program, region=P.reference):
     """[(address, name, vector, number, exact)] of every function that starts
     with a stub; exact when the function is the stub alone."""
     out = []
@@ -109,7 +114,7 @@ def stubs(program, region="usa"):
 
 
 def main():
-    programs = sys.argv[1:] or ["main", "dat00", "dat01"]
+    programs = sys.argv[1:] or list(P.program_names())
     for p in programs:
         print(f"# {p}")
         seen = {}

@@ -363,8 +363,9 @@ or reduced, and its references count at depth 1 for the allocators. A `while
 duplicated.
 
 **Change it.**
-- `top: ... if (i < n) goto top;` with `int i = 0` declared first in the block
-  keeps a load at a fixed offset unreduced (`menu_update`).
+- A load at a fixed offset that is not reduced does not by itself mean a
+  goto loop: see the indexed `do`-`while` below (`menu_update`, once written
+  `top: ... if (i < n) goto top;`).
 - Signs of a goto-closed outer loop around real inner loops: the inner loops'
   constants stay in the inner preheaders, an `addiu v0,s7,8; slt v0,s1,v0`
   end test is recomputed in every pass (`if ((int)p5 < (int)(base + 2)) goto
@@ -384,10 +385,31 @@ duplicated.
   (0)`): `for (i = 0; i < 2; i++)` with `menu_wipe_strips[i]` and
   `menu_wipe_bars[i]` written out and literal colours matched, loop.c
   hoisting the 8 and 16 into the saved registers retail has.
-- A goto loop with the 1 in a variable set before the calls gives retail's
-  test at the top and `j` at the bottom (`title_run`). A loop with a
-  constant held in a saved register and no rotation:
-  `one = 1; top: if (x != one) { ...; goto top; }`.
+- A test at the top with `j` back at the bottom and the compared constant
+  in a saved register is not a goto loop: `while (1) { if (x == 1) break;
+  ...calls... }` is left unrotated by jump (there is no entry jump to the
+  test for it to duplicate), loop.c still sees it and hoists the 1, and
+  sched1 places the hoisted `li` among the calls in front
+  (`title_run`). *Earlier belief:* this needed `one = 1; top: if (x != one)
+  { ...; goto top; }`.
+- Before settling on a goto for an outer loop around real inner loops, try
+  `do { ... } while ((int)p5 < (int)(base + 2));` with the same
+  hand-stepped pointers and the constant in a variable set first: it
+  matched `disp_init` with the end test recomputed in every pass, as the
+  goto did (the `base + 2` lives one insn, so it is not hoisted). The
+  constant has to stay a variable (`mode = 4;`): written as a literal it
+  was not put in a saved register.
+- A countdown over records that retail keeps as one base register with a
+  field offset (`lh 12(a0)`, `addiu a0,a0,44`), with the count, two flags
+  and the table loaded into locals in front under `if (count > 0)`: an
+  indexed `do { if (a || b) if (p[i].step > 0) p[i].step--; i++; } while (i
+  < n);` inside that `if`. A hand-stepped `p` in a `do`-`while` moved the
+  base to the field; a `for` kept a second entry test (`menu_update`'s
+  window loop, dat00/67AC4).
+- A wait loop whose exit is the callee's result and whose body has two
+  `return 0` tests is `i = N; while (f(..) != 0) { if (stop) return 0; if
+  (--i == 0) return 0; }`, not a `for` with a `goto` out (`mov_next`,
+  dat01/movie; the shape of the library sample's wait).
 - A loop body retail has twice is a goto loop (entry copy, `goto test;`, loop
   copy). When both copies end in the same call and return, put the label
   (`quit:`) on the first copy and `goto quit;` from the later one, since

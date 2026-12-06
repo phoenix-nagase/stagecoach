@@ -2,8 +2,8 @@
 """List and lint the searchable comment tags that mark steering forms.
 
     tools/tags.py                       # every tag: file:line TAG(kind) function reason
-    tools/tags.py --kind goto           # one kind (pad dead block goto expr var asm section alias proto)
-    tools/tags.py --program dat01       # one program (main, dat00, dat01)
+    tools/tags.py --kind goto           # one kind (pad dead block goto expr var asm section link alias proto)
+    tools/tags.py --program <program>   # one program (stagecoach.toml)
     tools/tags.py --count               # totals per tag and kind
     tools/tags.py --lint                # steering forms without a tag; exit 1 if any
     tools/tags.py --lint --drafts       # the same over drafts/ too
@@ -51,7 +51,7 @@ import project  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 P = project.load()
 
-KINDS = ("pad", "dead", "block", "goto", "expr", "var", "asm", "section")
+KINDS = ("pad", "dead", "block", "goto", "expr", "var", "asm", "section", "link")
 TAG_RE = re.compile(r"^\s*\*?\s*(?:FAKE\((%s)\)|(ALIAS)|(PROTO)):\s*(.*)$" % "|".join(KINDS), re.S)
 ROWTAG_RE = re.compile(r"\[((?:pass|asm):[\w-]+)\]")
 
@@ -392,6 +392,9 @@ FUNC_NAME = re.compile(r"func_[0-9A-Fa-f]{8}$")
 # A statement that changes nothing: `x |= 0;`, `x &= ~0;`, `x *= 1;`.
 NOOP_RE = re.compile(r"(?:\|=|\^=|\+=|-=|<<=|>>=)\s*0[uUlL]*\s*;|&=\s*(?:~0[uUlL]*|-1|0xFFFFFFFF[uU]?)\s*;|[*/]=\s*1[uUlL]*\s*;")
 SECTION_RE = re.compile(r"__attribute__\s*\(\(\s*section\b")
+# A section attribute that names a cleared section: a definition that stands
+# in for the linker's allocation of a common (FAKE(link)).
+CLEARED_SECTION_RE = re.compile(r'section\s*\(\s*"\.s?bss"')
 VOLATILE_RE = re.compile(r"\(\s*(?:\w+\s+)*volatile\b[^()]*\)")
 # The same cast on a constant address is a hardware register's type, which is
 # what it says: `volatile u32 *gp0 = (volatile u32 *)0x1F801810;`.
@@ -467,7 +470,7 @@ def lint_source(src, rel, allow):
         if "__asm__" in l:
             add(i, "asm")
         if SECTION_RE.search(l):
-            add(i, "section")
+            add(i, "link" if CLEARED_SECTION_RE.search(src.raw[i - 1]) else "section")
         if VOLATILE_RE.search(REGISTER_CAST.sub("", l)):
             add(i, "volatile")
         pm = PROTO_RE.match(l)
@@ -532,7 +535,7 @@ def main():
     _venv.reexec()
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--kind", help="one kind: pad dead block goto expr var asm section alias proto "
+    ap.add_argument("--kind", help="one kind: pad dead block goto expr var asm section link alias proto "
                     "(with --parked: a row tag such as asm:handwritten)")
     ap.add_argument("--program", help=", ".join(P.programs))
     ap.add_argument("--count", action="store_true", help="totals per tag and kind")

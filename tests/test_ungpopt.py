@@ -134,6 +134,23 @@ labels:
         self.assertNotIn(".section .data", out)
         self.assertIn("\t.globl\tlabels\n\t.data\n\t.align\t2\nlabels:", out)
 
+    def test_a_cleared_section_attribute_is_written_short(self):
+        text = """\t.globl\tsmall
+\t.section .sbss,"aw",@progbits
+\t.align\t2
+small:
+\t.space\t4
+\t.globl\tbig
+\t.section .bss,"aw",@progbits
+\t.align\t3
+big:
+\t.space\t24
+"""
+        out = self.run_tool(text)
+        self.assertNotIn("@progbits", out)
+        self.assertIn("\t.section .sbss\n\t.align\t2\nsmall:", out)
+        self.assertIn("\t.section .bss\n\t.align\t3\nbig:", out)
+
 
 if __name__ == "__main__":
     unittest.main()

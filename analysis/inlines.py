@@ -13,7 +13,7 @@ one object, and every function between them with it.
 
 Lists the functions nothing calls (no jal, no address taken in code, no
 pointer in the image outside code), and for each the later functions that
-hold its body, with the unit of each (config/usa/<program>.yaml). --all
+hold its body, with the unit of each (config/<reference>/<program>.yaml). --all
 looks for the body of every function, called or not: a function with
 callers elsewhere can be inline in its own unit too, but two functions
 written alike also show up, so read the code before using a row.
@@ -136,7 +136,7 @@ def units(program, repo):
     import twins
     load = twins.PROGRAMS[program][0]
     out = []
-    path = os.path.join(repo, "config", "usa", "%s.yaml" % program)
+    path = os.path.join(repo, "config", twins.P.reference, "%s.yaml" % program)
     for line in open(path):
         m = re.match(r"\s*- \[0x([0-9A-Fa-f]+), c, (\w+)\]\s*(#\s*between)?", line)
         if m:
@@ -146,13 +146,14 @@ def units(program, repo):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("program", nargs="?", default="dat00")
+    ap.add_argument("program", nargs="?", help="default: the project's default_program")
     ap.add_argument("--all", action="store_true", help="look for every function's body, not only the uncalled")
     ap.add_argument("--ratio", type=float, default=0.9, help="share of the body a host must hold (0.9)")
     ap.add_argument("--min", type=int, default=6, help="smallest body, in instruction shapes (6)")
     a = ap.parse_args()
     import twins
-    p = twins.Program(a.program, "usa")
+    a.program = a.program or twins.P.default_program
+    p = twins.Program(a.program, twins.P.reference)
     us = units(a.program, twins.REPO)
     starts = [u[0] for u in us]
     funcs = {f: s for f, (s, _) in p.funcs.items() if us and f >= starts[0]}

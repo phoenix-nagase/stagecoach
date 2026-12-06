@@ -17,6 +17,7 @@ status 1 if either check fails.
 import argparse, glob, os, re, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
 import rename  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -41,7 +42,8 @@ def errors(draft):
                            capture_output=True, text=True)
         if r.returncode:
             return r.stderr.strip().splitlines()[-1:] or ["cpp failed"]
-        r = subprocess.run([os.path.join(GCC, "cc1"), "-quiet", "-O2", i, "-o", os.devnull],
+        r = subprocess.run([os.path.join(GCC, "cc1"), "-quiet"] + list(project.load().cc1_flags)
+                           + [i, "-o", os.devnull],
                            capture_output=True, text=True)
         errs = [l.split(": ", 1)[-1] for l in r.stderr.splitlines()
                 if "warning:" not in l and "previous declaration" not in l

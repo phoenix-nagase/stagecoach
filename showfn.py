@@ -2,9 +2,9 @@
 """A function's assembly, compactly: one instruction per line with its address.
 
     tools/showfn.sh <function>                    find the unit itself
-    tools/showfn.sh -p dat00 <function>           only look in that program
+    tools/showfn.sh -p <program> <function>       only look in that program
     tools/showfn.sh [program/]<unit> <function>   as before: 3610 func_801CB834,
-                                                  dat00/hud_draw func_8005A394
+                                                  <program>/<unit> <function>
     tools/showfn.sh --size <function>             just the header line
 
 The first line is a header `# 0x<addr> 0x<size> <prog>/<unit>`: the address and

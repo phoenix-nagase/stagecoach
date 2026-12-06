@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """List the next functions to convert, as a batch for one worker.
 
-    tools/batch.py dat00 --units 51B54,70DCC --max-size 0x140 -n 25
+    tools/batch.py <program> --units <unit>,<unit> --max-size 0x140 -n 25
 
 Prints one line per function, smallest first:
 
@@ -52,26 +52,30 @@ RODATA = {p.name: p.rodata for p in P.programs.values()}
 
 
 def gp_units():
-    """C files the Makefile builds with a non-zero -G, as program/unit.
+    """{program/unit: -G} for the C files the Makefile builds with a non-zero -G.
 
-    Either named one by one on a `...: SDATA_G := 8` line, or, for a program
-    with a `<PROGRAM>_G0 := units` line, every unit of it not named there.
+    Either named one by one on a `...: SDATA_G := <n>` line, or, for a program
+    with a `<PROGRAM>_G0 := units` line, every unit of it not named there (at
+    the -G of the line that names the rest, else the program's sdata_g).
     """
-    units = set()
+    units = {}
     text = open(os.path.join(REPO, "Makefile")).read().replace("\\\n", " ")
     for line in text.splitlines():
-        if "SDATA_G :=" in line and not line.startswith("#"):
+        g = re.search(r"SDATA_G\s*:=\s*(\d+)", line)
+        if g and int(g.group(1)) and not line.startswith("#"):
             for o in re.findall(r"src/(?:(\w+)/)?(\w+)\.c\.o", line):
-                units.add(f"{o[0] or P.boot.name}/{o[1]}")
+                units[f"{o[0] or P.boot.name}/{o[1]}"] = int(g.group(1))
         m = re.match(r"(\w+)_G0\s*:=\s*(.*)", line)
         if m:
             program, g0 = m.group(1).lower(), set(m.group(2).split())
             if program not in P.programs:
                 continue
+            rest = re.search(r"filter-out \$\(%s_G0\b.*SDATA_G\s*:=\s*(\d+)" % m.group(1), text)
+            n = int(rest.group(1)) if rest else P.programs[program].sdata_g
             for path in glob.glob(os.path.join(REPO, P.programs[program].source_glob)):
                 unit = os.path.basename(path)[:-2]
-                if unit not in g0:
-                    units.add(f"{program}/{unit}")
+                if unit not in g0 and n:
+                    units[f"{program}/{unit}"] = n
     return units
 
 
@@ -161,7 +165,7 @@ def main():
     ap.add_argument("--skip-marked", action="store_true",
                     help="also leave out the functions splat marks Handwritten; off by default, "
                          "since splat also marks compiled functions that use GTE macros "
-                         "(dat00/flt_main)")
+                         "(Bellissima's dat00/flt_main)")
     args = ap.parse_args()
 
     srcdir = os.path.join(REPO, P.program(args.program).sources)
@@ -180,7 +184,7 @@ def main():
         unit = os.path.basename(path)[:-2]
         if (want and unit not in want) or unit in skip:
             continue
-        G = 8 if f"{args.program}/{unit}" in gp else 0
+        G = gp.get(f"{args.program}/{unit}", 0)
         for fn in re.findall(r'INCLUDE_ASM\("[^"]+", (\w+)\)', open(path).read()):
             key = (args.program, fn)
             if key in held:

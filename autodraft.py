@@ -23,6 +23,7 @@ import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import batch  # noqa: E402
 import project  # noqa: E402
 
 P = project.load()
@@ -35,8 +36,6 @@ TOOLCHAIN = os.path.join(REPO, "tools", "toolchain", "gcc-2.7.2-psx")
 BOLD, DIM, GREEN, YELLOW, RED, RESET = (
     "\033[1m", "\033[2m", "\033[32m", "\033[33m", "\033[31m", "\033[0m")
 
-# Units compiled with a non-zero small-data threshold.
-SMALL_DATA_UNITS = {"cd_loader": 8, "cd_queue": 8}
 SKIP_UNITS = set()
 
 # Markers that mean the draft is not usable as C. Note that a reported failure
@@ -142,6 +141,8 @@ def main():
     print(f"{BOLD}drafting {len(todo)} function(s){RESET}")
     keep, close = [], []
     stats = {"match": 0, "reloc": 0, "differs": 0, "nodraft": 0}
+    # The -G of each unit built with a non-zero small-data threshold (the Makefile).
+    small_data = batch.gp_units()
 
     for size, name, unit, addr, asm_path in todo:
         text = draft(ctx, asm_path, name)
@@ -157,7 +158,7 @@ def main():
                 f.write("\n".join(decls) + "\n\n" + body + "\n")
             r = subprocess.run(
                 [PYTHON, os.path.join(REPO, "tools", "trycc.py"),
-                 cand, hex(addr), str(size), "-G", str(SMALL_DATA_UNITS.get(unit, 0))],
+                 cand, hex(addr), str(size), "-G", str(small_data.get(f"{BOOT.name}/{unit}", 0))],
                 capture_output=True, text=True)
         out = r.stdout
         if "MATCH" in out:
