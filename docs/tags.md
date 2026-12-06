@@ -86,7 +86,7 @@ two kinds of range behind, each with a tag that `tools/tags.py --data` lists:
 
   It is the fallback for a range whose values differ between releases in ways
   the region macros (`USA_EUR(u, e)` and the rest, `include/common.h`) do not
-  cover: `tools/datac.py --usa-only` writes it, and each other release keeps
+  cover: `tools/datac.py --reference-only` writes it, and each other release keeps
   the range as a raw split through a `raw <program> <offset>` line in its
   `config/<region>/regionmap.txt`. `tools/datac.py` also writes the tag on a
   single value it could fit no macro to (`5 /* REGION(data): fra 6, ger 7 */`):

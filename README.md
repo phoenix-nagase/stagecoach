@@ -33,6 +33,11 @@ through their shebang, they start again under the repository's `.venv`.
 
 ## Starting a new game
 
+[`docs/new-game.md`](docs/new-game.md) walks through what a new game
+writes itself (the project file, an extract hook, the splat configuration,
+the Makefile, the headers) and what to run first. This section is the
+reference for the project file.
+
 Every tool reads the game through `project.py`, from `stagecoach.toml` at
 the game repository's root (the directory above `tools/`; the environment
 variable `STAGECOACH_PROJECT` names another file). `tools/project.py show`
@@ -49,6 +54,8 @@ prints what the tools read. Addresses are the reference release's; a range is
 | `[disc] volume_id` | the volume id `extract.py` expects, so a wrong disc is refused |
 | `[disc] files` | files copied out of the disc besides `SYSTEM.CNF` and the boot file |
 | `[disc] extract_hook` | the game's hook for programs packed inside its files (below) |
+| `[build] cc1_flags` | cc1's options besides `-quiet` and `-G`, as the Makefile's (default `["-O2"]`) |
+| `[build] maspsx_flags` | maspsx's options besides `-G`, as the Makefile's (`--aspsx-version=...`, `--dont-expand-li`, ...; default none) |
 | `[programs.<name>]` | one per linked program, the boot executable first |
 | `load`, `gp`, `end` | where its image loads, its `$gp`, the end of its address space with bss |
 | `text` | `[start, end]` of its code; what precedes it is read-only data |
@@ -60,7 +67,8 @@ prints what the tools read. Addresses are the reference release's; a range is
 | `tag`, `boot` | its short name (`config/<tag>/`, `disc/<tag>/`) and the boot file `SYSTEM.CNF` names |
 | `date` | the volume's creation date, `YYYYMMDD`, for a release that keeps another's boot file name |
 | `version` | the version name a progress tracker shows (default: the boot file) |
-| `macros`, `pieces` | C macros its build defines besides `REGION_<TAG>`; the pieces that need a regional variant (`progress.py`) |
+| `macros`, `pieces` | C macros its build defines besides `REGION_<TAG>` (`datac.py` writes `#if defined(<macro>)` for the releases that share one); the pieces that need a regional variant (`progress.py`) |
+| `[[region_values]]` | `macro`, `groups`: a macro of the game's headers that picks its n-th argument in the releases of `groups[n]`, such as `USA_EUR(u, e)`; `datac.py` writes the first that fits a value the releases differ in |
 
 The conventions the file does not state: a program's image is
 `disc/<release>/<name>.text` and its link `build/<release>/<name>.elf`, its
@@ -100,7 +108,7 @@ file describes it in full.
 | Progress | `progress.py` (`make progress`), `objdiff_report.py` (objdiff report format, for progress trackers), `tags.py` (compiler-steering forms and their lint), `stubs.py` (assembly stubs against the parked list), `checkdrafts.py` (drafts that no longer compile) |
 | Language models | `llmloop.py` (a model converts functions, with compiler feedback each round), `llmname.py` (names and struct fields from a model, by batch), `llmcost.py` (prices, keys and an optional spending ledger) |
 | Publishing | `audit.py` (a repository's tracked files hold no disassembly, game data, keys or private names; run before every push and in CI) |
-| Analysis | `analysis/`: PsyQ signatures, BIOS call names, unit boundaries |
+| Analysis | `analysis/`: PsyQ signatures, BIOS call names, unit boundaries (some written for Ace Combat 2 only: `analysis/README.md`) |
 
 ## Documentation
 
@@ -112,6 +120,8 @@ file describes it in full.
   and flags, with the evidence for each.
 - [`docs/tags.md`](docs/tags.md): the comment tags that mark forms which only
   steer the compiler.
+- [`docs/new-game.md`](docs/new-game.md): starting a new game, step by
+  step, and what it writes itself.
 - [`docs/lessons.md`](docs/lessons.md): what a new PlayStation decompilation
   can start from.
 

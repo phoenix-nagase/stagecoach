@@ -7,14 +7,14 @@ record accesses are spelled as raw offsets off parameters and locals
 (`*(short *)(p + 0x1C)`, `((int *)p)[3]`), and this tool maps those, turns
 them into fields of a struct, and finds structs defined twice.
 
-    tools/structs.py offsets src/dat00/flt_main.c              # raw accesses, by function and base
+    tools/structs.py offsets src/<program>/<unit>.c        # raw accesses, by function and base
     tools/structs.py offsets FILE --func F --base p        # one function's p
     tools/structs.py offsets FILE --base p --merge         # one table for p across the file
     tools/structs.py offsets FILE --base p --merge --propose Actor   # a typedef from it
-    tools/structs.py layout CdldRequest -p dat00           # offsets and sizes of a struct's fields
+    tools/structs.py layout CdldRequest -p <program>       # offsets and sizes of a struct's fields
     tools/structs.py retype FILE --type Actor --base p [--func F ...] [--declare] [--dry-run]
     tools/structs.py dups [--layout]                       # structs defined twice, or the same shape twice
-    tools/structs.py rename-field HudData f38 msg_frames -p dat00 [--dry-run] [--check]
+    tools/structs.py rename-field HudData f38 msg_frames -p <program> [--dry-run] [--check]
     tools/structs.py rename-field --table names.txt [--check]   # `program Struct old new` lines
 
 The C is read by the host clang (the Makefile's syntax pass: mipsel target,
@@ -1068,7 +1068,7 @@ def cmd_dups(args):
 PLACEHOLDER = re.compile(r"^(?:f|pad|unk|field)_?[0-9A-F]+$")
 REGIONS = P.release_tags()
 PROGRAM_DIRS = tuple((p.name, p.sources) for p in P.programs.values())
-# A draft names its program, `x.dat01.c`, unless it is the boot program's.
+# A draft names its program, `x.<program>.c`, unless it is the boot program's.
 DRAFT_PROGRAM = re.compile(r"\.(%s)\.c$" % "|".join(p.name for p in P.programs.values()
                                                     if not p.boot))
 FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
@@ -1080,7 +1080,7 @@ typeof __asm__ __inline__ __typeof__""".split())
 
 def c_files(root=None, drafts=True):
     """[(program, path)] of every C file a field rename has to follow: the
-    units, then the drafts (whose program is in their name, `x.dat01.c`;
+    units, then the drafts (whose program is in their name, `x.<program>.c`;
     None when it is not)."""
     root = root or REPO
     out = []

@@ -20,6 +20,15 @@ volume_id = "ACECOMBAT2"
 # streaming audio track is not needed to build.
 files = ["ACE2.DAT", "ACE2.STH"]
 
+# How the Makefile runs the compiler and maspsx on a C unit, besides -quiet
+# and -G (its CC1FLAGS and MASPSXFLAGS): tools/trycc.py and the tools built on
+# it compile a candidate the same way. Ace Combat 2 was assembled by ASPSX
+# 2.34 with li left for the assembler to expand (tools/docs/toolchain.md).
+[build]
+cc1_flags = ["-O2"]
+maspsx_flags = ["--aspsx-version=2.34", "--dont-expand-li", "--use-comm-section",
+                "--max-comm-alignment=4"]
+
 # The programs, the boot executable first. Each one's sources default to
 # src/<name>/, its own headers to include/<name>/ and its symbols to
 # config/<release>/symbol_addrs.<name>.txt; the boot program's to src/,
@@ -94,3 +103,36 @@ tag = "jpn"
 boot = "SLPS_008.30"
 macros = ["REGION_JAPAN"]
 pieces = 130
+
+# Macros of include/common.h that pick a value by release, for
+# tools/datac.py: `USA_EUR(u, e)` is u in the releases of its first group and
+# e in those of its second. Where the releases' values differ, datac.py
+# writes the first macro whose groups split them (one value per group, a
+# different one in each) and passes each group's first release's value.
+[[region_values]]
+macro = "USA_FRA_GER_JPN"
+groups = [["usa", "eur"], ["fra"], ["ger"], ["jpn1", "jpn"]]
+
+[[region_values]]
+macro = "USA_EUR"
+groups = [["usa", "jpn1", "jpn"], ["eur", "fra", "ger"]]
+
+[[region_values]]
+macro = "USA_JPN"
+groups = [["usa", "eur", "fra", "ger"], ["jpn1", "jpn"]]
+
+[[region_values]]
+macro = "USA_EUR_JPN"
+groups = [["usa"], ["eur", "fra", "ger", "jpn1", "jpn"]]
+
+[[region_values]]
+macro = "USA_FRG"
+groups = [["usa", "eur", "jpn1", "jpn"], ["fra", "ger"]]
+
+[[region_values]]
+macro = "USA_FRA_GER"
+groups = [["usa", "eur", "jpn1", "jpn"], ["fra"], ["ger"]]
+
+[[region_values]]
+macro = "USA_JPN_JPN1"
+groups = [["usa", "eur", "fra", "ger"], ["jpn"], ["jpn1"]]

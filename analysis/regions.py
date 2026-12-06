@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the other releases of the game with the USA build, program by program.
+"""Compare the other releases of the game with the reference build, program by program.
 
     tools/analysis/regions.py ident                 hashes of every file and program
     tools/analysis/regions.py headers               load, entry, sizes, $gp, .bss
@@ -7,9 +7,12 @@
     tools/analysis/regions.py table [-p PROG]       the same as markdown, all builds
     tools/analysis/regions.py dat                   ACE2.DAT entries that differ
 
-Reads disc/<region>/ as tools/extract.py writes it, and for the USA function
-list the linked ELFs in build/usa/ (run `make` first). Prints counts and
-names only, no code.
+Reads disc/<region>/ as tools/extract.py writes it, and for the reference
+release's function list (USA below, Bellissima's reference) the linked ELFs in
+build/<reference>/ (run `make` first). Prints counts and names only, no code.
+tools/regionmap.py and tools/datac.py use its Build and compare. `dat` is
+written for Ace Combat 2: it reads ACE2.DAT through Bellissima's extract
+hook's Archive class, which the hook contract does not require.
 
 Functions of another build have no symbols, so both sides are cut the same
 way: a piece ends after a `jr $ra` or `jr $t2` (BIOS call stubs) and its delay
@@ -46,8 +49,10 @@ import project  # noqa: E402
 import psxexe  # noqa: E402
 import twins  # noqa: E402
 
-REGIONS = ["usa", "jpn", "jpn1", "eur", "fra", "ger"]
-PROGRAMS = list(project.load().program_names())
+P = project.load()
+REF = P.reference
+REGIONS = list(P.release_tags())
+PROGRAMS = list(P.program_names())
 CROSS = "mipsel-linux-gnu-"
 
 JR_RA = 0x03E00008
@@ -73,7 +78,7 @@ def manifest(region):
 
 def exe_bytes(region, prog):
     """The whole PS-X EXE of a program, header included."""
-    name = manifest(region)["boot"] if prog == "main" else f"{prog}.exe"
+    name = manifest(region)["boot"] if prog == P.boot.name else f"{prog}.exe"
     with open(os.path.join(disc_dir(region), name), "rb") as f:
         return f.read()
 
@@ -202,8 +207,8 @@ def shapes(build):
 
 
 def usa_functions(prog):
-    """{address: (size, name)} of the USA ELF's functions."""
-    elf = os.path.join(REPO, "build", "usa", f"{prog}.elf")
+    """{address: (size, name)} of the reference release's ELF's functions."""
+    elf = os.path.join(REPO, "build", REF, f"{prog}.elf")
     if not os.path.exists(elf):
         sys.exit(f"no {os.path.relpath(elf, REPO)}; run make first")
     r = subprocess.run([CROSS + "readelf", "-sW", elf], capture_output=True, text=True)
@@ -328,7 +333,8 @@ def present(regions):
 
 def cmd_ident(args):
     regions = present(REGIONS)
-    names = ["SYSTEM.CNF", "boot", "ACE2.DAT", "ACE2.STH", "dat00.exe", "dat01.exe"]
+    names = (["SYSTEM.CNF", "boot"] + list(P.disc_files)
+             + [f"{p}.exe" for p in PROGRAMS if p != P.boot.name])
     groups = {}
     for name in names:
         print(f"{name}")
@@ -379,12 +385,12 @@ def cmd_funcs(args):
     progs = [args.prog] if args.prog else PROGRAMS
     for prog in progs:
         funcs = usa_functions(prog)
-        usa = Build("usa", prog)
+        usa = Build(REF, prog)
         names = piece_names(usa, funcs)
         groups = distinct(prog, present(REGIONS))
         for group in groups:
             r = group[0]
-            if r == "usa" or (args.region and args.region not in group):
+            if r == REF or (args.region and args.region not in group):
                 continue
             other = Build(r, prog)
             rows = compare(usa, other)
@@ -394,25 +400,25 @@ def cmd_funcs(args):
                 if ui is not None:
                     usize[k] += usa.pieces[ui][1]
             o_only = [oj for k, ui, oj, _ in rows if k == "only" and ui is None]
-            print(f"{prog} usa -> {'='.join(group)}: usa pieces {len(usa.pieces)}, "
+            print(f"{prog} {REF} -> {'='.join(group)}: {REF} pieces {len(usa.pieces)}, "
                   f"theirs {len(other.pieces)}")
             for k in ("same", "gp", "changed", "moved", "only"):
                 n = sum(1 for kk, ui, *_ in rows if kk == k and ui is not None)
-                print(f"  {k:<8} {n:>5}  {usize[k]:>8,} bytes of usa")
+                print(f"  {k:<8} {n:>5}  {usize[k]:>8,} bytes of {REF}")
             print(f"  only in {r}: {len(o_only)} pieces, "
                   f"{sum(other.pieces[j][1] for j in o_only):,} bytes")
             # Order: the moved pieces are the only departures from USA's order.
             moved = [(ui, oj) for k, ui, oj, _ in rows if k == "moved"]
-            print(f"  order: {'same as usa' if not moved else str(len(moved)) + ' pieces moved'}")
+            print(f"  order: {'same as ' + REF if not moved else str(len(moved)) + ' pieces moved'}")
             if args.moves or moved:
                 for ui, oj in moved:
-                    print(f"    moved {names[ui]} usa 0x{usa.pieces[ui][0]:08X} -> "
+                    print(f"    moved {names[ui]} {REF} 0x{usa.pieces[ui][0]:08X} -> "
                           f"{r} 0x{other.pieces[oj][0]:08X}")
             ch = [(d, ui, oj) for k, ui, oj, d in rows if k in ("changed", "gp")]
             ch.sort(key=lambda t: (-t[0], usa.pieces[t[1]][0]))
             print(f"  largest differences (differing instructions):")
             for d, ui, oj in ch[:args.top]:
-                print(f"    {names[ui]:<40} usa {usa.pieces[ui][1]:>6}  {r} "
+                print(f"    {names[ui]:<40} {REF} {usa.pieces[ui][1]:>6}  {r} "
                       f"{other.pieces[oj][1]:>6}  diff {d}")
             if args.list:
                 for k, ui, oj, d in rows:
@@ -430,18 +436,18 @@ def cmd_table(args):
     progs = [args.prog] if args.prog else PROGRAMS
     for prog in progs:
         funcs = usa_functions(prog)
-        usa = Build("usa", prog)
+        usa = Build(REF, prog)
         names = piece_names(usa, funcs)
-        groups = [g for g in distinct(prog, present(REGIONS)) if "usa" not in g]
+        groups = [g for g in distinct(prog, present(REGIONS)) if REF not in g]
         if not groups:
-            print(f"{prog}: every release has the USA image")
+            print(f"{prog}: every release has the {REF} image")
             continue
         per = {}
         for g in groups:
             other = Build(g[0], prog)
             per[g[0]] = (other, compare(usa, other))
         cols = [g[0] for g in groups]
-        print(f"\n{prog}: {len(usa.pieces)} USA pieces, {usa.code_end - usa.code_start:,} bytes")
+        print(f"\n{prog}: {len(usa.pieces)} {REF} pieces, {usa.code_end - usa.code_start:,} bytes")
         print("\n| | " + " | ".join("=".join(g) for g in groups) + " |")
         print("|---|" + "---|" * len(groups))
         for k in ("same", "gp", "changed", "moved", "only"):
@@ -450,7 +456,7 @@ def cmd_table(args):
                 other, rows = per[c]
                 n = [ui for kk, ui, _, _ in rows if kk == k and ui is not None]
                 cells.append(f"{len(n)} ({sum(usa.pieces[u][1] for u in n):,})")
-            print(f"| USA pieces {k} | " + " | ".join(cells) + " |")
+            print(f"| {REF} pieces {k} | " + " | ".join(cells) + " |")
         cells = []
         for c in cols:
             other, rows = per[c]
@@ -473,8 +479,8 @@ def cmd_table(args):
         worst = sorted((u for u in diff if any(d for _, d in diff[u].values())),
                        key=lambda u: (-max(d for _, d in diff[u].values()), u))
         print(f"\nLargest differences: size in bytes in each build, and in brackets the "
-              f"instructions that differ from USA (-: no counterpart)\n")
-        print("| USA function | USA | " + " | ".join("=".join(g) for g in groups) + " |")
+              f"instructions that differ from {REF} (-: no counterpart)\n")
+        print(f"| {REF} function | {REF} | " + " | ".join("=".join(g) for g in groups) + " |")
         print("|---|---|" + "---|" * len(groups))
         for u in worst[:args.top]:
             cells = []
@@ -550,7 +556,7 @@ def main():
     t = sub.add_parser("table", help="markdown tables over all builds")
     t.add_argument("-p", "--prog", choices=PROGRAMS)
     t.add_argument("--top", type=int, default=30)
-    d = sub.add_parser("dat")
+    d = sub.add_parser("dat", help="ACE2.DAT's entries (Ace Combat 2 only)")
     d.add_argument("--all", action="store_true")
     args = ap.parse_args()
     {"ident": cmd_ident, "headers": cmd_headers, "funcs": cmd_funcs,

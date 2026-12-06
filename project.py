@@ -8,10 +8,11 @@ another file (the tests use `tests/fixtures/stagecoach.toml`).
 
     import project
     P = project.load()
-    P.name                      # "Ace Combat 2"
+    P.name                      # the game's name
     P.programs                  # {name: Program}, the boot program first
-    P.program("dat00").load     # load address
-    P.release("jpn1").version   # the version name a progress tracker shows
+    P.program("<name>").load    # load address
+    P.release("<tag>").version  # the version name a progress tracker shows
+    P.reference                 # the release the C is written for
 
 Usage:  tools/project.py [programs|releases|regions|show]
     programs   the program names, one per line
@@ -131,6 +132,14 @@ class Release:
     pieces: int               # pieces that need a regional variant (progress), or 0
 
 
+@dataclasses.dataclass(frozen=True)
+class RegionValue:
+    """A macro of the game's headers that picks one of its arguments by
+    release: the n-th argument in the releases of groups[n]."""
+    macro: str
+    groups: tuple             # (tuple of release tags, ...), in argument order
+
+
 class Project:
     def __init__(self, data, path, root=ROOT):
         self.path = path
@@ -143,6 +152,11 @@ class Project:
         self.volume_id = disc.get("volume_id", "")
         self.disc_files = tuple(disc.get("files", []))
         self.extract_hook = disc.get("extract_hook", "")
+        build = data.get("build", {})
+        # cc1's options besides -quiet and -G, and maspsx's besides -G, as the
+        # Makefile passes them: the tools compile a candidate the same way.
+        self.cc1_flags = tuple(build.get("cc1_flags", ["-O2"]))
+        self.maspsx_flags = tuple(build.get("maspsx_flags", []))
         self.programs = {}
         for i, (name, p) in enumerate((data.get("programs") or {}).items()):
             where = f"{path}: programs.{name}"
@@ -172,6 +186,22 @@ class Project:
                 raise ProjectError(f"{path}: a [[releases]] has no {e.args[0]}") from None
             self.releases[rel.tag] = rel
         self.reference = game.get("reference") or next(iter(self.releases), "")
+        if self.reference and self.releases and self.reference not in self.releases:
+            raise ProjectError(f"{path}: reference {self.reference!r} is not one of the releases")
+        self.region_values = []
+        for v in data.get("region_values", []):
+            where = f"{path}: region_values {v.get('macro', '?')}"
+            groups = v.get("groups")
+            if not v.get("macro") or not isinstance(groups, list) or len(groups) < 2:
+                raise ProjectError(f"{where}: want macro and two or more groups")
+            seen = set()
+            for g in groups:
+                for t in g:
+                    if t not in self.releases or t in seen:
+                        raise ProjectError(f"{where}: {t!r} unknown or in two groups")
+                    seen.add(t)
+            self.region_values.append(RegionValue(v["macro"], tuple(tuple(g) for g in groups)))
+        self.region_values = tuple(self.region_values)
         # The program a tool's -p/--program means when not given, where the
         # tool has no better choice: where most of the work is.
         self.default_program = game.get("default_program") or self.boot.name
@@ -260,6 +290,26 @@ class Project:
         """The REGION_ macros the build of release `tag` defines."""
         return {f"REGION_{tag.upper()}"} | set(self.release(tag).macros)
 
+    def region_macro(self, tag):
+        """The macro only release `tag`'s build defines: REGION_<TAG>."""
+        return f"REGION_{tag.upper()}"
+
+    def macro_groups(self):
+        """[(macro, frozenset of release tags)] for the macros besides
+        REGION_<TAG> that several releases define, the larger sets first and
+        one macro per set (the first the file names)."""
+        sets = {}
+        for r in self.releases.values():
+            for m in r.macros:
+                sets.setdefault(m, set()).add(r.tag)
+        out, seen = [], set()
+        for m, tags in sorted(sets.items(), key=lambda kv: -len(kv[1])):
+            tags = frozenset(tags)
+            if len(tags) > 1 and tags not in seen:
+                seen.add(tags)
+                out.append((m, tags))
+        return out
+
     # -- hooks
     def hook(self, key):
         """The game's own module that the project file names under `key`
@@ -319,6 +369,7 @@ def main(argv=None):
         print("\n".join(P.release_tags()[1:]))
     else:
         print(f"{P.name}  ({os.path.relpath(P.path, os.getcwd())})")
+        print(f"  cc1 {' '.join(P.cc1_flags)}  maspsx {' '.join(P.maspsx_flags)}")
         for p in P.programs.values():
             print(f"  program {p.name:<6} load 0x{p.load:08X} gp 0x{p.gp:08X} "
                   f"text 0x{p.text[0]:08X}-0x{p.text[1]:08X} {p.sources}/ {p.include}/ "

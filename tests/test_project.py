@@ -155,5 +155,45 @@ class Hooks(unittest.TestCase):
             small("/no/such/root").hook("extract_hook")
 
 
+OTHER = os.path.join(HERE, "fixtures", "other.toml")
+
+
+class RegionValues(unittest.TestCase):
+    def test_fixture_value_macros(self):
+        rv = project.load().region_values
+        self.assertEqual(rv[1].macro, "USA_EUR")
+        self.assertEqual(rv[1].groups, (("usa", "jpn1", "jpn"), ("eur", "fra", "ger")))
+
+    def test_other_game(self):
+        P = project.load(OTHER)
+        self.assertEqual(P.reference, "jp")
+        self.assertEqual(P.release_tags(), ("jp", "us", "eu", "uk"))
+        self.assertEqual([v.macro for v in P.region_values], ["JP_US_PAL", "NTSC_PAL"])
+        self.assertEqual(P.macro_groups(), [("REGION_PAL", frozenset({"eu", "uk"}))])
+        self.assertEqual(P.region_macro("uk"), "REGION_UK")
+
+    def test_macro_groups_one_per_set_larger_first(self):
+        groups = project.load().macro_groups()
+        self.assertEqual([m for m, _ in groups], ["REGION_EUROPE", "REGION_FRA_GER", "REGION_JAPAN"])
+
+    def test_none(self):
+        self.assertEqual(small().region_values, ())
+
+    def test_unknown_release(self):
+        bad = SMALL + '[[region_values]]\nmacro = "US_XX"\ngroups = [["us"], ["xx"]]\n'
+        with self.assertRaisesRegex(project.ProjectError, "'xx' unknown"):
+            project.Project(tomllib.loads(bad), "x.toml")
+
+    def test_one_group(self):
+        bad = SMALL + '[[region_values]]\nmacro = "US"\ngroups = [["us"]]\n'
+        with self.assertRaisesRegex(project.ProjectError, "two or more groups"):
+            project.Project(tomllib.loads(bad), "x.toml")
+
+    def test_reference_must_be_a_release(self):
+        bad = SMALL.replace('name = "Example"', 'name = "Example"\nreference = "eu"')
+        with self.assertRaisesRegex(project.ProjectError, "reference 'eu'"):
+            project.Project(tomllib.loads(bad), "x.toml")
+
+
 if __name__ == "__main__":
     unittest.main()

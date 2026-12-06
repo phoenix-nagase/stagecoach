@@ -2,10 +2,10 @@
 """Name globals (and functions) with Claude through the Batch API or the Messages API.
 
     tools/llmname.py plan                                  # units, globals, estimate
-    tools/llmname.py submit RUN --units dat00/cd_queue,dat01/cd_loader
+    tools/llmname.py submit RUN --units <program>/<unit>,<program>/<unit>
     tools/llmname.py submit RUN --all --budget 10
-    tools/llmname.py submit RUN --units dat00/cd_queue --messages   # answer now, full price
-    tools/llmname.py submit RUN --group main/cd_queue,dat00/cd_queue,dat01/cd_queue   # copies together
+    tools/llmname.py submit RUN --units <program>/<unit> --messages   # answer now, full price
+    tools/llmname.py submit RUN --group <program>/<unit>,<program>/<unit>   # copies of one unit together
     tools/llmname.py submit RUN --kind func --all          # functions still func_
     tools/llmname.py submit RUN --kind unit --all          # file names
     tools/llmname.py submit RUN --kind field --all         # struct fields still f1C
