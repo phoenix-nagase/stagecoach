@@ -1095,14 +1095,100 @@ address:
   Japanese `title_save_prompt`'s `"NO@@:"` and `"Button"`), after the
   literals its C emits.
 
+### Cleared data: `.sbss`, `.bss` and the commons
+
+The image holds no cleared data: it ends where the initialised data ends, and
+the zeros after that pad it to a whole sector. The build writes that padding
+(`tools/padimage.py`, after `objcopy`); the cleared sections are a `NOLOAD`
+group the link places and sizes (`ld_bss_is_noload: true`, with `.sbss` and
+`.bss` in `section_order` and a `bss_size` on the segment: from the end of
+the image to the end crt0 clears to).
+
+**How the original link laid it out** (the boot module and dat01; every
+address a function reaches agrees with it in all six releases):
+
+1. `.sbss`, starting on a multiple of 8: each object's own `.sbss` in link
+   order (crt0's saved return address first, then the `-G8` units'), with no
+   alignment between objects; then the small commons.
+2. `.bss`, starting on a multiple of 8: each object's own `.bss` in link
+   order, each starting on a multiple of 8; then every other common, of all
+   objects together (the game's and the libraries' interleaved), in an order
+   that is neither the objects' nor the declarations'.
+
+An object's own part is its **statics** (`.lcomm`), in the order of their
+declarations, each on a multiple of 4 and padded to one, so two bytes that
+sit next to each other are one object (an array or a struct), and a `-G8`
+unit's statics of at most 8 bytes are in `.sbss`, the larger ones in `.bss`.
+A **common** is a variable declared without `static`, `extern` or an
+initialiser. So where a variable lies says how it was declared: in a run with
+its unit's others, static; among the other units' variables after the last
+object's run, common. A release that moved a variable says the same (the
+Japanese boot module's `cdvol_mono` is the last of `cd_loader`'s `.sbss`;
+elsewhere it is initialised, in `.sdata`).
+
+**Method**, per program:
+
+1. List the cleared symbols by address with the units that use each
+   (`tools/datac.py --owners` inside the image; past it, the symbol files and
+   `nm` of each object) and mark the runs: a stretch one unit alone uses, in
+   the order of the units' code, is that unit's own.
+2. In the unit's C, define the run as statics in address order. A gap that
+   no code reaches is an unused static tagged `FAKE(pad)`; a `-G8` unit's
+   `.bss` cannot have one (four bytes would go to `.sbss`), so a gap there
+   belongs to the next object's alignment. A variable another unit was
+   thought to reach is checked: `cd_queue`'s pointer "into `cd_loader`'s
+   request" was the address of its own sector buffer, which follows it. A
+   field at an offset of a static is reached through `$gp` as retail does,
+   so a second name for it goes (`cdld_filter_channel` became a member).
+3. In the yaml, replace the raw zero split with pieces that all start at the
+   offset where the data ends and carry `vram:`:
+   `{start: 0x16C14, type: .sbss, vram: 0x801DEC1C, name: cd_loader}` for a C
+   unit's statics (`.bss` likewise), and named raw pieces (`type: sbss`,
+   `type: bss`) for what stays labels: crt0's word with the padding before
+   it, the library objects' own, and the commons. A raw piece's size is the
+   distance to the next piece, so it also holds any alignment before that
+   one.
+4. `make split` runs `tools/ldalign.py` on the generated scripts: it puts
+   `. = ALIGN(8);` above each C object's `.bss`, which the script's one
+   `SUBALIGN(4)` cannot say.
+5. A common keeps its declaration without `extern` (`int x;`, sized if it is
+   an array), in the header if several units use it and in its unit otherwise
+   (`tools/datac.py --commons --write`); it resolves to the raw piece's
+   label and the linker allocates nothing (no "Allocating common symbols" in
+   the map). A small one stays `extern` in a header that a `-G8` unit
+   reaching it with `lui` includes.
+6. `tools/allregions.sh`. `tools/regionmap.py` maps each piece's `vram:` and
+   the `bss_size` like any data address (a piece whose address is where the
+   data ends stays there; `vram <program> <usa address> <address here>` in
+   `config/<region>/regionmap.txt` fixes one it gets wrong). Check the end:
+   `<program>_BSS_END` in each ELF is the address crt0 clears to.
+
+What proves it: a static has no label to fall back on, so every instruction
+that reaches one is right only if the link put each object's run where
+retail has it; a wrong order, size or alignment moves the addresses and the
+image differs.
+
+Traps:
+
+- maspsx makes every `.bss` static global (`.globl`), so two units cannot
+  each have a static of one name; `.sbss` statics stay local.
+- The names in `config/usa/symbol_addrs*.txt` stay for the statics (the
+  tools read them); `tools/regionmap.py` no longer hands a static's name to
+  another release's linker.
+- `ALIGN` inside an output section needs the one-argument form: with `.` as
+  the first argument it aligns the offset in the section, not the address.
+- splat writes a C unit's cleared piece out as `<unit>.sbss.s`/`.bss.s` in
+  a release that disassembles everything; the Makefile leaves those out of
+  the link, as it does the unit's `.data`.
+
 ### What stays
 
-- **Cleared data.** `.sbss` and `.bss` are not in C yet. The image ends in
-  zeros only because it is padded to a whole sector, and the commons and
-  cleared variables are placed by the split's labels and the linker script;
-  defining them in C needs the link to place `.sbss`/`.bss` sections and
-  pad the image itself. Until then a one-unit common is declared in its
-  unit and the raw split after `.sdata` stays.
+- **The commons' addresses.** The link places every object's statics
+  ("Cleared data" below), but a common (`int x;`) keeps the address the
+  original linker gave it, as a label in a raw `sbss` or `bss` split: that
+  linker ordered the commons of all objects by a rule of its own, and GNU ld
+  orders the commons of an object by its symbol hash, so no script repeats
+  it. Those splits hold no bytes and the reports do not count them.
 - **Tables of hand-written routines** stay assembly as a named raw split
   marked `# HASM(data): ...` in the yaml ([tags.md](tags.md)): dat01's
   `vlc_tables`, 70 KB that only `DecDCTvlc` reads.

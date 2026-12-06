@@ -15,7 +15,7 @@ becomes the reason (shortened if long).
 
 | Tag | Marks | Example |
 | --- | --- | --- |
-| `FAKE(pad)` | an unused local that only sizes the stack frame | `int pad[2]; /* FAKE(pad): frame size */` |
+| `FAKE(pad)` | an unused local that only sizes the stack frame, or an unused static that stands for cleared bytes inside a unit's run that no code reaches | `int pad[2]; /* FAKE(pad): frame size */` |
 | `FAKE(dead)` | a statement or term that emits no code or is a dead store, kept for liveness, block boundaries or register choice | `if (sn < 0) t = 0; /* FAKE(dead): ends the basic block; t is never read */` |
 | `FAKE(block)` | `do { } while (0)` or bare braces that are not a real loop or a known macro | `do { } while (0); /* FAKE(block): keeps the load below the store */` |
 | `FAKE(goto)` | a goto that shapes loops or tails; one tag per function, on its first goto | `goto top; /* FAKE(goto): closes the scan from outside the loop body */` |

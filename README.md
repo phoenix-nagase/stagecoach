@@ -88,7 +88,7 @@ file describes it in full.
 
 | Area | Tools |
 |---|---|
-| Build | `get_toolchain.sh` (compiler and assemblers), `extract.py` (programs from a disc image), `psxdisc.py`, `mkexe.py`, `psxexe.py`, `verify.py` (compare with retail), `ungpopt.py`, `bininc.py` (a binary object's bytes as a generated initialiser list) |
+| Build | `get_toolchain.sh` (compiler and assemblers), `extract.py` (programs from a disc image), `psxdisc.py`, `mkexe.py`, `psxexe.py`, `verify.py` (compare with retail), `ungpopt.py`, `bininc.py` (a binary object's bytes as a generated initialiser list), `padimage.py` (zeros to a whole sector after the linked image), `ldalign.py` (the alignment of each C object's `.bss` in a generated linker script) |
 | Comparing | `trycc.py` (compile one function and diff it against retail), `asmdiff.py`, `showfn.py`, `ccasm.sh` |
 | Compiler internals | `ccdump.py` (cc1's RTL dumps, read for a difference), `permute.py` (decomp-permuter with the unit's flags), `volsearch.py` |
 | Drafting | `autodraft.py` (m2c drafts that already match), `idioms.py`, `families.py`, `siblings.py`, `twins.py` (shared functions across programs), `funcsig.py`, `ghidra.py` |

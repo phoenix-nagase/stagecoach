@@ -171,6 +171,72 @@ class DataAddrTest(unittest.TestCase):
         self.assertEqual(mp.data_addr(0x1010), (None, None))
 
 
+class ClearedPieceTest(unittest.TestCase):
+    """Pieces of cleared data: told apart by `vram:`, which is mapped."""
+
+    def test_vram_goes_through_the_mapping(self):
+        rest = ", type: .bss, vram: 0x80020010, name: unit}"
+        out, bad = regionmap.vram_text(rest, 0x80020000, 0x80030000, lambda a: a + 0x100)
+        self.assertEqual(out, ", type: .bss, vram: 0x80020110, name: unit}")
+        self.assertIsNone(bad)
+
+    def test_the_first_piece_starts_where_the_data_ends_here(self):
+        rest = ", type: sbss, vram: 0x80020000, name: pad}"
+        out, bad = regionmap.vram_text(rest, 0x80020000, 0x80030000, lambda a: None)
+        self.assertEqual(out, ", type: sbss, vram: 0x80030000, name: pad}")
+        self.assertIsNone(bad)
+
+    def test_unmapped_is_reported_and_kept(self):
+        rest = ", type: bss, vram: 0x80020040}"
+        out, bad = regionmap.vram_text(rest, 0x80020000, 0x80030000, lambda a: None)
+        self.assertEqual((out, bad), (rest, 0x80020040))
+
+    def test_a_piece_with_bytes_has_no_vram(self):
+        rest = ", type: .sdata, name: unit, linker_section_order: .data}"
+        self.assertEqual(regionmap.vram_text(rest, 1, 2, lambda a: 0), (rest, None))
+
+    def test_bss_size_runs_to_the_mapped_end(self):
+        # USA: image ends 0x80021000, cleared data 0x500 more; here the end
+        # is 0x80031700 and the image ends at 0x80031800 less 0x800.
+        self.assertEqual(regionmap.bss_size_here(0x500, 0x80021000, 0x80031000,
+                                                 lambda a: a + 0x10200), 0x700)
+        self.assertIsNone(regionmap.bss_size_here(0x500, 0x80021000, 0x80031000, lambda a: None))
+        self.assertIsNone(regionmap.bss_size_here(0x500, 0x80021000, 0x80040000, lambda a: a))
+
+    def test_region_config_reads_vram_lines(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "config", "xx"))
+            with open(os.path.join(d, "config", "xx", "regionmap.txt"), "w") as f:
+                f.write("vram prog 0x80020040 0x80030048  # why\n")
+            old, regionmap.REPO = regionmap.REPO, d
+            try:
+                cfg = regionmap.region_config("xx")
+            finally:
+                regionmap.REPO = old
+        self.assertEqual(cfg["vram"], {("prog", 0x80020040): 0x80030048})
+
+
+class StaticNamesTest(unittest.TestCase):
+    def test_local_data_symbols_only(self):
+        table = """
+   Num:    Value  Size Type    Bind   Vis      Ndx Name
+     3: 80020000     0 SECTION LOCAL  DEFAULT    3 .data
+    41: 80020010     0 NOTYPE  LOCAL  DEFAULT    4 unit_state
+    42: 80020014     4 OBJECT  LOCAL  DEFAULT    4 unit_count
+    43: 80010000    32 FUNC    LOCAL  DEFAULT    1 helper
+    44: 80020020     0 NOTYPE  GLOBAL DEFAULT    4 shared
+    45: 80020030     0 NOTYPE  LOCAL  DEFAULT  ABS fixed
+"""
+        self.assertEqual(regionmap.static_names(table), {"unit_state", "unit_count"})
+
+    def test_linker_names(self):
+        prog = next(iter(regionmap.twins.P.programs))
+        for name in (f"{prog}_DATA_END", f"{prog}_bss_VRAM", f"{prog}_SBSS_START"):
+            self.assertTrue(regionmap.LINKER_NAME.match(name), name)
+        self.assertFalse(regionmap.LINKER_NAME.match(f"{prog}_bss_buf"))
+
+
 class SubsegmentUnitTest(unittest.TestCase):
     def test_the_unit_a_subsegment_line_names(self):
         self.assertEqual(regionmap.subsegment_unit(", .rodata, 6991C]"), "6991C")
