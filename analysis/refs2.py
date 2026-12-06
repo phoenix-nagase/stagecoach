@@ -1,6 +1,7 @@
 """Which functions reference which read-only data (per function: gp and lui references).
 
-One-off analysis script; see tools/analysis/README.md.
+One-off analysis script written for Ace Combat 2's dat00 (its addresses and
+paths are in the code): adapt it for another game. See tools/analysis/README.md.
 """
 # per function: list of (kind, op, addr) for gp and lui references
 import sys, pickle

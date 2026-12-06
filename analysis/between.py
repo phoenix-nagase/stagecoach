@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Evidence on the "between" files of dat00: where their functions belong.
 
+Written for Ace Combat 2 (Bellissima): it reads dat00's yaml and units by
+name; adapt it for another game.
+
     tools/analysis/between.py [--data] [STEM ...]
 
 For each file marked `# between` in config/usa/dat00.yaml, lists the
