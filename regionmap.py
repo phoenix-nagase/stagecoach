@@ -463,6 +463,10 @@ def c_words():
 C_DATA = re.compile(r"^\s*-\s*(?:\[\s*0x[0-9A-Fa-f]+\s*,\s*|\{\s*start:\s*0x[0-9A-Fa-f]+\s*,\s*type:\s*)"
                     r"(\.data|\.sdata)\b")
 
+# The same with read-only data: every piece a C file defines.
+C_PIECE = re.compile(r"^\s*-\s*(?:\[\s*0x[0-9A-Fa-f]+\s*,\s*|\{\s*start:\s*0x[0-9A-Fa-f]+\s*,\s*type:\s*)"
+                     r"(\.data|\.sdata|\.rodata)\b")
+
 
 def c_data_ranges(prog, region, load):
     """[(lo, hi)] USA addresses of the data pieces a C file defines (`[off,
@@ -484,17 +488,17 @@ def c_data_ranges(prog, region, load):
 
 def own_labels(own, yaml_lines, load, words):
     """[(address, name)] for the data names of a release's own-symbols
-    section that no C source uses and that lie in a `.data` or `.sdata`
-    piece a C file defines there (yaml_lines: the release's own yaml). Such
+    section that no C source uses and that lie in a `.data`, `.sdata` or
+    `.rodata` piece a C file defines there (yaml_lines: the release's own yaml). Such
     a name is an address inside an object of the C (an element of a caption
-    table only this release has) that only a function still assembly here
-    reaches; the split no longer writes its label, so the linker is given
+    table only this release has, a literal) that only a function still
+    assembly here reaches; the split no longer writes its label, so the linker is given
     it, as for USA's inner names."""
     offs = []
     for line in yaml_lines:
         m = SUBSEG.match(line)
         if m:
-            offs.append((int(m.group(2), 16), bool(C_DATA.match(line))))
+            offs.append((int(m.group(2), 16), bool(C_PIECE.match(line))))
     ranges = [(load + off, load + nxt) for (off, c), (nxt, _) in zip(offs, offs[1:]) if c]
     out = []
     for line in own.splitlines():
