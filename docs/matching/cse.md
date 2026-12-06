@@ -351,7 +351,7 @@ reloads.
   two loads (`n = *D_800BC0F8[0]; p = D_800BC0F8[0] + 1;`, because the word
   load may alias the global) (`sys_init_data_block`).
 - A one-load-per-group block-local copy of a global pointer for member
-  stores, with reloads before and after: `{ Slot6A8 *q = SL; q->env[1].isbg =
+  stores, with reloads before and after: `{ DispSlot *q = SL; q->env[1].isbg =
   0; ... }`.
 
 - A loaded global pointer carried into a loop: `bp = debrief_log; t = bp[i] >> 17 & 1; if (t == 1) do { w = bp[i]; ...` gives retail's body starting with `addu a2,s1,v1` on the pointer loaded by the test; separate pointer locals for two clear loops and the counter set before the pointer (`j = 15; p = ...; for (; j >= 0; ...)`) gave the loops' registers (`debrief_tally_log`).
