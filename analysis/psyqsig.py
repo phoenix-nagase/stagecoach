@@ -11,10 +11,10 @@ version). They are not in this repository: clone them once,
 
 or point $PSYQ_SIGS at a copy. Then, after make and make split:
 
-    tools/analysis/psyqsig.py --versions main        # matches per SDK version
-    tools/analysis/psyqsig.py main --raw             # every label, every hit
-    tools/analysis/psyqsig.py main --objects         # each object's code extent
-    tools/analysis/psyqsig.py main dat00 dat01 > sig.txt
+    tools/analysis/psyqsig.py --versions <program>   # matches per SDK version
+    tools/analysis/psyqsig.py <program> --raw        # every label, every hit
+    tools/analysis/psyqsig.py <program> --objects    # each object's code extent
+    tools/analysis/psyqsig.py <program> ... > sig.txt
     tools/rename.py --table sig.txt --no-twins --split
 
 The table names a function only when:
@@ -43,10 +43,13 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "tools"))
+import project  # noqa: E402
 import rename  # noqa: E402
 
 SIGS = os.environ.get("PSYQ_SIGS", os.path.expanduser("~/.cache/psx_psyq_signatures"))
-IMG = {"main": 0x801C8000, "dat00": 0x80018000, "dat01": 0x80160000}
+P = project.load()
+IMG = {p.name: p.load for p in P.programs.values()}
+REF = P.reference
 GENERIC = {0x00000000, 0x03E00008}          # nop, jr $ra
 
 
@@ -59,7 +62,7 @@ def compile_sig(sig):
     return re.compile(rx, re.S), len(toks), strong
 
 
-def scan(program, version, region="usa"):
+def scan(program, version, region=REF):
     """[(addr, name, lib, obj, extent, nhits, strong)] for every label of
     every object that matches somewhere (word-aligned)."""
     if not os.path.isdir(os.path.join(SIGS, version)):
@@ -88,7 +91,7 @@ def scan(program, version, region="usa"):
     return hits
 
 
-def objects(program, version, region="usa"):
+def objects(program, version, region=REF):
     """[(start, end, lib, obj)] of every object that matches exactly once
     with at least two strong words, in address order: the extent of its code
     in the program, which is the evidence for a unit boundary (an object is
@@ -112,7 +115,7 @@ def objects(program, version, region="usa"):
     return sorted(out)
 
 
-def functions(program, region="usa"):
+def functions(program, region=REF):
     """address -> size of each function in the linked ELF."""
     elf = os.path.join(REPO, "build", region, f"{program}.elf")
     if not os.path.exists(elf):
@@ -127,7 +130,7 @@ def functions(program, region="usa"):
     return out
 
 
-def current_names(program, region="usa"):
+def current_names(program, region=REF):
     """address -> name: the symbol file's, else the ELF's."""
     out = {a: n for n, a in rename.elf_symbols(program, region).items()}
     for n, a in rename.symbols(program, region).items():
@@ -136,7 +139,7 @@ def current_names(program, region="usa"):
     return out
 
 
-def table(program, version, region="usa"):
+def table(program, version, region=REF):
     """(rows, comments): `program old new` lines and the reasons for the rest."""
     fns = functions(program, region)
     names = current_names(program, region)

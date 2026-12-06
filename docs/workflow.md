@@ -880,7 +880,8 @@ The tool compares every release that is extracted, through
 `tools/regionmap.py`'s address mapping: an address that only moved is the
 same value, written through its symbol. A value that differs is written with
 the macro that fits the pattern (`USA_EUR(u, e)`, `USA_JPN`, `USA_FRG`,
-`USA_EUR_JPN`); one that fits none gets USA's value and a `REGION(data)`
+`USA_EUR_JPN`: the `[[region_values]]` of `stagecoach.toml`, defined in
+`include/common.h`); one that fits none gets USA's value and a `REGION(data)`
 comment naming the others, to be settled with an `#if`. Where the mapping
 cannot follow a string that moved (the Japanese releases order the card
 messages differently around them), naming it under its USA name in the
@@ -891,7 +892,7 @@ value: its two builds differ only in addresses.
 Where a whole range differs too much for that (translated text tables,
 records of another size, objects only some releases have), the unit's data
 is still one source for every release; the method is the next section.
-`--usa-only` (definitions under `#ifdef REGION_USA /* REGION(data): ... */`,
+`--reference-only` (was `--usa-only`; definitions under `#ifdef REGION_USA /* REGION(data): ... */`,
 externs in the `#else`, `raw <program> <USA offset>` in each other release's
 `config/<region>/regionmap.txt`) is only a first step that gets USA's bytes
 into C: `tools/tags.py --data` lists what is left in that state.
@@ -1114,6 +1115,10 @@ address a function reaches agrees with it in all six releases):
    order, each starting on a multiple of 8; then every other common, of all
    objects together (the game's and the libraries' interleaved), in an order
    that is neither the objects' nor the declarations'.
+3. Each common, in `.sbss` as in `.bss`, on its size rounded up to a power
+   of two, at most 8; a hole that rule does not explain is a common no code
+   names (every common an object declared was allocated, used or not). The
+   group ends on a multiple of 8.
 
 dat00 differs in one point: each object's `.sbss` starts on a multiple of 8
 as well (crt0's word is preceded by a zero word of padding, and the gaps
@@ -1148,8 +1153,9 @@ elsewhere it is initialised, in `.sdata`).
    offset where the data ends and carry `vram:`:
    `{start: 0x16C14, type: .sbss, vram: 0x801DEC1C, name: cd_loader}` for a C
    unit's statics (`.bss` likewise), and named raw pieces (`type: sbss`,
-   `type: bss`) for what stays labels: crt0's word with the padding before
-   it, the library objects' own, and the commons. A raw piece's size is the
+   `type: bss`) for what stays labels ("What stays"): crt0's word with the
+   padding before it and the `.sbss` that only hand-written routines reach,
+   each marked `# HASM(data): ...` above its line. A raw piece's size is the
    distance to the next piece, so it also holds any alignment before that
    one. A raw piece that follows a C object's statics starts where they end,
    not at the next multiple of 8: the `ALIGN` goes above C objects only, so
@@ -1159,11 +1165,38 @@ elsewhere it is initialised, in `.sdata`).
    `--section .sbss`), which the script's one `SUBALIGN(4)` cannot say.
 5. A common keeps its declaration without `extern` (`int x;`, sized if it is
    an array), in the header if several units use it and in its unit otherwise
-   (`tools/datac.py --commons --write`); it resolves to the raw piece's
-   label and the linker allocates nothing (no "Allocating common symbols" in
-   the map). A small one stays `extern` in a header that a `-G8` unit
-   reaching it with `lui` includes.
-6. `tools/allregions.sh`. `tools/regionmap.py` maps each piece's `vram:` and
+   (`tools/datac.py --commons --write`). A small one stays `extern` in a
+   header that a `-G8` unit reaching it with `lui` includes. The declarations
+   stay commons: a `-G8` unit reaches a small common through `$gp` only as
+   one, and that is what the source said.
+6. The program's `commons.c` (`src/commons.c`, `src/<program>/commons.c`)
+   defines every common, by name and size, in retail's order, a stand-in
+   for the original linker tagged `FAKE(link)` ([tags.md](tags.md)):
+   `char boot_prims[0x2A8] BSS ALIGN8;`. Its `.sbss` and `.bss` are a
+   `.sbss` and a `.bss` piece named `commons` after the objects' own; the
+   declarations elsewhere resolve to its definitions, and the linker
+   allocates nothing (no "Allocating common symbols" in the map). The
+   Makefile builds it with `-fno-common`, without which cc1 ignores a
+   section attribute on a variable with no initialiser, and `-G8`, which
+   sends it through `tools/ungpopt.py` (it writes cc1's long
+   `.section .bss,"aw",@progbits` as the short form gas expects).
+   `tools/commons.py -p <program> .sbss START END .bss START END`, run on a
+   build that still has the commons as labels, writes the definitions: a
+   type that gives each its alignment (`char`, `short`, `int`, else a char
+   array, `ALIGN8` past 4 bytes), the size from the objects' common
+   declarations, else from the headers' `extern`s, else to the next name
+   (marked), a common "named by no code" for each unexplained hole, and
+   `ALIAS_AT(name, object, offset)` for a name the units reach inside
+   another; it checks the layout. A name with a size its address cannot
+   start (a 12-byte object four bytes past a multiple of 8, a byte at an
+   odd address) is a reach into the object before it. The other releases
+   share the file: run it with `-r <release>` on each release's build from
+   before the change and compare the lists, with the holes' names (their
+   addresses) made alike; a common or a hole only some releases have goes
+   under `#ifdef` where it falls (dat00's caption commons in France and
+   Germany, the glyph cache in Japan, a word Japan does not have). The
+   holes' names are USA's addresses everywhere.
+7. `tools/allregions.sh`. `tools/regionmap.py` maps each piece's `vram:` and
    the `bss_size` like any data address (a piece whose address is where the
    data ends stays there; `vram <program> <usa address> <address here>` in
    `config/<region>/regionmap.txt` fixes one it gets wrong, and
@@ -1172,7 +1205,9 @@ elsewhere it is initialised, in `.sdata`).
    a name its assembly uses inside a C piece. A release whose unit declares
    other statics (the Japanese `hud_msg`'s kanji buffer) says so with
    `#ifdef` in the unit and a `vram` line. Check the end:
-   `<program>_BSS_END` in each ELF is the address crt0 clears to.
+   `<program>_BSS_END` in each ELF is the address crt0 clears to. Once a C
+   piece is the last, `tools/ldalign.py --end` (the Makefile's `split`)
+   puts `. = ALIGN(8);` above it.
 
 What proves it: a static has no label to fall back on, so every instruction
 that reaches one is right only if the link put each object's run where
@@ -1203,12 +1238,23 @@ Traps:
 
 ### What stays
 
-- **The commons' addresses.** The link places every object's statics
-  ("Cleared data" below), but a common (`int x;`) keeps the address the
-  original linker gave it, as a label in a raw `sbss` or `bss` split: that
-  linker ordered the commons of all objects by a rule of its own, and GNU ld
-  orders the commons of an object by its symbol hash, so no script repeats
-  it. Those splits hold no bytes and the reports do not count them.
+- **The data of hand-written routines.** crt0's two words of `.data` and
+  its `.sbss` word, and the `.sbss` of the SDK's hand-written patch objects
+  (card, GTE and pad patches, which libapi or libgpu and libetc include as
+  assembly), stay raw pieces marked `# HASM(data): ...`: no C reaches them
+  and a `-G0` unit cannot define a `.sbss` static. The reports count them as
+  matched, as they count the routines. The padding word before `.sbss` is
+  in crt0's piece.
+- **Statics maspsx cannot address.** dat00's `keycfg` indexes a small
+  static, which maspsx takes for a `$gp` access with a `nop` retail has not
+  ("Traps" below), so its `.sbss` stays a raw piece of labels; so do eight
+  bytes in dat00's `.sbss` between `cd_queue`'s and `title_screens`'s runs
+  that nothing reaches, an object's or a hole nothing tells which.
+- The commons were a raw piece too until each program got a `commons.c`
+  ("Cleared data", step 6): GNU ld orders the commons of an object by its
+  symbol hash, so no script repeats the original linker's order, but a
+  definition of each, in that order, with `-fno-common` and a section
+  attribute, does. The declarations stay commons and resolve to it.
 - **Tables of hand-written routines** stay assembly as a named raw split
   marked `# HASM(data): ...` in the yaml ([tags.md](tags.md)): dat01's
   `vlc_tables`, 70 KB that only `DecDCTvlc` reads.

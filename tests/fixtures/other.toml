@@ -1,0 +1,49 @@
+# A made-up game unlike the one Stagecoach was written with, for the tests
+# that check a tool takes the game's values from the project file: another
+# reference release, other program names and other region macros.
+
+[game]
+name = "Other"
+reference = "jp"
+
+[disc]
+volume_id = "OTHER"
+files = ["DATA.BIN"]
+
+[programs.boot]
+load = 0x80010000
+gp = 0x80020000
+end = 0x80080000
+text = [0x80010800, 0x8001F000]
+
+[programs.ov1]
+load = 0x80100000
+end = 0x80140000
+text = [0x80100400, 0x80104000]
+sdata_g = 8
+
+[[releases]]
+tag = "us"
+boot = "SLUS_000.01"
+
+[[releases]]
+tag = "jp"
+boot = "SLPS_000.01"
+
+[[releases]]
+tag = "eu"
+boot = "SLES_000.01"
+macros = ["REGION_PAL"]
+
+[[releases]]
+tag = "uk"
+boot = "SLES_000.02"
+macros = ["REGION_PAL"]
+
+[[region_values]]
+macro = "JP_US_PAL"
+groups = [["jp"], ["us"], ["eu", "uk"]]
+
+[[region_values]]
+macro = "NTSC_PAL"
+groups = [["jp", "us"], ["uk", "eu"]]

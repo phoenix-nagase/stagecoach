@@ -3,7 +3,7 @@
 register or scheduling difference (docs/matching/README.md,
 "The method").
 
-    tools/ccdump.py cand.c [-p dat00] [-G 8] [--warnings] [--wide] <command> ...   (-p: the program, as in trycc.py)
+    tools/ccdump.py cand.c [-p <program>] [-G 8] [--warnings] [--wide] <command> ...   (-p: the program, as in trycc.py)
 
     tools/ccdump.py cand.c [-G 8] rank          local-alloc order (estimated, by quantity), then
                                                 global-alloc order, one pseudo per line
@@ -22,7 +22,8 @@ register or scheduling difference (docs/matching/README.md,
                                                 it conflicts with (2..31 are hard registers)
     tools/ccdump.py cand.c [-G 8] keep DIR      leave every dump in DIR
 
-Subcommands (dumps are of cc1 -O2 on cand.c; -G sets the small-data limit):
+Subcommands (dumps are of cc1 on cand.c with the project's cc1_flags; -G sets the
+small-data limit):
 
   rank       The two allocators' orders, in two lists. First local-alloc's
              (docs/matching/local-alloc.md), ESTIMATED: local-alloc ranks quantities
@@ -109,6 +110,7 @@ PASSES = {"j": "jump", "s": "cse", "L": "loop", "t": "cse2", "f": "flow",
           "J": "jump2", "d": "dbr", "r": "rtl"}
 FLAGS = ["-d" + k for k in PASSES]
 PROGRAMS = project.load().program_names()
+CC1_FLAGS = list(project.load().cc1_flags)
 INSN = re.compile(r"^\((insn|call_insn|jump_insn|code_label|note) (\d+) \d+ \d+ (.*?)"
                   r"(?=^\((?:insn|call_insn|jump_insn|code_label|note|barrier) |\Z)",
                   re.M | re.S)
@@ -156,7 +158,7 @@ def compile_dumps(src, g, out, flags=FLAGS):
     i = os.path.join(out, "t.i")
     run_quiet([os.path.join(TC, "cpp"), "-lang-c", "-undef", "-D__GNUC__=2",
                "-I" + os.path.join(REPO, "include"), src, i])
-    run_quiet([os.path.join(TC, "cc1"), "-quiet", "-O2", "-G" + g] + flags
+    run_quiet([os.path.join(TC, "cc1"), "-quiet"] + CC1_FLAGS + ["-G" + g] + flags
               + ["t.i", "-o", "t.s"], cwd=out)
 
 

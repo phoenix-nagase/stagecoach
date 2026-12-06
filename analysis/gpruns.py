@@ -1,6 +1,7 @@
 """Where $gp-relative accesses occur and of what kind, to find the -G units.
 
-One-off analysis script; see tools/analysis/README.md.
+One-off analysis script written for Ace Combat 2's dat00 (its addresses and
+paths are in the code): adapt it for another game. See tools/analysis/README.md.
 """
 import pickle,sys
 d=pickle.load(open(sys.argv[1],"rb"))

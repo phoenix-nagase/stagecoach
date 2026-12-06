@@ -3,7 +3,7 @@
 
     tools/decls.py                 # the table, per program
     tools/decls.py --list one      # the declarations only one unit uses
-    tools/decls.py --list several -p dat00
+    tools/decls.py --list several -p <program>
 
 Each `extern` and each common in each program's variables.h (include/ and
 include/<program>/, as stagecoach.toml says) is put in one of four classes:

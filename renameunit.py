@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rename a unit (a C file under src/) everywhere the tree names it.
 
-    tools/renameunit.py dat00 70DCC menu            # src/dat00/70DCC.c -> menu.c
+    tools/renameunit.py <program> 70DCC menu        # src/<program>/70DCC.c -> menu.c
     tools/renameunit.py --table units.txt           # `program old new` per line, # comments
     tools/renameunit.py --table units.txt --dry-run
     tools/renameunit.py --table units.txt --split   # then make split and make, every release
@@ -14,11 +14,11 @@ name, so a rename changes:
   are src/<old>.c);
 - the subsegments named <old> in config/<release>/<program>.yaml of every
   release (`[0x..., c, old]`, `[0x..., .rodata, old]`, ...);
-- the Makefile: paths, and the bare names in the DAT00_G0 list;
+- the Makefile: paths, and the bare names in the `<PROGRAM>_G0` list;
 - the rows of drafts/parked.txt and drafts/tried.tsv (`program old func`);
 - in src/, include/, docs/, drafts/, config/ and README.md: the forms that
   name the unit unambiguously, `<program>/<old>` (as in a path,
-  `src/dat00/70DCC.c`, `asm/usa/dat00/nonmatchings/70DCC`, or a
+  `src/<program>/70DCC.c`, `asm/<release>/<program>/nonmatchings/70DCC`, or a
   `program/unit` reference) and, for the boot module, `src/<old>.c` and
   `main/<old>`; and `<old>.c` when no other program has a unit of that name.
   An offset name with a letter in it (`70DCC`, `A014`) is also rewritten as a

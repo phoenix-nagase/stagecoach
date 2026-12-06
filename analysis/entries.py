@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """The data entries of ACE2.DAT as packs: parts, and what each part holds.
 
+Written for Ace Combat 2 (Bellissima): the format of ACE2.DAT; adapt it for
+another game.
+
     tools/analysis/entries.py [region dir] [first [last]]
 
 A pack is a count and that many offsets. In entries 2-29 and 54-178 the count

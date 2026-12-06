@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Where dat00's translation units can begin, from the data in link order.
 
+Written for Ace Combat 2 (Bellissima): it knows dat00's layout and addresses;
+adapt it for another game.
+
     tools/analysis/units.py [--bss] [--modes] [-v]
 
 Combines every constraint docs/dat00.md describes and prints, for each

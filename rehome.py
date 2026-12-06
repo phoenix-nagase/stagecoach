@@ -34,7 +34,7 @@ this does it from the configuration:
     make split && tools/rehome.py && make
 
 With no argument it does every program stagecoach.toml lists; name
-programs to do only those (`tools/rehome.py dat00`).
+programs to do only those (`tools/rehome.py <program>`).
 
 Idempotent: running it on files that are already right changes nothing.
 """

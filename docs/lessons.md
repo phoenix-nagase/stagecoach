@@ -73,6 +73,18 @@ the series can start from it. Details and evidence are in the documents named.
 - Initialised data follows its users' order almost everywhere, and common
   variables are in no order related to the link: `.data` helps find units,
   commons do not.
+- The commons can still be C, though no linker repeats the original's
+  order: one stand-in file per program defines each, by name and size, in
+  retail's order, built with `-fno-common` and a section attribute on each
+  definition (GCC 2.7.2 ignores the attribute on an uninitialised common
+  otherwise); the units keep their `int x;` declarations, which resolve to
+  the definitions, so `$gp` reaches are unchanged. PsyLink put each common
+  on its size rounded up to a power of two, at most 8; a hole that rule
+  does not explain is a common no code uses (`tools/commons.py`,
+  `tools/docs/workflow.md`, "Cleared data").
+- The data that only hand-written routines reach (crt0's stack size and
+  saved return address, the SDK's patch objects' `.sbss`) is assembly data
+  like the routines: a raw piece marked `HASM(data)`.
 - Have every tool read the unit list from one place (which units are `-G8`,
   which own read-only data). A list of files kept by hand in the Makefile
   and parsed by two tools would have needed editing at every split.

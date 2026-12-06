@@ -314,12 +314,20 @@ masked address as its own statement (`a = (u32)p & 0xFFFFFF;`). A single
 of what it reads and swapped two registers; an empty one adds none. The
 second anchor (the `do` around `v[1] = 0`) is still needed for the `li a0`.
 
+Check an old anchor before keeping it: the empty `do { } while (0);` after
+the first packet word in `mmdl_draw_gt3` and `mmdl_draw_gt4` came out with
+every release identical. In `viewer_draw_model`, the SDK form
+(`p = &viewer_bg[disp_buf]; addPrim(*(u32 **)(disp_buf * 4 + D_800B8008 +
+0x178) + 0x7FF, p);`) gives retail's two reads of the table pointer; what
+it leaves is the quad and the `disp_buf * 4` in each other's `a0`/`a1` and
+the `li a0` moved up into the gap.
+
 **Unresolved.** `mnv_rise_turn` also matches with `-fno-schedule-insns` and
 no `do`, but the others need sched1, so what the original source had at
 these spots is not known.
 
 **Examples.** `hud_msg_post` (dat00/hud_msg), `acsel_frame` (dat00/70DCC), `mnv_rise_turn` (dat00/mnv_steps),
-`mmdl_draw_gt3` (dat00/70DCC), `debrief_tally_log` (dat00/70DCC), `shop_open` (dat00/menu_select),
+`debrief_tally_log` (dat00/70DCC), `shop_open` (dat00/menu_select),
 `viewer_draw_model` (dat00/62720).
 
 ## <a id="barrier"></a>`__asm__("")` as a last-resort barrier

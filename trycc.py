@@ -5,7 +5,7 @@ This is the inner loop when writing a function: far faster than a full build,
 because it compiles a single translation unit and compares just the bytes you
 care about.
 
-    tools/trycc.py candidate.c 0x801D2A10 40
+    tools/trycc.py candidate.c <addr> <size>
 
 Relocations: a jump target, or the two halves of a global's address, are
 filled in by the linker, so in a standalone object they hold only the addend.
@@ -44,12 +44,27 @@ AS_CMD = [CROSS + "as", "-EL", "-march=r3000", "-mabi=32", "-I" + REPO,
           "-I" + os.path.join(REPO, "include"), "-no-pad-sections", "-O0", "-G0"]
 
 
-def maspsx_cmd(g, expand_div=False, aspsx_version="2.34"):
-    """maspsx as the Makefile runs it on a unit (MASPSXFLAGS) with threshold g."""
-    return ([sys.executable, os.path.join(MASPSX_DIR, "maspsx.py"),
-             f"--aspsx-version={aspsx_version}", "--dont-expand-li",
-             "--use-comm-section", "--max-comm-alignment=4", f"-G{g}"]
+def maspsx_cmd(g, expand_div=False, aspsx_version=None):
+    """maspsx as the Makefile runs it on a unit (MASPSXFLAGS: the project's
+    [build] maspsx_flags) with threshold g; aspsx_version replaces the one
+    the flags give."""
+    flags = list(P.maspsx_flags)
+    if aspsx_version:
+        flags = [f for f in flags if not f.startswith("--aspsx-version")]
+        flags.append(f"--aspsx-version={aspsx_version}")
+    return ([sys.executable, os.path.join(MASPSX_DIR, "maspsx.py")] + flags + [f"-G{g}"]
             + (["--expand-div"] if expand_div else []))
+
+
+def cc1_cmd(cc1, g, opt=None):
+    """cc1 as the Makefile runs it on a unit (the project's [build]
+    cc1_flags) with threshold g; opt (`2`) replaces the -O level."""
+    flags = list(P.cc1_flags)
+    if opt is not None:
+        flags = [f for f in flags if not f.startswith("-O")] + ["-O" + opt]
+    return [cc1, "-quiet"] + flags + ["-G" + str(g)]
+
+
 P = project.load()
 REF = P.reference
 LOAD_ADDR = P.boot.load
@@ -452,9 +467,9 @@ def main():
     ap.add_argument("--region", default=REF)
     ap.add_argument("-p", "--program", default=P.boot.name, choices=list(PROGRAMS),
                     help=f"which program the function is in (default {P.boot.name})")
-    ap.add_argument("-O", default="2", help="optimisation level (default 2)")
+    ap.add_argument("-O", help="optimisation level (default: the project's cc1_flags)")
     ap.add_argument("-G", default="0", help="small-data threshold (default 0)")
-    ap.add_argument("--aspsx-version", default="2.34")
+    ap.add_argument("--aspsx-version", help="default: the project's maspsx_flags")
     ap.add_argument("--gcc", default="2.7.2-psx", metavar="VERSION",
                     help="compiler build under tools/toolchain (default 2.7.2-psx); "
                          "tools/get_toolchain.sh <version> builds another")
@@ -490,8 +505,7 @@ def main():
         # France reads USA_FRG(...) and MENU_CAPTION as France's build does.
         run([os.path.join(toolchain, "cpp"), "-lang-c", "-undef", "-D__GNUC__=2",
              region_def(args.region), "-I" + os.path.join(REPO, "include"), args.source, j("t.i")])
-        run([os.path.join(toolchain, "cc1"), "-quiet", "-O" + args.O,
-             "-G" + args.G, j("t.i"), "-o", j("t.s")])
+        run(cc1_cmd(os.path.join(toolchain, "cc1"), args.G, args.O) + [j("t.i"), "-o", j("t.s")])
         with open(j("t.masm"), "w") as out:
             r = subprocess.run(
                 maspsx_cmd(args.G, args.expand_div, args.aspsx_version),

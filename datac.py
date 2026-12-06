@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Write a unit's data as C definitions with initialisers, from the image.
 
+Examples from Bellissima, whose reference release ([game] reference in
+stagecoach.toml) is USA: "USA" below means the reference release.
+
     tools/datac.py -p dat01 libapi 0x8016F94C 0x8016F970            # print the C
     tools/datac.py -p dat01 libapi 0x8016F94C 0x8016F970 --write    # and file it
     tools/datac.py -p dat01 cd_queue 0x80182A44 0x80182A60 --section .sdata --write
@@ -24,13 +27,14 @@ bytes from the USA image and writes `T name = initialiser;`:
   - a symbol nothing declares is written as words (or bytes) under its name.
 
 The other releases are compared through tools/regionmap.py's address mapping:
-a value that differs is written with the region macro that fits
-(`USA_EUR(u, e)`, `USA_JPN`, ...; include/common.h), and one no macro fits is
-written with USA's value and a `REGION(data)` comment to settle by hand.
+a value that differs is written with the region macro that fits (the
+project file's `[[region_values]]`, such as `USA_EUR(u, e)`, defined in the
+game's headers), and one no macro fits is written with USA's value and a
+`REGION(data)` comment to settle by hand.
 
---usa-only is the fallback for a range whose values differ between the
+--reference-only (once --usa-only) is the fallback for a range whose values differ between the
 releases in ways the macros do not cover: the other releases are not
-compared, the definitions go under `#ifdef REGION_USA` with a `REGION(data)`
+compared, the definitions go under `#ifdef REGION_<REFERENCE>` with a `REGION(data)`
 tag and an `#else` branch of externs, and each other release needs
 `raw <program> <offset>` in its config/<region>/regionmap.txt so that
 tools/regionmap.py keeps the range a raw split there.
@@ -47,14 +51,14 @@ source for data the releases do not share").
 --write puts the definitions in src/<program>/<unit>.c above its first
 function, removes each object's line from the program's variables.h when no
 other file uses the name (it stays, as `extern`, when one does), and turns
-the raw `data` subsegment at START in config/usa/<program>.yaml into
+the raw `data` subsegment at START in config/<reference>/<program>.yaml into
 `[START, <section>, <unit>]`, followed by a raw one at END. Then: `make split`,
 `make`, and `tools/regionmap.py <region> --write` with a split and a build for
 each other release (docs/workflow.md, "Moving data into C").
 
 --pins prints, instead of the C, a symbol-file line for every address in the
 image that the range's pointers hold and no symbol names (a string in the
-read-only data, usually): add them to config/usa/symbol_addrs.<program>.txt
+read-only data, usually): add them to config/<reference>/symbol_addrs.<program>.txt
 under better names, `make split`, `make`, and run again.
 
 --strings is for read-only data: every symbol of the range must be one
@@ -77,7 +81,7 @@ placed by the linker as before, declared where it is used.
 
 --owners lists every symbol of the range (default: all the writable data in
 the image) with the units whose objects refer to it, which is where the
-boundaries between the units' data come from. Reads build/usa (run make).
+boundaries between the units' data come from. Reads build/<reference> (run make).
 """
 import argparse
 import collections
@@ -99,8 +103,10 @@ P = project.load()
 
 CROSS = "mipsel-linux-gnu-"
 BINUTILS = "/opt/homebrew/opt/mipsel-linux-gnu-binutils/bin"
+REF = P.reference
 CLANG = ["clang", "--target=mipsel-unknown-none-elf", "-std=gnu89", "-fsyntax-only",
-         "-Iinclude", "-Ibuild/usa", "-D__GNUC__=2", "-DREGION_USA", "-Wno-everything"]
+         "-I" + P.include_root, f"-Ibuild/{REF}", "-D__GNUC__=2", "-D" + P.region_macro(REF),
+         "-Wno-everything"]
 SRC = {p.name: p.sources for p in P.programs.values()}
 VARIABLES = {p.name: p.variables for p in P.programs.values()}
 REGIONS = list(P.release_tags())
@@ -233,7 +239,7 @@ class Types:
         return out
 
 
-def clang_unit(path, head=None, region="usa"):
+def clang_unit(path, head=None, region=REF):
     """({variable: (written, desugared)}, {typedef: spelling}, {function:
     (type, storage class)}) of a C file as clang sees it. With head (a line
     count), only what the file's first lines declare."""
@@ -242,7 +248,7 @@ def clang_unit(path, head=None, region="usa"):
         text = read_text(os.path.join(REPO, path), encoding="latin-1").split("\n")
         path = os.path.join("build", "datac_head.c")
         write_text(os.path.join(REPO, path), "\n".join(text[:head]) + "\n", encoding="latin-1")
-    flags = [f.replace("build/usa", f"build/{region}").replace("REGION_USA", "REGION_" + region.upper())
+    flags = [f.replace(f"build/{REF}", f"build/{region}").replace(P.region_macro(REF), P.region_macro(region))
              for f in CLANG]
     r = subprocess.run(flags + ["-Xclang", "-ast-dump=json", path], cwd=REPO,
                        capture_output=True, text=True)
@@ -302,7 +308,7 @@ class Image:
         return self.data[o:o + n]
 
 
-def elf_symbols(prog, region="usa"):
+def elf_symbols(prog, region=REF):
     """{address: [names]} and {name: (address, 'FUNC' | 'OBJECT' | ...)} of
     a release's ELF (USA's by default), without splat's and the linker
     script's own names."""
@@ -329,7 +335,7 @@ def unit_references(prog):
     """{symbol: [units]}: the units whose objects leave the symbol undefined
     or common, or reach it through $gp."""
     out = collections.defaultdict(list)
-    for o in sorted(glob.glob(os.path.join(REPO, "build", "usa", SRC[prog], "*.c.o"))):
+    for o in sorted(glob.glob(os.path.join(REPO, "build", REF, SRC[prog], "*.c.o"))):
         unit = os.path.basename(o)[:-4]
         r = subprocess.run([CROSS + "nm", o], capture_output=True, text=True, env=env())
         for line in r.stdout.splitlines():
@@ -343,8 +349,9 @@ def unit_references(prog):
 
 def region_choice(vals, fmt):
     """(C text, problem or None) for one value that differs between releases:
-    vals is [(region, raw or None)], USA first; fmt writes one raw value.
-    The region macro that fits the pattern (include/common.h), or USA's value
+    vals is [(region, raw or None)], the reference first; fmt writes one raw
+    value. The first of the project's region_values whose groups split the
+    values (each group one value, the groups' values distinct), or the reference's value
     with a REGION(data) comment when none does."""
     v = dict(vals)
     f = lambda r: fmt(v[r])
@@ -361,23 +368,12 @@ def region_choice(vals, fmt):
         firsts = [v[g[0]] for g in gs]
         return all(same(g) for g in groups) and len(set(firsts)) == len(firsts)
 
-    if "fra" in have and "ger" in have and split(["usa", "eur"], ["fra"], ["ger"], ["jpn", "jpn1"]):
-        return (f"USA_FRA_GER_JPN({f('usa')}, {f('fra')}, {f('ger')}, "
-                f"{f([r for r in ('jpn1', 'jpn') if r in have][0])})"), None
-    if split(["usa", "jpn", "jpn1"], ["eur", "fra", "ger"]):
-        return f"USA_EUR({f('usa')}, {f([r for r in ('eur', 'fra', 'ger') if r in have][0])})", None
-    if split(["usa", "eur", "fra", "ger"], ["jpn", "jpn1"]):
-        return f"USA_JPN({f('usa')}, {f([r for r in ('jpn1', 'jpn') if r in have][0])})", None
-    if split(["usa"], ["eur", "fra", "ger", "jpn", "jpn1"]):
-        return f"USA_EUR_JPN({f('usa')}, {f(have[1])})", None
-    if split(["usa", "eur", "jpn", "jpn1"], ["fra", "ger"]):
-        return f"USA_FRG({f('usa')}, {f([r for r in ('fra', 'ger') if r in have][0])})", None
-    if "fra" in have and "ger" in have and split(["usa", "eur", "jpn", "jpn1"], ["fra"], ["ger"]):
-        return f"USA_FRA_GER({f('usa')}, {f('fra')}, {f('ger')})", None
-    if "jpn" in have and "jpn1" in have and split(["usa", "eur", "fra", "ger"], ["jpn"], ["jpn1"]):
-        return f"USA_JPN_JPN1({f('usa')}, {f('jpn')}, {f('jpn1')})", None
-    others = ", ".join(f"{r} {f(r)}" for r in have[1:] if v[r] != v["usa"])
-    return f"{f('usa')} /* REGION(data): {others} */", f"no region macro fits ({others})"
+    for rv in P.region_values:
+        if split(*rv.groups):
+            args = [f([r for r in g if r in have][0]) for g in rv.groups]
+            return f"{rv.macro}({', '.join(args)})", None
+    others = ", ".join(f"{r} {f(r)}" for r in have[1:] if v[r] != v[REF])
+    return f"{f(REF)} /* REGION(data): {others} */", f"no region macro fits ({others})"
 
 
 class Writer:
@@ -705,8 +701,8 @@ def release_images(prog, usa, by_addr, regions=None):
     release that is extracted, one per distinct image."""
     import regionmap
     import regions as regs
-    images = [("usa", Image(usa.load, usa.image), lambda a: a)]
-    seen = {bytes(usa.image): "usa"}
+    images = [(REF, Image(usa.load, usa.image), lambda a: a)]
+    seen = {bytes(usa.image): REF}
     for r in (regions if regions is not None else REGIONS[1:]):
         if not os.path.exists(os.path.join(REPO, "disc", r, f"{prog}.text")) and \
                 not os.path.exists(os.path.join(REPO, "disc", r)):
@@ -734,7 +730,7 @@ def plan(prog, unit, start, end, section, regions=None):
     later = clang_unit(path)[2]
     types = unit_types(path, variables, typedefs)
     by_addr, by_name = elf_symbols(prog)
-    usa = regs.Build("usa", prog)
+    usa = regs.Build(REF, prog)
     images = release_images(prog, usa, by_addr, regions)
     w = Writer(types, images, by_addr, by_name, variables, functions, (usa.load, usa.end))
     w.later = later
@@ -1202,8 +1198,8 @@ def write_yaml(path, unit, start, end, section, load):
     return f"no subsegment holds 0x{s_off:X}"
 
 
-def usa_only_block(prog, unit, block, defined):
-    """The definitions for USA alone: the other releases see the objects as
+def reference_only_block(prog, unit, block, defined):
+    """The definitions for the reference release alone: the other releases see the objects as
     `extern` (the header lines that --write removes) and assemble the range
     from their own images (`raw` in config/<region>/regionmap.txt)."""
     lines, decls = header_decls(os.path.join(REPO, VARIABLES[prog]))
@@ -1212,7 +1208,7 @@ def usa_only_block(prog, unit, block, defined):
         if name in decls and not other_users(prog, name, unit):
             text = lines[decls[name][0]].strip()
             externs.append(text if text.startswith("extern") else "extern " + text)
-    return (["#ifdef REGION_USA /* REGION(data): defined for USA only; the other releases "
+    return ([f"#ifdef {P.region_macro(REF)} /* REGION(data): defined for {REF.upper()} only; the other releases "
              "differ here and keep the range as assembly */"] + block +
             ["#else"] + externs + ["#endif"])
 
@@ -1389,7 +1385,7 @@ def strings_to_literals(prog, unit, start, end, write, section=".rodata", mixed=
     the others are listed, and the yaml is left to be cut by hand."""
     import regions as regs
     by_addr, by_name = elf_symbols(prog)
-    usa = regs.Build("usa", prog)
+    usa = regs.Build(REF, prog)
     test = None
     if mixed:
         arrays = char_array_names(prog, unit)
@@ -1416,7 +1412,7 @@ def strings_to_literals(prog, unit, start, end, write, section=".rodata", mixed=
     if status:
         sys.exit("nothing written: every string must be used in this unit and no other")
     if write:
-        err = None if mixed else strings_yaml(os.path.join(REPO, "config", "usa", f"{prog}.yaml"),
+        err = None if mixed else strings_yaml(os.path.join(REPO, "config", REF, f"{prog}.yaml"),
                                               unit, start, end, usa.load, section)
         if err:
             sys.exit(err)
@@ -1452,14 +1448,14 @@ def unit_piece(prog, region, unit, section):
     piece of `section`, found at the position USA's has in the yaml (tools/
     regionmap.py keeps the order), and the spans of the read-only and small
     data, where a string a table points to is a literal."""
-    usa, _ = _subsegments(prog, "usa")
+    usa, _ = _subsegments(prog, REF)
     here, load = _subsegments(prog, region)
     if len(usa) != len(here):
         sys.exit(f"config/{region}/{prog}.yaml has {len(here)} subsegments, USA's {len(usa)}: "
                  f"run tools/regionmap.py {region} --write")
     hits = [i for i, (_, t, n) in enumerate(usa) if n == unit and t == section]
     if len(hits) != 1:
-        sys.exit(f"{unit}: {len(hits)} {section} pieces in config/usa/{prog}.yaml")
+        sys.exit(f"{unit}: {len(hits)} {section} pieces in config/{REF}/{prog}.yaml")
     i = hits[0]
     code = min(o for o, t, _ in here if t in ("c", "asm", "hasm"))
     small = min([o for o, t, _ in here if t == ".sdata"] or [here[-1][0]])
@@ -1484,7 +1480,7 @@ def release_objects(prog, unit, region, section):
     path = os.path.join(SRC[prog], unit + ".c")
     text = read_text(os.path.join(REPO, path), encoding="latin-1").split("\n")
     variables, typedefs, functions = clang_unit(path, head=insertion_line(text), region=region)
-    if region != "usa":
+    if region != REF:
         # An array this release sees unsized has the size USA's definition gives.
         for n, v in clang_unit(path, head=insertion_line(text))[0].items():
             if n in variables and variables[n][0].endswith("[]") and not v[0].endswith("[]"):
@@ -1522,12 +1518,11 @@ def region_condition(group):
     """The preprocessor condition that is true in exactly the releases of group."""
     g = set(group)
     parts = []
-    for macro, members in (("REGION_EUROPE", {"eur", "fra", "ger"}), ("REGION_JAPAN", {"jpn", "jpn1"}),
-                           ("REGION_FRA_GER", {"fra", "ger"})):
+    for macro, members in P.macro_groups():
         if members <= g:
             parts.append(f"defined({macro})")
             g -= members
-    parts += [f"defined(REGION_{r.upper()})" for r in REGIONS if r in g]
+    parts += [f"defined({P.region_macro(r)})" for r in REGIONS if r in g]
     return " || ".join(parts)
 
 
@@ -1569,7 +1564,7 @@ def merge_object(name, texts, everywhere):
             body = ["\n".join(out)]
     if body is not None:
         return [(None if len(have) == len(everywhere) else region_condition(have), body[0])]
-    order = sorted(groups.items(), key=lambda kv: "usa" in kv[1])   # USA's group is the #else
+    order = sorted(groups.items(), key=lambda kv: REF in kv[1])   # the reference's group is the #else
     out = []
     for i, (text, rs) in enumerate(order):
         last = i == len(order) - 1 and len(have) == len(everywhere)
@@ -1620,7 +1615,7 @@ def merge_releases(per_region):
     return conditional_lines(merged), problems
 
 
-REGION_BLOCK = "#ifdef REGION_USA /* REGION(data):"
+REGION_BLOCK = f"#ifdef {P.region_macro(REF)} /* REGION(data):"
 
 
 def all_releases(prog, unit, section, write):
@@ -1635,8 +1630,8 @@ def all_releases(prog, unit, section, write):
         problems += probs
     block, probs = merge_releases(per_region)
     problems += probs
-    start, end, _ = unit_piece(prog, "usa", unit, section)
-    block = [f"/* {unit}'s {section}, 0x{start:08X}-0x{end:08X} in USA. */"] + externs + block
+    start, end, _ = unit_piece(prog, REF, unit, section)
+    block = [f"/* {unit}'s {section}, 0x{start:08X}-0x{end:08X} in {REF.upper()}. */"] + externs + block
     path = os.path.join(REPO, SRC[prog], unit + ".c")
     lines = read_text(path, encoding="latin-1").split("\n")
     at = [i for i, l in enumerate(lines) if l.startswith(REGION_BLOCK)]
@@ -1702,7 +1697,7 @@ def resolve(prog, token):
     except ValueError:
         _, by_name = elf_symbols(prog)
         if token not in by_name:
-            sys.exit(f"{token}: not an address nor a symbol of build/usa/{prog}.elf")
+            sys.exit(f"{token}: not an address nor a symbol of build/{REF}/{prog}.elf")
         return by_name[token][0]
 
 
@@ -1710,7 +1705,7 @@ def owners(prog, start, end):
     import regions as regs
     by_addr, by_name = elf_symbols(prog)
     refs = unit_references(prog)
-    usa = regs.Build("usa", prog)
+    usa = regs.Build(REF, prog)
     lo = start if start is not None else usa.code_end
     hi = end if end is not None else usa.load + len(usa.image)
     for a in sorted(by_addr):
@@ -1744,10 +1739,11 @@ def main(argv=None):
     ap.add_argument("--pins", action="store_true",
                     help="print symbol-file lines for the image addresses the data holds "
                          "that have no symbol (rename them, add them to "
-                         "config/usa/symbol_addrs*.txt, make split, make, run again)")
-    ap.add_argument("--usa-only", action="store_true",
+                         f"config/{REF}/symbol_addrs*.txt, make split, make, run again)")
+    ap.add_argument("--reference-only", "--usa-only", dest="reference_only", action="store_true",
                     help="the fallback when the releases differ beyond a macro: do not "
-                         "compare them, and put the definitions under #ifdef REGION_USA "
+                         "compare them, and put the definitions under "
+                         f"#ifdef {P.region_macro(REF)} "
                          "(tagged REGION(data)) with externs for the others")
     ap.add_argument("--releases", action="store_true",
                     help="UNIT alone: define its piece of the section for every release, "
@@ -1777,19 +1773,19 @@ def main(argv=None):
                                    ".sdata" if args.section == ".sdata" else ".rodata",
                                    mixed=args.mixed)
     lines, defined, problems, pin_lines = plan(prog, unit, start, end, args.section,
-                                               regions=[] if args.usa_only else None)
+                                               regions=[] if args.reference_only else None)
     if args.pins:
         print("\n".join(pin_lines))
         return 0
     block = [f"/* {unit}'s {args.section}, 0x{start:08X}-0x{end:08X}. */"] + lines
-    if args.usa_only:
-        block = usa_only_block(prog, unit, block, defined)
+    if args.reference_only:
+        block = reference_only_block(prog, unit, block, defined)
     if not args.write:
         print("\n".join(block))
     else:
         import regions as regs
-        err = write_yaml(os.path.join(REPO, "config", "usa", f"{prog}.yaml"), unit, start, end,
-                         args.section, regs.Build("usa", prog).load)
+        err = write_yaml(os.path.join(REPO, "config", REF, f"{prog}.yaml"), unit, start, end,
+                         args.section, regs.Build(REF, prog).load)
         if err:
             sys.exit(err)
         comments = {}
@@ -1801,9 +1797,9 @@ def main(argv=None):
         print(f"{SRC[prog]}/{unit}.c: {len(defined)} object(s) defined, "
               f"{end - start} bytes; {VARIABLES[prog]}: {len(removed)} line(s) removed, "
               f"{len(kept)} kept as extern ({' '.join(kept) or 'none'})", file=sys.stderr)
-    if args.usa_only:
+    if args.reference_only:
         import regions as regs
-        off = start - regs.Build("usa", prog).load
+        off = start - regs.Build(REF, prog).load
         print(f"each other release keeps the range as assembly: add `raw {prog} 0x{off:X}` to "
               f"its config/<region>/regionmap.txt", file=sys.stderr)
     for p in problems:

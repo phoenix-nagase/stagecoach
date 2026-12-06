@@ -496,6 +496,41 @@ class ReleasesTest(unittest.TestCase):
         self.assertEqual(w.scalar(datac.Type("int", 4, signed=True), LOAD + 0x10), '(int)"Hello"')
 
 
+
+OTHER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "other.toml")
+
+
+class OtherGameTest(unittest.TestCase):
+    """The reference release, its macros and the value macros come from the
+    project file: a game with another reference and other macros."""
+
+    def setUp(self):
+        import project
+        from unittest import mock
+        P = project.load(OTHER)
+        patch = mock.patch.multiple(datac, P=P, REF=P.reference, REGIONS=list(P.release_tags()))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_value_macros_are_the_projects(self):
+        f = str
+        vals = [("jp", 1), ("us", 2), ("eu", 3), ("uk", 3)]
+        self.assertEqual(datac.region_choice(vals, f), ("JP_US_PAL(1, 2, 3)", None))
+        vals = [("jp", 1), ("us", 1), ("eu", None), ("uk", 2)]
+        self.assertEqual(datac.region_choice(vals, f), ("NTSC_PAL(1, 2)", None))
+        text, problem = datac.region_choice([("jp", 1), ("us", 1), ("eu", 2), ("uk", 3)], f)
+        self.assertEqual(text, "1 /* REGION(data): eu 2, uk 3 */")
+        self.assertIn("no region macro fits", problem)
+
+    def test_conditions_use_the_projects_macros(self):
+        self.assertEqual(datac.region_condition(["eu", "uk"]), "defined(REGION_PAL)")
+        self.assertEqual(datac.region_condition(["uk", "eu", "jp"]),
+                         "defined(REGION_PAL) || defined(REGION_JP)")
+
+    def test_the_reference_groups_last(self):
+        merged = datac.merge_object("x", {"jp": "int x = 1;", "us": "int x = 2;"}, ["jp", "us"])
+        self.assertEqual([c for c, _ in merged], ["defined(REGION_US)", "else"])
+
 if __name__ == "__main__":
     unittest.main()
 

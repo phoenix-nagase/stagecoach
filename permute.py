@@ -7,6 +7,8 @@ those whose assembly is closer to the target. It fits the drafts in
 drafts/parked.txt whose note says the registers or the order of a few
 instructions differ; it does not fix a wrong type or a wrong structure.
 
+Examples from Bellissima (programs main, dat00, dat01):
+
     tools/permute.py dat00 func_80052498                 # drafts/func_80052498.c
     tools/permute.py dat00 func_80052498 -j 8 --time 1800
     tools/permute.py dat00 hud_draw_main --draft aimed.c --time 46800 --best-only   # a long run
@@ -75,8 +77,8 @@ def compile_c(src, obj, g, expand_div):
     """Preprocessed C -> object, the way the Makefile builds a unit."""
     import trycc
     s, masm = obj + ".s", obj + ".masm"
-    r = subprocess.run([os.path.join(TOOLCHAIN, "cc1"), "-quiet", "-O2", f"-G{g}",
-                        src, "-o", s], capture_output=True, text=True)
+    r = subprocess.run(trycc.cc1_cmd(os.path.join(TOOLCHAIN, "cc1"), g) + [src, "-o", s],
+                       capture_output=True, text=True)
     if r.returncode != 0:
         sys.stderr.write(r.stderr)
         return 1
@@ -95,7 +97,7 @@ def compile_c(src, obj, g, expand_div):
 
 def unit_flags(program, unit):
     from batch import gp_units
-    g = "8" if f"{program}/{unit}" in gp_units() else "0"
+    g = str(gp_units().get(f"{program}/{unit}", 0))
     mk = open(os.path.join(REPO, "Makefile")).read()
     m = re.search(r"^EXPAND_DIV\s*:=\s*(.*)$", mk, re.M)
     rel = os.path.join(P.program(program).sources, unit + ".c")

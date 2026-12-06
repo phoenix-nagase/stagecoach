@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Rename a function (or other symbol) in one program, and its twins.
 
-    tools/rename.py dat00 func_8009DE6C printf
+    tools/rename.py <program> func_<addr> printf
     tools/rename.py --table names.txt         # `program old new` per line, # comments
-    tools/rename.py dat00 func_X Name --dry-run --no-twins
+    tools/rename.py <program> func_X Name --dry-run --no-twins
     tools/rename.py --table names.txt --split # run make split and make afterwards
 
 Programs are the ones stagecoach.toml lists. For each rename:

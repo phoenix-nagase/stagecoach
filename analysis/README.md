@@ -1,10 +1,18 @@
 # Unit-boundary analysis scripts
 
-One-off scripts written while splitting dat00 into translation units
-(docs/dat00.md). They are kept as a starting point for finding the remaining
-boundaries and for the next game, not maintained as tools. `units.py` and
+One-off scripts written while splitting Ace Combat 2's dat00 into
+translation units (Bellissima's docs/dat00.md). They are kept as a starting
+point for finding the remaining boundaries and for the next game, not
+maintained as tools. **Written for Ace Combat 2; adapt**: `units.py`,
+`between.py`, `gpmode.py`, `entries.py` and the one-off scripts (`solve.py`,
+`chunks.py`, `refs.py`, `refs2.py`, `rotrans.py`, `gp*.py`) have that game's
+addresses, unit names, file names and paths in their code. `units.py` and
 `romap.py` need only `make` to have run; the older ones assume intermediate
 files and paths of the layout they were written for.
+
+The rest read the game from `stagecoach.toml` like the tools: `romap.py`,
+`inlines.py`, `regions.py` (but its `dat` command), `biosnames.py` and
+`psyqsig.py`.
 
 - `units.py` — the solver to use now: every same-unit and different-unit
   constraint from the linked ELF and the image, the places left for each
@@ -22,7 +30,7 @@ files and paths of the layout they were written for.
   (`--all` for every function's body; a row is a lead until the build
   agrees). `between.py` prints the rows that cross a between file's edge.
   Tests: `tools/tests/test_inlines.py`.
-- `romap.py` — the read-only data in address order: tables, strings and
+- `romap.py` — a program's read-only data in address order: tables, strings and
   constants with the functions that use each.
 - `solve.py`, `chunks.py` — combine the per-unit constraints (statics in
   `.sbss` in link order, one copy of each literal per unit, jump tables last
@@ -35,11 +43,14 @@ files and paths of the layout they were written for.
   (parts, TIM packs and where their images go in VRAM) and a count of
   `jr $ra` words, the evidence for `docs/disc.md`, "The data entries".
 
-- `regions.py` — the other releases against the USA build (`docs/regions.md`):
-  file hashes, program headers and crt0 values, relocation-masked function
-  shapes aligned per program (`funcs`, `table`), and the `ACE2.DAT` entries
-  that differ. Needs `make` (for the USA ELFs) and each release extracted
-  with `tools/extract.py --region <tag>`. Tests: `tools/tests/test_regions.py`.
+- `regions.py` — the other releases against the reference build
+  (Bellissima's `docs/regions.md`): file hashes, program headers and crt0
+  values, relocation-masked function shapes aligned per program (`funcs`,
+  `table`), and (`dat`, Ace Combat 2 only) the `ACE2.DAT` entries that
+  differ. Needs `make` (for the reference release's ELFs) and each release
+  extracted with `tools/extract.py --region <tag>`. `tools/regionmap.py` and
+  `tools/datac.py` use its `Build` and `compare`. Tests:
+  `tools/tests/test_regions.py`.
 
 Kept and maintained, for naming the SDK (`docs/workflow.md`, "Naming a
 function"):

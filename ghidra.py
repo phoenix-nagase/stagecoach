@@ -7,10 +7,10 @@ whole function, so it is often clearer about what a large function does:
 which arguments it takes, what a structure looks like, where a loop really
 ends. Its output is for reading, not for matching.
 
-    tools/ghidra.py dat00                  # analyse the program, export every function
-    tools/ghidra.py dat00 func_80052498    # print one function's decompilation
-    tools/ghidra.py dat00 --force          # analyse again (after renames or new symbols)
-    tools/ghidra.py dat00 --check-protos   # where Ghidra and functions.h disagree
+    tools/ghidra.py <program>                  # analyse the program, export every function
+    tools/ghidra.py <program> <function>       # print one function's decompilation
+    tools/ghidra.py <program> --force          # analyse again (after renames or new symbols)
+    tools/ghidra.py <program> --check-protos   # where Ghidra and functions.h disagree
 
 It imports the linked ELF (build/<region>/<program>.elf), which carries every
 function and global by name, sets $gp, runs Ghidra's analysis headless and
