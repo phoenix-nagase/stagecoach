@@ -9,7 +9,14 @@ idea.
 
 ## <a id="cse"></a>cse
 
-- (none open; `setIntr` is in C through a stand-in, see [below](#stand-ins).)
+- **A copy and an address computation in the other order before a loop.**
+  `boot_init_prims` (Europe and Japan, 2 words): sched1's tie-break keeps
+  source order, but writing the copy first makes its longer-lived variable
+  the head of cse's equivalence class, and cse2 then rewrites the later
+  computation through it, so the copy and the computation cannot both come
+  out as retail has them (18 or 31 words off). Draft and attempts in
+  `drafts/eur/boot_init_prims.main.c`.
+- `setIntr` is in C through a stand-in, see [below](#stand-ins).
 
 ## <a id="sched"></a>sched1
 
