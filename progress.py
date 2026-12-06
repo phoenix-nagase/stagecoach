@@ -63,8 +63,10 @@ DATA_ADDRESS_NAME = re.compile(r"^(D_|jtbl_|jumptable_)[0-9A-Fa-f]{8}$")
 # an address in a type name: a run of five or more hex characters with a
 # digit in it (MdlFaceF's "dFaceF" is a word, S8005CABC an address)
 ADDRESS_TYPE = re.compile(r"(?<![0-9A-Fa-f])(?=[0-9A-Fa-f]{5,})[A-Fa-f]*[0-9]|^(struct )?[Uu]nk")
+# a record reached by a number: *(T *)(p + N) or ((T *)p)[N]; an element of a
+# typed array followed by a member, ((T *)p)[N].field, is not one
 RAW_OFFSET = re.compile(r"\*\s*\(\s*[\w ]+\*+\s*\)\s*\(\s*[\w>.-]+\s*\+\s*(?:0x[0-9A-Fa-f]+|\d+)\s*\)"
-                        r"|\(\s*\(\s*[\w ]+\*+\s*\)\s*[\w>.-]+\s*\)\s*\[\s*(?:0x[0-9A-Fa-f]+|\d+)\s*\]")
+                        r"|\(\s*\(\s*[\w ]+\*+\s*\)\s*[\w>.-]+\s*\)\s*\[\s*(?:0x[0-9A-Fa-f]+|\d+)\s*\](?!\s*\.)")
 
 # The row of README.md's Status table each program fills.
 README_ROWS = {p.name: p.description for p in P.programs.values()}

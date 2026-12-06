@@ -15,6 +15,10 @@ class Measures(unittest.TestCase):
         src = ("*(short *)(p + 0x1C) = 1; x = *(int *)(a->b + 4); y = ((int *)p)[3];"
                " z = ((unsigned char *)q)[0x10]; w = p->f; v = buf[3]; u = *(int *)p;")
         self.assertEqual(len(progress.RAW_OFFSET.findall(src)), 4)
+        # an element of a typed array, then a member: not a raw offset
+        typed = "((Win *)p)[14].w = 1; ((MenuLine *)recs)[8] .step = 1; t = ((SVECTOR *)q)[16].vz;"
+        self.assertEqual(len(progress.RAW_OFFSET.findall(typed)), 0)
+        self.assertEqual(len(progress.RAW_OFFSET.findall("x = ((int *)p)[3]; y = ((short *)q)[2] + 1;")), 2)
 
     def test_names(self):
         self.assertTrue(progress.DATA_ADDRESS_NAME.match("D_800B9498"))
