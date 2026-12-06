@@ -98,6 +98,8 @@ import sys
 import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
 TC = os.path.join(REPO, "tools", "toolchain", "gcc-2.7.2-psx")
 REGS = ("zero at v0 v1 a0 a1 a2 a3 t0 t1 t2 t3 t4 t5 t6 t7 s0 s1 s2 s3 s4 s5 "
         "s6 s7 t8 t9 k0 k1 gp sp fp ra").split()
@@ -106,7 +108,7 @@ PASSES = {"j": "jump", "s": "cse", "L": "loop", "t": "cse2", "f": "flow",
           "c": "combine", "S": "sched", "l": "lreg", "g": "greg", "R": "sched2",
           "J": "jump2", "d": "dbr", "r": "rtl"}
 FLAGS = ["-d" + k for k in PASSES]
-PROGRAMS = ("main", "dat00", "dat01")
+PROGRAMS = project.load().program_names()
 INSN = re.compile(r"^\((insn|call_insn|jump_insn|code_label|note) (\d+) \d+ \d+ (.*?)"
                   r"(?=^\((?:insn|call_insn|jump_insn|code_label|note|barrier) |\Z)",
                   re.M | re.S)

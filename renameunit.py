@@ -39,7 +39,11 @@ import subprocess
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PROGRAMS = {"main": "src", "dat00": "src/dat00", "dat01": "src/dat01"}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
+
+P = project.load()
+PROGRAMS = {p.name: p.sources for p in P.programs.values()}
 NEW_NAME = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 HEX_WITH_LETTER = re.compile(r"^(?=[0-9A-F]*[A-F])[0-9A-F]{3,}$")
 TEXT_DIRS = ("src", "include", "docs", "drafts", "config")
@@ -76,8 +80,9 @@ def patterns(prog, old, new, shared_stem):
         # parked.txt / tried.tsv rows: `dat00 70DCC func`.
         (re.compile(r"(^%s[ \t]+)%s(?=[ \t])" % (prog, o), re.M), r"\g<1>" + new),
     ]
-    if prog == "main":
-        pats.append((re.compile(r"(?<![\w$/])(src/)%s(?=\.c\b)" % o), r"\g<1>" + new))
+    if P.program(prog).boot:
+        pats.append((re.compile(r"(?<![\w$/])(%s/)%s(?=\.c\b)" % (re.escape(PROGRAMS[prog]), o)),
+                     r"\g<1>" + new))
     if not shared_stem:
         pats.append((re.compile(r"(?<![\w$])%s(?=\.c\b)" % o), new))
         if HEX_WITH_LETTER.match(old):
@@ -85,9 +90,11 @@ def patterns(prog, old, new, shared_stem):
     return pats
 
 
-def makefile_list(text, old, new):
-    """The bare unit names of the DAT00_G0 line."""
-    return re.sub(r"^(DAT00_G0\s*:=.*)$",
+def makefile_list(text, old, new, prog=None):
+    """The bare unit names of the program's `<PROGRAM>_G0 :=` line (its units
+    built with -G0; tools/batch.py reads it), or of any such line."""
+    var = re.escape(prog.upper()) if prog else r"\w+"
+    return re.sub(r"^(%s_G0\s*:=.*)$" % var,
                   lambda m: re.sub(r"(?<![\w])%s(?![\w])" % re.escape(old), new, m.group(1)),
                   text, flags=re.M)
 
@@ -124,7 +131,7 @@ def apply(prog, old, new, shared, dry_run):
         for rx, rep in pats:
             new_text = rx.sub(rep, new_text)
         if os.path.basename(path) == "Makefile":
-            new_text = makefile_list(new_text, old, new)
+            new_text = makefile_list(new_text, old, new, prog)
         if new_text != text:
             changed.append(os.path.relpath(path, REPO))
             if not dry_run:

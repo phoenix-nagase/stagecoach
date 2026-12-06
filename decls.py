@@ -5,8 +5,8 @@
     tools/decls.py --list one      # the declarations only one unit uses
     tools/decls.py --list several -p dat00
 
-Each `extern` and each common in include/variables.h, include/dat00/ and
-include/dat01/variables.h is put in one of four classes:
+Each `extern` and each common in each program's variables.h (include/ and
+include/<program>/, as stagecoach.toml says) is put in one of four classes:
 
   one unit   used by a single C file: once that file defines the object (the
              data moved out of the raw splits), the header line can go;
@@ -30,11 +30,15 @@ import subprocess
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
+
+P = project.load()
 CROSS = "mipsel-linux-gnu-"
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 
 
-def placed_symbols(prog, region="usa"):
+def placed_symbols(prog, region=P.reference):
     """The names the program's ELF places in a section (not absolute)."""
     elf = os.path.join(REPO, "build", region, f"{prog}.elf")
     if not os.path.exists(elf):
@@ -48,9 +52,7 @@ def placed_symbols(prog, region="usa"):
     return out
 
 
-HEADERS = {"main": ("include/variables.h", "src"),
-           "dat00": ("include/dat00/variables.h", "src/dat00"),
-           "dat01": ("include/dat01/variables.h", "src/dat01")}
+HEADERS = {p.name: (p.variables, p.sources) for p in P.programs.values()}
 DECL = re.compile(r"(\w+)\s*(?:\[[^\]]*\])*\s*;")
 CLASSES = ("one unit", "several", "unused", "absolute")
 

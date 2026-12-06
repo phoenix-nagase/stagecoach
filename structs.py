@@ -93,13 +93,17 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+P = project.load()
 
 CLANG = ["clang", "--target=mipsel-unknown-none-elf", "-std=gnu89",
-         "-fsyntax-only", "-Iinclude", "-Ibuild/usa", "-D__GNUC__=2", "-Wno-everything"]
-HEADERS = {"main": ["common.h", "structs.h"],
-           "dat00": ["common.h", "structs.h", "dat00/structs.h"],
-           "dat01": ["common.h", "structs.h", "dat01/structs.h"]}
+         "-fsyntax-only", "-I" + P.include_root, "-Ibuild/" + P.reference, "-D__GNUC__=2",
+         "-Wno-everything"]
+# The headers that define a program's types.
+HEADERS = {name: P.headers(name, own=("structs.h",)) for name in P.programs}
 BINUTILS = "/opt/homebrew/opt/mipsel-linux-gnu-binutils/bin"
 
 TYPEDEFS = {"s8": "char", "u8": "unsigned char", "s16": "short",
@@ -1062,8 +1066,11 @@ def cmd_dups(args):
 # A field still named after its offset: f1C, pad56, unk_20, field_8 (upper
 # case hex, the house style; `fade` or `face` are words).
 PLACEHOLDER = re.compile(r"^(?:f|pad|unk|field)_?[0-9A-F]+$")
-REGIONS = ("usa", "eur", "fra", "ger", "jpn1", "jpn")
-PROGRAM_DIRS = (("main", "src"), ("dat00", "src/dat00"), ("dat01", "src/dat01"))
+REGIONS = P.release_tags()
+PROGRAM_DIRS = tuple((p.name, p.sources) for p in P.programs.values())
+# A draft names its program, `x.dat01.c`, unless it is the boot program's.
+DRAFT_PROGRAM = re.compile(r"\.(%s)\.c$" % "|".join(p.name for p in P.programs.values()
+                                                    if not p.boot))
 FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 C_KEYWORDS = set("""auto break case char const continue default do double else
 enum extern float for goto if int long register return short signed sizeof
@@ -1085,7 +1092,7 @@ def c_files(root=None, drafts=True):
         for dirpath, _, files in sorted(os.walk(os.path.join(root, "drafts"))):
             for name in sorted(files):
                 if name.endswith(".c"):
-                    m = re.search(r"\.(dat0[01])\.c$", name)
+                    m = DRAFT_PROGRAM.search(name)
                     out.append((m.group(1) if m else None,
                                 os.path.relpath(os.path.join(dirpath, name), root)))
     return out
@@ -1096,11 +1103,7 @@ def regions_for(text, regions):
     return regions if re.search(r"^\s*#\s*if", text, re.M) else regions[:1]
 
 
-PROGRAM_HEADERS = {"main": ["common.h", "structs.h", "variables.h", "functions.h"],
-                   "dat00": ["common.h", "structs.h", "dat00/structs.h", "dat00/variables.h",
-                             "dat00/functions.h"],
-                   "dat01": ["common.h", "structs.h", "dat01/structs.h", "dat01/variables.h",
-                             "dat01/functions.h"]}
+PROGRAM_HEADERS = {name: P.headers(name) for name in P.programs}
 
 
 def header_probe(prog):
@@ -1142,7 +1145,7 @@ class FieldIndex:
     not f1C of another. Positions are (file, byte offset) of the token, the
     file relative to REPO; an access spelled in a macro is at its spelling."""
 
-    def __init__(self, files, regions=("usa",), jobs=4, keep=None):
+    def __init__(self, files, regions=(P.reference,), jobs=4, keep=None):
         self.fields, self.records = {}, {}
         self.refs = collections.defaultdict(list)
         self.at = collections.defaultdict(set)        # spelling position -> field keys
@@ -1368,10 +1371,9 @@ def macro_names(root=None):
 
 
 def program_of(file):
-    """The program a header or unit belongs to: dat00 or dat01 by its
-    directory, main otherwise (include/*.h is every program's)."""
-    m = re.match(r"(?:include|src)/(dat0[01])/", file)
-    return m.group(1) if m else "main"
+    """The program a header or unit belongs to: by its directory, the boot
+    program otherwise (include/*.h is every program's, a draft too)."""
+    return P.boot.name if file.startswith("drafts/") else P.program_of_path(file)
 
 
 def record_name(rec):
@@ -1597,7 +1599,7 @@ def main(argv=None):
     l = sub.add_parser("layout", help="a struct's fields, offsets and sizes")
     l.add_argument("type")
     g = l.add_mutually_exclusive_group()
-    g.add_argument("-p", "--program", choices=sorted(HEADERS), default="dat00")
+    g.add_argument("-p", "--program", choices=sorted(HEADERS), default=P.default_program)
     g.add_argument("--file", help="lay it out with this C file's includes")
     r = sub.add_parser("retype", help="rewrite offset accesses to fields, keeping only what matches")
     r.add_argument("file")
@@ -1608,14 +1610,14 @@ def main(argv=None):
     r.add_argument("--dry-run", action="store_true")
     r.add_argument("--verbose", "-v", action="store_true")
     r.add_argument("--max-compiles", type=int, default=200)
-    r.add_argument("--region", default="usa")
+    r.add_argument("--region", default=P.reference)
     d = sub.add_parser("dups", help="structs defined twice, or the same shape twice")
     d.add_argument("--layout", action="store_true")
     n = sub.add_parser("rename-field", help="rename a struct's field and every access to it")
     n.add_argument("struct", nargs="?")
     n.add_argument("old", nargs="?")
     n.add_argument("new", nargs="?")
-    n.add_argument("-p", "--program", choices=sorted(HEADERS), default="dat00")
+    n.add_argument("-p", "--program", choices=sorted(HEADERS), default=P.default_program)
     n.add_argument("--table", help="`program Struct old new  # why` lines, all renamed at once")
     n.add_argument("--dry-run", action="store_true")
     n.add_argument("--check", action="store_true",

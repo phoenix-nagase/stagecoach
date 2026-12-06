@@ -9,9 +9,9 @@
 
 The first line is a header `# 0x<addr> 0x<size> <prog>/<unit>`: the address and
 size tools/trycc.py and tools/asmdiff.py take (and -p <prog>), the program and
-the unit. For a function still in asm/usa/<prog>/nonmatchings it is the split
+the unit. For a function still in asm/<reference>/<prog>/nonmatchings it is the split
 assembly and the size from its `nonmatching` line. A function already matched
-(or not split out) is disassembled from the built program, build/usa/<prog>.elf,
+(or not split out) is disassembled from the built program, build/<reference>/<prog>.elf,
 over the symbol's address range (its size, or up to the next symbol), so a
 sibling's retail code can be read: branch targets show as addresses, immediates
 in decimal, and calls as `jal <addr> <name>` instead of the split syntax. The
@@ -20,7 +20,12 @@ ELF is only as old as the last `make`.
 import glob, os, re, subprocess, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PROGS = ("main", "dat00", "dat01")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
+
+P = project.load()
+REF = P.reference
+PROGS = P.program_names()
 CROSS = "mipsel-linux-gnu-"
 REGS = r"\b(zero|at|v[01]|a[0-3]|t[0-9]|s[0-8]|k[01]|gp|sp|fp|ra)\b"
 
@@ -30,7 +35,7 @@ def die(msg):
 
 
 def split_asm(prog, unit, func):
-    f = f"{REPO}/asm/usa/{prog}/nonmatchings/{unit}/{func}.s"
+    f = f"{REPO}/asm/{REF}/{prog}/nonmatchings/{unit}/{func}.s"
     return f if os.path.isfile(f) else None
 
 
@@ -68,7 +73,7 @@ def show_split(f, prog, unit, func, size_only):
 
 
 def elf_symbols(prog):
-    elf = f"{REPO}/build/usa/{prog}.elf"
+    elf = f"{REPO}/build/{REF}/{prog}.elf"
     if not os.path.exists(elf):
         return []
     out = subprocess.run([CROSS + "nm", "-S", "-n", elf], capture_output=True,
@@ -84,8 +89,8 @@ def elf_symbols(prog):
 
 
 def unit_of(prog, func):
-    """The unit whose object defines func (build/usa/src), or '?'."""
-    pat = f"{REPO}/build/usa/src/" + ("" if prog == "main" else prog + "/") + "*.c.o"
+    """The unit whose object defines func (build/<reference>/src), or '?'."""
+    pat = f"{REPO}/build/{REF}/{P.program(prog).sources}/*.c.o"
     for o in sorted(glob.glob(pat)):
         out = subprocess.run([CROSS + "nm", "--defined-only", o], capture_output=True,
                              text=True).stdout
@@ -111,7 +116,7 @@ def show_built(prog, func, size_only):
         return True
     out = subprocess.run([CROSS + "objdump", "-d", "--no-show-raw-insn",
                           f"--start-address=0x{a:x}", f"--stop-address=0x{a + sz:x}",
-                          f"{REPO}/build/usa/{prog}.elf"], capture_output=True,
+                          f"{REPO}/build/{REF}/{prog}.elf"], capture_output=True,
                          text=True).stdout
     for l in out.splitlines():
         m = re.match(r"\s*([0-9a-f]+):\t(\S+)(?:\t(.*))?$", l)
@@ -139,18 +144,18 @@ def main():
         if "/" in a[0]:
             prog, unit = a[0].split("/", 1)
         else:
-            prog, unit = prog or "main", a[0]
+            prog, unit = prog or P.boot.name, a[0]
     func = a[-1]
     if unit:
         f = split_asm(prog, unit, func)
         if f:
             return show_split(f, prog, unit, func, size_only)
         if not show_built(prog, func, size_only):
-            die(f"no assembly for {func} in unit {prog}/{unit}, and no symbol in build/usa/{prog}.elf")
+            die(f"no assembly for {func} in unit {prog}/{unit}, and no symbol in build/{REF}/{prog}.elf")
         return
     found = []
     for p in ([prog] if prog else PROGS):
-        for f in glob.glob(f"{REPO}/asm/usa/{p}/nonmatchings/*/{func}.s"):
+        for f in glob.glob(f"{REPO}/asm/{REF}/{p}/nonmatchings/*/{func}.s"):
             found.append((p, f.split("/")[-2], f))
     if len(found) > 1:
         die(f"{func} is in several units ({', '.join(p + '/' + u for p, u, _ in found)}); "
@@ -163,7 +168,8 @@ def main():
     if len(hits) != 1:
         die(f"{func}: " + ("not in any program's nonmatchings or built ELF"
             if not hits else f"in several programs ({' '.join(hits)}); give -p <prog>")
-            + ("" if os.path.exists(f"{REPO}/build/usa/main.elf") else " (no build/usa/*.elf: run make)"))
+            + ("" if os.path.exists(f"{REPO}/build/{REF}/{P.boot.name}.elf")
+               else f" (no build/{REF}/*.elf: run make)"))
     show_built(hits[0], func, size_only)
 
 

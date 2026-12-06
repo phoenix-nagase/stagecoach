@@ -53,6 +53,10 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
+import project  # noqa: E402
+
+P = project.load()
+REF = P.reference
 TOOLCHAIN = os.path.join(REPO, "tools", "toolchain", "gcc-2.7.2-psx")
 PERMUTER = os.path.join(REPO, "tools", "decomp-permuter")
 CROSS = "mipsel-linux-gnu-"
@@ -94,12 +98,12 @@ def unit_flags(program, unit):
     g = "8" if f"{program}/{unit}" in gp_units() else "0"
     mk = open(os.path.join(REPO, "Makefile")).read()
     m = re.search(r"^EXPAND_DIV\s*:=\s*(.*)$", mk, re.M)
-    rel = f"src/{unit}.c" if program == "main" else f"src/{program}/{unit}.c"
+    rel = os.path.join(P.program(program).sources, unit + ".c")
     return g, bool(m and rel in m.group(1).split())
 
 
 def unit_source(program, unit):
-    return os.path.join(REPO, "src", f"{unit}.c" if program == "main" else f"{program}/{unit}.c")
+    return os.path.join(REPO, P.program(program).sources, unit + ".c")
 
 
 def strip_bodies(text, keep):
@@ -134,7 +138,7 @@ def strip_bodies(text, keep):
     return "".join(out)
 
 
-def prepare(program, func, draft, region="usa"):
+def prepare(program, func, draft, region=REF):
     import trycc
     hits = glob.glob(os.path.join(REPO, "asm", region, program, "nonmatchings", "*", func + ".s"))
     if len(hits) != 1:
@@ -142,7 +146,7 @@ def prepare(program, func, draft, region="usa"):
                  "(already in C, or run make split)")
     unit = os.path.basename(os.path.dirname(hits[0]))
     g, expand_div = unit_flags(program, unit)
-    parts = ["build", "permute"] + ([] if region == "usa" else [region]) + [program, func]
+    parts = ["build", "permute"] + ([] if region == REF else [region]) + [program, func]
     d = os.path.join(REPO, *parts)
     for old in glob.glob(os.path.join(d, "output-*")):
         shutil.rmtree(old)
@@ -199,8 +203,8 @@ def main():
     ap.add_argument("func", nargs="?")
     ap.add_argument("--draft", help="C file holding the function (default drafts/<func>.c, "
                     "or drafts/<region>/<func>.<program>.c with --region)")
-    ap.add_argument("--region", default="usa",
-                    help="release whose assembly is the target (default usa)")
+    ap.add_argument("--region", default=REF,
+                    help=f"release whose assembly is the target (default {REF})")
     ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     ap.add_argument("--time", type=int, default=900, help="seconds to search (default 900)")
     ap.add_argument("--prepare", action="store_true", help="build the directory, do not search")
@@ -217,7 +221,7 @@ def main():
         ap.error("program and function are required")
     if not os.path.isdir(PERMUTER):
         sys.exit("tools/decomp-permuter is missing; run tools/get_toolchain.sh")
-    if args.region != "usa" and not args.draft:
+    if args.region != REF and not args.draft:
         args.draft = os.path.join(REPO, "drafts", args.region, f"{args.func}.{args.program}.c")
     draft = args.draft or os.path.join(REPO, "drafts", args.func + ".c")
     if not os.path.exists(draft):
