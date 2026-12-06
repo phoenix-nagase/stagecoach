@@ -501,3 +501,23 @@ class SubsegmentsTest(unittest.TestCase):
                 datac.REPO = old
         self.assertEqual(subs, [(0, "c", "62720"), (0x10, ".sdata", "62720"), (0x20, "data", None)])
         self.assertEqual(load, 0x80010000)
+
+
+class MixedStringsTest(unittest.TestCase):
+    def test_only_the_char_arrays_of_a_mixed_range(self):
+        # "DOWN", then an int 4 that reads as the string "\004", then "Power".
+        data = b"DOWN\0\0\0\0" + b"\x04\0\0\0" + b"Power\0\0\0"
+        img = datac.Image(LOAD, data)
+        by_addr = {LOAD: ["str_down"], LOAD + 8: ["orbit_step"], LOAD + 12: ["D_power"]}
+        out, left = datac.string_objects(img, by_addr, LOAD, LOAD + len(data),
+                                         {"str_down", "D_power"}.__contains__)
+        self.assertEqual(out, [("str_down", '"DOWN"'), ("D_power", '"Power"')])
+        self.assertEqual(left, ["orbit_step"])
+
+    def test_without_the_test_a_mixed_range_is_refused(self):
+        data = b"DOWN\0\0\0\0" + b"\x01\x02\x03\x04\x05\0\0\0\0\0\0\0\0\0\0\0"
+        img = datac.Image(LOAD, data)
+        by_addr = {LOAD: ["str_down"], LOAD + 8: ["table"]}
+        out, bad = datac.string_objects(img, by_addr, LOAD, LOAD + len(data))
+        self.assertIsNone(out)
+        self.assertTrue(bad)

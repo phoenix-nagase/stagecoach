@@ -1188,11 +1188,24 @@ def c_literal(text):
     return '"' + "".join(out) + '"'
 
 
-def string_objects(image, by_addr, start, end):
+def string_objects(image, by_addr, start, end, is_string=None):
     """[(name, literal)] for the symbols of start..end when each is one
-    NUL-terminated string followed only by zeros; (None, reasons) if not."""
+    NUL-terminated string followed only by zeros; (None, reasons) if not.
+    With is_string (a name -> bool test), a range that also holds other
+    objects: the symbols it rejects are skipped, and the second value lists
+    them instead of the reasons."""
     addrs = sorted(a for a in by_addr if start <= a < end)
     out, bad = [], []
+    if is_string is not None:
+        for i, a in enumerate(addrs):
+            name = sorted(by_addr[a])[0]
+            nxt = addrs[i + 1] if i + 1 < len(addrs) else end
+            one, _ = string_objects(image, {a: by_addr[a]}, a, nxt)
+            if one and is_string(name):
+                out += one
+            else:
+                bad.append(name)
+        return out, bad
     if not addrs or addrs[0] != start:
         bad.append(f"0x{start:08X}: no symbol at the start of the range")
     for i, a in enumerate(addrs):
@@ -1312,19 +1325,38 @@ def regional_literals(strings, images, by_name):
     return out, problems
 
 
-def strings_to_literals(prog, unit, start, end, write, section=".rodata"):
+def char_array_names(prog, unit):
+    """The names the unit's C or the program's header declares as char
+    arrays (`char NAME[]`, `extern char NAME[8]`): the strings a range of
+    mixed objects may hold."""
+    text = read_text(os.path.join(REPO, SRC[prog], unit + ".c"), encoding="latin-1")
+    hdr = os.path.join(REPO, VARIABLES[prog])
+    if os.path.exists(hdr):
+        text += read_text(hdr, encoding="latin-1")
+    return set(re.findall(r"\bchar\s+(\w+)\s*\[[^\]]*\]\s*;", text))
+
+
+def strings_to_literals(prog, unit, start, end, write, section=".rodata", mixed=False):
     """The strings of start..end, which the unit's C reaches by name, as
     literals where they are used; their header lines go, and the range
     becomes the unit's `.rodata` in the yaml (its `.sdata` with section
     ".sdata": a -G8 unit's literals of at most 8 bytes). The build must then
     agree: literals come out in the order of the functions that first use
-    them."""
+    them. With mixed, the range may hold other objects (constants, small
+    variables): only the symbols the C declares as char arrays are taken,
+    the others are listed, and the yaml is left to be cut by hand."""
     import regions as regs
     by_addr, by_name = elf_symbols(prog)
     usa = regs.Build("usa", prog)
-    strings, bad = string_objects(Image(usa.load, usa.image), by_addr, start, end)
+    test = None
+    if mixed:
+        arrays = char_array_names(prog, unit)
+        test = arrays.__contains__
+    strings, bad = string_objects(Image(usa.load, usa.image), by_addr, start, end, test)
     if strings is None:
         sys.exit("\n".join(["not only strings; nothing written:"] + bad))
+    if mixed and bad:
+        print("left (not declared as a char array): " + " ".join(bad))
     strings, problems = regional_literals(strings, release_images(prog, usa, by_addr), by_name)
     for problem in problems:
         print("check: " + problem)
@@ -1342,8 +1374,8 @@ def strings_to_literals(prog, unit, start, end, write, section=".rodata"):
     if status:
         sys.exit("nothing written: every string must be used in this unit and no other")
     if write:
-        err = strings_yaml(os.path.join(REPO, "config", "usa", f"{prog}.yaml"),
-                           unit, start, end, usa.load, section)
+        err = None if mixed else strings_yaml(os.path.join(REPO, "config", "usa", f"{prog}.yaml"),
+                                              unit, start, end, usa.load, section)
         if err:
             sys.exit(err)
         write_text(path, text, encoding="latin-1")
@@ -1659,6 +1691,10 @@ def main(argv=None):
     ap.add_argument("--strings", action="store_true",
                     help="read-only data: write the strings of the range as literals where "
                          "the unit's C names them, and make the range the unit's .rodata")
+    ap.add_argument("--mixed", action="store_true",
+                    help="with --strings: the range may hold other objects; take only the "
+                         "symbols the C declares as char arrays, list the rest, and leave "
+                         "the yaml to be cut by hand")
     ap.add_argument("--section", default=".data", choices=[".data", ".sdata"],
                     help="the section the unit's objects are in (default .data)")
     ap.add_argument("--write", action="store_true",
@@ -1696,7 +1732,8 @@ def main(argv=None):
         sys.exit(f"no {SRC[prog]}/{unit}.c")
     if args.strings:
         return strings_to_literals(prog, unit, start, end, args.write,
-                                   ".sdata" if args.section == ".sdata" else ".rodata")
+                                   ".sdata" if args.section == ".sdata" else ".rodata",
+                                   mixed=args.mixed)
     lines, defined, problems, pin_lines = plan(prog, unit, start, end, args.section,
                                                regions=[] if args.usa_only else None)
     if args.pins:
