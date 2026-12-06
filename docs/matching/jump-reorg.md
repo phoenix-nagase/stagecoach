@@ -463,6 +463,16 @@ loop, in place of `if (i > q) return 1;`, kept the return-0 block inline (reorg
 then steals `li v0,1` into the break's slot and deletes that block, so nothing
 of it shows).
 
+A goto into a shared tail (`goto snd1;` to a later arm's `snd_play(snd,
+..); return 1;`) is often an if/else-if chain whose arms set the tail's
+argument and fall into one call after it (`if (a) { if (c == 0) st = 2; else
+{ ...; break; } } else if (b) { ...; snd = 2; } else return 1;
+snd_play(snd, ..);`, `title_game_update`); written with the inverted test
+(`if (c != 0) { ...; break; } st = 2;`) the swap above moves the `st = 2` arm
+below the chain. A goto that leaves an `if` body to skip the next `if` is that
+next `if` with its own test in front: `if (cnt != 0 && --cnt == 0 && ...)`
+compiles to the code of the goto (`hud_update_targets`).
+
 When retail keeps a then-arm above an else-chain whose arms all jump to one
 shared tail, suspect that the source repeated the tail in every arm. In
 `debrief_replay` the loop body ended `if (f(idx) == 0) return 0; cnt++; idx++;`
