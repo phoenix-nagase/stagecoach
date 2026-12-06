@@ -85,6 +85,32 @@ class AbsoluteFuncsTest(unittest.TestCase):
         self.assertEqual(got, [(0x8001CD40, "func_8001CD40")])
 
 
+class AsmWordsTest(unittest.TestCase):
+    def test_names_from_release_split_counts(self):
+        """A release whose C includes another release's split (the first
+        Japanese release builds Rev 1's title_save_prompt) uses its names."""
+        with tempfile.TemporaryDirectory() as d:
+            for r in ("jpn", "jpn1"):
+                os.makedirs(os.path.join(d, "config", r))
+                os.makedirs(os.path.join(d, "asm", r, "dat00", "nonmatchings", "u"))
+            os.makedirs(os.path.join(d, "src"))
+            with open(os.path.join(d, "config", "jpn", "regionmap.txt"), "w") as f:
+                f.write("names-from jpn1\n")
+            with open(os.path.join(d, "src", "u.c"), "w") as f:
+                f.write('INCLUDE_REGION_ASM("asm/jpn1/dat00/nonmatchings/u", f);\n')
+            with open(os.path.join(d, "asm", "jpn1", "dat00", "nonmatchings", "u", "f.s"), "w") as f:
+                f.write("lui $a0, %hi(str_press)\n")
+            repo, cache = regionmap.REPO, dict(regionmap._ASM_WORDS)
+            regionmap.REPO = d
+            regionmap._ASM_WORDS.clear()
+            try:
+                self.assertIn("str_press", regionmap.asm_words("jpn", "dat00"))
+            finally:
+                regionmap.REPO = repo
+                regionmap._ASM_WORDS.clear()
+                regionmap._ASM_WORDS.update(cache)
+
+
 class DataAddrTest(unittest.TestCase):
     """A table no instruction reaches, holding code addresses that differ
     between releases, between two reached addresses that disagree: the

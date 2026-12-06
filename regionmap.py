@@ -473,10 +473,14 @@ def asm_words(region, prog):
             stubs.update(re.findall(r"^\s*INCLUDE(?:_REGION)?_ASM\(\s*\"[^\"]*\"\s*,\s*(\w+)\s*\)",
                                     open(path, errors="replace").read(), re.M))
         words = set()
-        for path in glob.glob(os.path.join(REPO, "asm", region, prog, "nonmatchings", "**", "*.s"),
-                              recursive=True):
-            if os.path.basename(path)[:-2] in stubs:
-                words.update(re.findall(r"\b[A-Za-z_]\w*\b", open(path, errors="replace").read()))
+        # A release built partly from another's split (an INCLUDE_REGION_ASM
+        # of asm/<names-from>/...) uses that split's names too.
+        regions = [region] + [r for r in [region_config(region)["names-from"]] if r]
+        for r in regions:
+            for path in glob.glob(os.path.join(REPO, "asm", r, prog, "nonmatchings", "**", "*.s"),
+                                  recursive=True):
+                if os.path.basename(path)[:-2] in stubs:
+                    words.update(re.findall(r"\b[A-Za-z_]\w*\b", open(path, errors="replace").read()))
         _ASM_WORDS[key] = words
     return _ASM_WORDS[key]
 
