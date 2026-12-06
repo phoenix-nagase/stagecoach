@@ -188,7 +188,7 @@ the next multiply chain and so overlaps that chain's `v0` temporaries
 (retail's `addiu v1,t3,160`); sched2 then lifts the two stores to it. With
 `l->x0 = c0 + 0xA0` the statement order in the body changed nothing.
 
-**Examples.** `mnv_match_player_alt` (dat00/38640), `pad_set_act` (dat00/46A68), `mnv_yaw_by` (dat00/3296C), `keycfg_calib_update` (dat00/keycfg).
+**Examples.** `mnv_match_player_alt` (dat00/38640), `pad_set_act` (dat00/46CA4), `mnv_yaw_by` (dat00/33634), `keycfg_calib_update` (dat00/keycfg).
 
 ## <a id="no-consumer"></a>Sets with no consumer keep their source order
 
@@ -267,7 +267,7 @@ Two calls that differ only in an argument (`if (i == 0) b = f(&x); else b = f(&y
 
 Which call is tested: when retail saves `$v0` in the delay slot of the second of two consecutive calls (`move s0, v0`), the value tested later is the first call's (`ai_attack_obj`).
 
-**Examples.** `rank_frame` (dat00/70DCC), `flt_link_data` (dat00/flt_main), `ai_surface_update` (dat00/3296C; matched only once its tail was
+**Examples.** `rank_frame` (dat00/70DCC), `flt_link_data` (dat00/flt_main), `ai_surface_update` (dat00/ai_air; matched only once its tail was
 written as the inlined helpers it is, [frontend.md](frontend.md#inline)).
 
 ## <a id="anchors"></a>Loop notes and join labels are anchors
@@ -408,7 +408,7 @@ load between the index load and the multiply's `mflo`, and the shorter
 spans it gave also moved `sys_draw_ctx`/`disp_buf` into retail's `v0`/`v1`.
 
 **Examples.** `map_obj_init` (dat00/flt_main), `rank_grid_label` (dat00/70DCC), `save_menu_run` (dat00/menu_select),
-`mnv_yaw_by` (dat00/3296C), `font_put_char_alt` (dat00/497F0); `menu_box_draw_crosshair` (dat00/menu_widgets, parked: the memory/ALU tie).
+`mnv_yaw_by` (dat00/33634), `font_put_char_alt` (dat00/497F0); `menu_box_draw_crosshair` (dat00/menu_widgets, parked: the memory/ALU tie).
 
 ## <a id="raised-load"></a>A raised load sticks to its consumer; a reused variable does not
 

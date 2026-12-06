@@ -16,6 +16,12 @@ files and paths of the layout they were written for.
   included; `--data` for initialised data), and the calls between it and its
   neighbours. `gpmode.py` lists the small variables reached both with `$gp`
   and with a plain `lui` load or store, by unit (`--all` for every one).
+- `inlines.py` — the functions nothing calls and the later functions that
+  hold the body of each: an `inline` function keeps a standing copy and is
+  expanded only in its own translation unit, so such a pair is one object
+  (`--all` for every function's body; a row is a lead until the build
+  agrees). `between.py` prints the rows that cross a between file's edge.
+  Tests: `tools/tests/test_inlines.py`.
 - `romap.py` — the read-only data in address order: tables, strings and
   constants with the functions that use each.
 - `solve.py`, `chunks.py` — combine the per-unit constraints (statics in

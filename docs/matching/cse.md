@@ -53,7 +53,7 @@ follow into it, and cross-jumping merges the three calls into one
 
 Reorg then gives `bnez; move m,z0 (slot); move m,z1` for that max; the skip form ties `m` to a load register instead.
 
-**Examples.** `flt_init_light` (dat00/flt_main), `pad_set_act` (dat00/46A68), `mdl_draw_ft3` (dat00/flt_main),
+**Examples.** `flt_init_light` (dat00/flt_main), `pad_set_act` (dat00/46CA4), `mdl_draw_ft3` (dat00/flt_main),
 `mdl_draw_ft4` (dat00/flt_main), `mdl_draw_gt3` (dat00/flt_main), `mdl_draw_gt4` (dat00/flt_main), `mdl_draw_lit_gt3` (dat00/flt_main, all
 recomputing `w + i*4` before later stores; frame 24 to 32 against retail's 8
 until then), `flt_draw` (dat00/flt_main).

@@ -178,7 +178,7 @@ another (`obj_draw_all`), but the listing shows at once what it did.
   temporary set after that call: the add stays there and `y` ranks above the
   loop counter as in retail (`rec_times_frame`: 45 words to a match).
 
-**Examples.** `mnv_bank_turn` (dat00/38640), `save_menu_run` (dat00/menu_select), `vec_angles_to` (dat00/3296C),
+**Examples.** `mnv_bank_turn` (dat00/38640), `save_menu_run` (dat00/menu_select), `vec_angles_to` (dat00/33634),
 `func_8006E7A0` (dat00/title_main), `menu_wipe_init` (dat00/70DCC), `ai_scripted_step` (dat00/ai_air), `ai_follow_obj` (dat00/38640),
 `font_printf` (dat00/47220), `mmdl_draw_ft` (dat00/70DCC), `mnv_op9` (dat00/38640), `map_draw_rows` (dat00/flt_main), `rec_log_layout` (dat00/menu_select).
 
