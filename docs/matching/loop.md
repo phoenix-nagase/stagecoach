@@ -381,6 +381,10 @@ duplicated.
   copy). When both copies end in the same call and return, put the label
   (`quit:`) on the first copy and `goto quit;` from the later one, since
   cross-jumping keeps the later copy (`hud_update_readouts`).
+- A function that loops back to its top with new arguments may be tail
+  recursion: `return f(x, b);` calling itself in return position is turned
+  into a jump to the entry with no loop notes, the same code as `a = x; goto
+  top;` (`mnv_seq_leaf`, also where it is inlined).
 - A free-slot search matched only as `top: if (!flag) goto out; idx++; if (idx
   < 0x10) goto top; out:` with the table base in a local read once
   (`wpn_spawn_missile`).

@@ -126,7 +126,8 @@ GPU, timer or DMA register pointers compared signed (`(s0 ^ *p) >= 0` in
 `VSync`) are `volatile int *`, not `unsigned`; libgpu's `get_alarm` reads
 `gpu_last_func` as a volatile array. `x++` (and `++x`, `--x`) on a volatile reads
 it again after the store even when the value is unused; `x += 1` and `x = x -
-1` do not. A dead volatile read in one arm (retail's `lhu v0, 0(a0)` never used)
+1` do not. So a store followed by a discarded read (`x = x + 1;
+*(volatile int *)&x;`) is `x++;` (`cdld_vsync`). A dead volatile read in one arm (retail's `lhu v0, 0(a0)` never used)
 is `else (void)hdr[0];`, which also makes the pointer reload at the join.
 
 **Change it.** Search, do not guess: write the candidate with each global on
