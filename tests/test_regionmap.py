@@ -230,6 +230,13 @@ class StaticNamesTest(unittest.TestCase):
 """
         self.assertEqual(regionmap.static_names(table), {"unit_state", "unit_count"})
 
+    def test_a_static_an_assembly_function_names_gets_a_label(self):
+        statics = {"unit_state", "unit_count"}
+        asm = {"unit_state", "other"}
+        self.assertTrue(regionmap.asm_static("unit_state", statics, asm))
+        self.assertFalse(regionmap.asm_static("unit_count", statics, asm))
+        self.assertFalse(regionmap.asm_static("other", statics, asm))
+
     def test_linker_names(self):
         prog = next(iter(regionmap.twins.P.programs))
         for name in (f"{prog}_DATA_END", f"{prog}_bss_VRAM", f"{prog}_SBSS_START"):

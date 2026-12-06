@@ -89,6 +89,14 @@ def elf_statics(prog):
     return static_names(r.stdout)
 
 
+def asm_static(name, statics, asm):
+    """Whether a static the C defines (statics: elf_statics) needs a label
+    in this release: its object reaches it, but an assembly function here
+    that names it does not see a local symbol (a crt0 that clears from the
+    first static of the cleared data), so the linker gets the address."""
+    return name in statics and name in asm
+
+
 def static_names(readelf_symbols):
     out = set()
     for line in readelf_symbols.splitlines():
@@ -695,6 +703,8 @@ def write_symbols(mp, out_dir, problems):
         if name not in have and name not in statics and \
                 any(lo <= a < hi and (not ro or name in asm_words(mp.region, prog))
                     for lo, hi, ro in c_data):
+            labels.append((b, name))
+        elif asm_static(name, statics, asm_words(mp.region, prog)):
             labels.append((b, name))
     # Data of this release that USA lacks or leaves unnamed: the names the
     # split of the release named by `names-from` gives it, so that C shared
