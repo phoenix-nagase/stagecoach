@@ -204,6 +204,18 @@ constants stored to one field (`s2[14]`), the if/else of local sets became the
 default form again; the store in each arm matched and, being a real join,
 also stopped cse from folding a later `q + 4` into `s2 + 52`
 (`plr_land`, case 0).
+
+The same constant in both arms is still an `if/else`. `if (c == 2) y = K;
+else y = K;` leaves one `li` for `y` just before the branch, *behind* the
+compare's load and constant in insn order, and when the same test follows
+(`if (c == 2) f(9, .., y - 4); else f(4, .., y - 4);`) cse reuses the first
+test's operands and jump drops the first branch. What is left is retail's
+`li v1,2; lw v0,c; li s0,K; bne` (sched1 keeps the load off the branch, so
+the set with the highest luid goes lowest, then the load, then the 2). `y =
+K;` in front of the tests, or `y = K; if (c == 2) y = K;`, puts `y` first in
+insn order and gives `li s0; lw; li 2` with the compare's registers swapped
+(`keycfg_calib_update`, France and Germany: the other releases have two
+different rows there).
 `bnez v0, Ljoin; lui a0,K` with the long arm falling into `Ljoin` (no `j` at
 its end) is the constant in the *then* arm: `if (y < MIN) lim = K; else {
 long arm }`. reorg puts the `lui` in the slot of the `j Ljoin` after it and
