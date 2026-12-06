@@ -292,6 +292,38 @@ a literal plus a block copy, `lwl`/`lwr` pairs and a final byte. The same
 copy from a named object is how to match it before the slice is the file's
 own, as with the frame-buffer rectangle in boot.c.
 
+The copy of an initialised local happens at its declaration. Where retail
+sets scalars first (`int ret = 0;` in a register before the copy), declare
+those first. Where the copy comes after other statements, open a block
+there for the array and for the locals declared after it, so that the
+frame keeps its order (dat00's `death_chain_blasts`,
+`ai_vertical_launch_step`). A table that three functions copy is one
+constant only if all three declare it with the same record type (dat00's
+zero `V16`); a 12-byte table copied into a 16-byte slot is `int a[3]`.
+
+A `-G8` unit's literals of up to 8 bytes are in its `.sdata`, among its
+initialised small variables, in source order: `--strings --section .sdata`
+writes them, cutting the raw `data` split as for `.data`. A variable among
+them is written by a run without `--strings` on its own range (the yaml
+joins the pieces) and its definition moved by hand between the functions
+whose literals it falls between (dat00's `pause_cursor`). A string with more
+room than its length and the 4-byte alignment give (`"Buy"` in 8 bytes) is a
+char array, `char str_buy[8] = "Buy";`, not a literal. Two equal literals
+in one unit's range mean two objects: the compiler would share them
+(dat00's `536B0.c`, whose second `""` is an array of its own, tagged). An
+initialised variable that no unit reaches through `$gp` (`game_state`,
+only ever read with `lui`) shows no owner; it goes to the unit whose
+`.sdata` it follows.
+
+A table's strings cannot be literals where the table is C for USA only
+(`REGION(data)`): the other releases' assembly data names them. Their
+range stays raw, and a unit's piece can only take the function literals
+before or after them (dat00's `title_screens`, `62720`, `menu_select`).
+The jump-table alignment above also bounds such a piece: a slice that
+cannot start at an offset 8-aligned from its tables is not one object
+(dat00's `536B0.c` strings at `0x80018F1C`; `menu_select.c` starts at the
+string its USA-only data reads).
+
 ## Unused locals
 
 Moved to [matching/frame.md](matching/frame.md#unused-locals). Tag each one
@@ -852,6 +884,16 @@ address:
   small data ends four bytes short of a multiple of 8; that word is the
   linker's alignment of `.sbss`, not an object: end the unit's range before
   it and leave it in the raw split.
+
+- **A release's own small data inside a mapped `.sdata` piece.** The
+  piece after a converted one starts where USA's next symbol maps to, which
+  is wrong when the release has an object USA lacks just before it: the
+  Japanese `hud_msg.c`'s kanji `RECT`, the `""` that French, German and
+  Japanese title captions point to. `subsegment` lines in
+  `config/<release>/regionmap.txt` move the start to that object. The same
+  keeps strings raw that only a release's assembly function names (the
+  Japanese `title_save_prompt`'s `"NO@@:"` and `"Button"`), after the
+  literals its C emits.
 
 ### What stays
 
