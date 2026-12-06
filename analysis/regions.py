@@ -47,7 +47,7 @@ import psxexe  # noqa: E402
 import twins  # noqa: E402
 
 REGIONS = ["usa", "jpn", "jpn1", "eur", "fra", "ger"]
-PROGRAMS = ["main", "dat00", "dat01"]
+PROGRAMS = list(project.load().program_names())
 CROSS = "mipsel-linux-gnu-"
 
 JR_RA = 0x03E00008
