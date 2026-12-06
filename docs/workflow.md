@@ -247,12 +247,16 @@ Two things the build can say, both met in dat01:
   use). `tools/datac.py` puts a unit's data above its first function; when a
   unit is several original files, each file's data belongs where its
   functions start, and such a string shows where.
-- **Literals in another order than the function uses them.** `MDEC_timeout`'s
-  three format strings are in the read-only data with the first one printed
-  last. The C matches with the strings reached by name; as literals they come
-  out in source order and the build differs. That is a lead on the function's
-  source, not something to force: convert the strings before it and leave
-  those raw (a unit's piece must be contiguous, so the range ends there).
+- **Literals in another order than the function uses them.** dat01's
+  `timeout` (the MDEC library's) prints three format strings, and the
+  read-only data has the first one last. The compiler expands an inline
+  function where it is defined and emits its literals then, so the strings
+  that come early belong to an inline helper defined ahead of the function:
+  `timeout`'s DMA and status lines, as a `static __inline__` helper it
+  calls after its first line, give the same code and retail's order (as
+  libcd's alarm helpers, defined before `getintr`, do in `libcd_bios.c`).
+  Where no helper fits, leave the strings raw (a unit's piece must be
+  contiguous, so the range ends there).
 
 In a `-G8` unit the compiler writes a function's body, jump table included,
 after everything else, so the unit's tables follow all its literals and
