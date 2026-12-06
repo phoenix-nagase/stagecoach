@@ -459,29 +459,58 @@ def c_words():
     return _WORDS
 
 
+_ASM_WORDS = {}
+
+
+def asm_words(region, prog):
+    """Every name the functions the C still includes as assembly use, in the
+    release's last split (any stub of src/, whatever its #if: a few names
+    too many at worst)."""
+    key = (region, prog)
+    if key not in _ASM_WORDS:
+        stubs = set()
+        for path in glob.glob(os.path.join(REPO, "src", "**", "*.c"), recursive=True):
+            stubs.update(re.findall(r"^\s*INCLUDE(?:_REGION)?_ASM\(\s*\"[^\"]*\"\s*,\s*(\w+)\s*\)",
+                                    open(path, errors="replace").read(), re.M))
+        words = set()
+        # A release built partly from another's split (an INCLUDE_REGION_ASM
+        # of asm/<names-from>/...) uses that split's names too.
+        regions = [region] + [r for r in [region_config(region)["names-from"]] if r]
+        for r in regions:
+            for path in glob.glob(os.path.join(REPO, "asm", r, prog, "nonmatchings", "**", "*.s"),
+                                  recursive=True):
+                if os.path.basename(path)[:-2] in stubs:
+                    words.update(re.findall(r"\b[A-Za-z_]\w*\b", open(path, errors="replace").read()))
+        _ASM_WORDS[key] = words
+    return _ASM_WORDS[key]
+
+
 C_DATA = re.compile(r"^\s*-\s*(?:\[\s*0x[0-9A-Fa-f]+\s*,\s*|\{\s*start:\s*0x[0-9A-Fa-f]+\s*,\s*type:\s*)"
-                    r"(\.data|\.sdata)\b")
+                    r"(\.data|\.sdata|\.rodata)\b")
 
 # The same with read-only data: every piece a C file defines.
 C_PIECE = re.compile(r"^\s*-\s*(?:\[\s*0x[0-9A-Fa-f]+\s*,\s*|\{\s*start:\s*0x[0-9A-Fa-f]+\s*,\s*type:\s*)"
                      r"(\.data|\.sdata|\.rodata)\b")
 
 
-def c_data_ranges(prog, region, load):
-    """[(lo, hi)] USA addresses of the data pieces a C file defines (`[off,
-    .data, unit]`, `{start: off, type: .sdata, ...}`), leaving out those this
-    release keeps raw (regionmap.txt `raw`)."""
+def c_data_ranges(prog, region, load, here=False):
+    """[(lo, hi, read_only)] USA addresses of the data pieces a C file
+    defines (`[off, .data, unit]`, `{start: off, type: .sdata, ...}`,
+    `.rodata`), leaving out those this release keeps raw (regionmap.txt
+    `raw`). With here, the release's own addresses, from its own yaml
+    (write_yaml's)."""
     offs = []
-    raws = region_config(region)["raw"]
-    for line in open(os.path.join(REPO, "config", "usa", f"{prog}.yaml")):
+    raws = set() if here else region_config(region)["raw"]
+    for line in open(os.path.join(REPO, "config", region if here else "usa", f"{prog}.yaml")):
         m = SUBSEG.match(line)
         if m:
             off = int(m.group(2), 16)
-            offs.append((off, bool(C_DATA.match(line)) and (prog, off) not in raws))
+            c = C_DATA.match(line)
+            offs.append((off, bool(c) and (prog, off) not in raws, bool(c) and c.group(1) == ".rodata"))
     out = []
-    for (off, c), (nxt, _) in zip(offs, offs[1:]):
+    for (off, c, ro), (nxt, _, _) in zip(offs, offs[1:]):
         if c:
-            out.append((load + off, load + nxt))
+            out.append((load + off, load + nxt, ro))
     return out
 
 
@@ -577,7 +606,10 @@ def write_symbols(mp, out_dir, problems):
             # Cleared data, outside the split: splat needs the segment named.
             attr = (attr + " " if attr else " // ") + f"segment:{prog}"
         rows.append((b, name, attr, a))
-        if name not in have and any(lo <= a < hi for lo, hi in c_data):
+        # In read-only data only the names an assembly function here uses:
+        # a string the C writes as a literal has no other user.
+        if name not in have and any(lo <= a < hi and (not ro or name in asm_words(mp.region, prog))
+                                    for lo, hi, ro in c_data):
             labels.append((b, name))
     # Data of this release that USA lacks or leaves unnamed: the names the
     # split of the release named by `names-from` gives it, so that C shared
@@ -625,6 +657,17 @@ def write_symbols(mp, out_dir, problems):
     # this release rewrote, whose USA twin here is another function) wins.
     own_names = {m.group(1) for m in map(SYMLINE.match, own.splitlines()) if m}
     rows = [r for r in rows if r[1] not in own_names]
+    # A name of this release's own (or one `names-from` gives) inside data
+    # a C file defines here, which the C does not name (an element of a
+    # caption table an assembly function reaches): the split assembles that
+    # piece without linking it, so the linker gets the name.
+    c_here = c_data_ranges(prog, mp.region, mp.other.load, here=True)
+    theirs = [(int(m.group(2), 16), m.group(1)) for m in map(SYMLINE.match, own.splitlines()) if m]
+    theirs += [(r[0], r[1]) for r in rows if r[2].endswith("'s name")]
+    for b, name in theirs:
+        if name not in c_words() and name in asm_words(mp.region, prog) \
+                and any(lo <= b < hi for lo, hi, _ in c_here):
+            labels.append((b, name))
     labels += absolute_funcs(prog, {r[1] for r in rows} | own_names | {n for _, n in labels})
     yaml_path = os.path.join(out_dir, f"{prog}.yaml")
     if own and os.path.exists(yaml_path):

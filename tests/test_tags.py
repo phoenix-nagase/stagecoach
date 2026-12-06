@@ -51,6 +51,13 @@ class Parse(unittest.TestCase):
         self.assertEqual([(f[0], f[1], f[2]) for f in src.funcs], [("f", 2, 10), ("h", 13, 14)])
 
 
+    def test_condition_written_in_two_branches_opens_one_block(self):
+        src = tags.Source("void f(void)\n{\n#ifdef A\n    if (a) {\n#else\n    if (b) {\n#endif\n"
+                          "        g();\n    }\n}\n#ifdef A\nconst char s[] = \"x\";\n#else\n"
+                          "void h(void)\n{\n}\n#endif\n")
+        self.assertEqual(src.funcs, [("f", 2, 10), ("h", 15, 16)])
+
+
 class Lint(unittest.TestCase):
     BODY = "void f(void)\n{\n%s\n}\n"
 

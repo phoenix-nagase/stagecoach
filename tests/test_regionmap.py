@@ -38,8 +38,9 @@ class SubsegmentTest(unittest.TestCase):
         self.assertTrue(regionmap.C_DATA.match("      - [0x92874, .data, flt_main]"))
         self.assertTrue(regionmap.C_DATA.match(
             "      - {start: 0x22A40, type: .sdata, name: cd_loader, linker_section_order: .data}"))
+        self.assertTrue(regionmap.C_DATA.match("      - [0x68, .rodata, flt_main]"))
         for line in ("      - [0x92A50, data]", "      - [0x3F24, c, flt_main]",
-                     "      - [0x68, .rodata, flt_main]", "      # - [0x92874, .data, flt_main]"):
+                     "      - [0x11C4, rodata]", "      # - [0x92874, .data, flt_main]"):
             self.assertIsNone(regionmap.C_DATA.match(line), line)
 
     def test_a_comment_is_not_a_subsegment(self):
@@ -82,6 +83,32 @@ class AbsoluteFuncsTest(unittest.TestCase):
             finally:
                 regionmap.REPO = repo
         self.assertEqual(got, [(0x8001CD40, "func_8001CD40")])
+
+
+class AsmWordsTest(unittest.TestCase):
+    def test_names_from_release_split_counts(self):
+        """A release whose C includes another release's split (the first
+        Japanese release builds Rev 1's title_save_prompt) uses its names."""
+        with tempfile.TemporaryDirectory() as d:
+            for r in ("jpn", "jpn1"):
+                os.makedirs(os.path.join(d, "config", r))
+                os.makedirs(os.path.join(d, "asm", r, "dat00", "nonmatchings", "u"))
+            os.makedirs(os.path.join(d, "src"))
+            with open(os.path.join(d, "config", "jpn", "regionmap.txt"), "w") as f:
+                f.write("names-from jpn1\n")
+            with open(os.path.join(d, "src", "u.c"), "w") as f:
+                f.write('INCLUDE_REGION_ASM("asm/jpn1/dat00/nonmatchings/u", f);\n')
+            with open(os.path.join(d, "asm", "jpn1", "dat00", "nonmatchings", "u", "f.s"), "w") as f:
+                f.write("lui $a0, %hi(str_press)\n")
+            repo, cache = regionmap.REPO, dict(regionmap._ASM_WORDS)
+            regionmap.REPO = d
+            regionmap._ASM_WORDS.clear()
+            try:
+                self.assertIn("str_press", regionmap.asm_words("jpn", "dat00"))
+            finally:
+                regionmap.REPO = repo
+                regionmap._ASM_WORDS.clear()
+                regionmap._ASM_WORDS.update(cache)
 
 
 class DataAddrTest(unittest.TestCase):

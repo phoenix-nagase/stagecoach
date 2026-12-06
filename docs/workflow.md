@@ -258,6 +258,32 @@ Two things the build can say, both met in dat01:
   Where no helper fits, leave the strings raw (a unit's piece must be
   contiguous, so the range ends there).
 
+Met in dat00's `70DCC.c`, whose read-only data mixes strings with copied
+constants and whose small data mixes literals with variables:
+
+- `--strings --mixed` takes a range that also holds other objects: it
+  writes as literals only the symbols the C declares as char arrays and
+  lists the rest (an `int` of 4 reads as the string `"\004"`); the yaml is
+  then cut by hand.
+- **A local array's initialiser** puts its strings first in order and the
+  copied table after them; a file-scope table's strings come after it, last
+  element first. A forward run of strings followed by a table of pointers to
+  them is a local array (`acsel_draw_gauges`' labels), and the struct copy
+  from a named table becomes `int xs[7] = { (int)"Power", ... };`.
+- **A constant a function copies with `memcpy`** keeps its byte copy only
+  while the function sees `extern const char t[];`: defined above the
+  function, its alignment is known and the copy shrinks. Declare it at the
+  top and define it after the function (where its bytes fall).
+- **The same text twice in one unit's range** cannot be two literals (the
+  compiler shares them): one of the two tables points to char arrays
+  (`char D_800B7698[8] = "ADF-01";`). The arrays are the ones whose copies
+  are not interleaved with a table's reversed literals.
+- **A table that is 8-aligned from its slice in USA but not in another
+  release** marks an object boundary between: the start is the first string
+  from which the tables are 8-aligned in every release, and the data that
+  only the later functions read starts there too (`80B7C.c`, from
+  `debrief_ace_types`' strings).
+
 In a `-G8` unit the compiler writes a function's body, jump table included,
 after everything else, so the unit's tables follow all its literals and
 constants. `tools/ungpopt.py`, which puts the bodies back between the
@@ -1095,7 +1121,18 @@ address:
   without linking it, so splat does not list the name as undefined.
   `tools/regionmap.py` writes such a name into that release's
   `code_labels.<program>.txt` (a name of the USA symbol file, absent from
-  the USA ELF, inside a `.data`/`.sdata` piece a C file owns).
+  the USA ELF, inside a `.data`/`.sdata` piece a C file owns). Inside a
+  `.rodata` piece a C file owns it does so only for names that the
+  assembly of a still-stubbed function uses (`INCLUDE_ASM`,
+  `INCLUDE_REGION_ASM`): every string of a cut piece has a USA name, and
+  the others would only crowd the file. A release's own symbol (or one
+  from `names-from`) that falls inside its C-owned data and that such
+  assembly uses gets a label the same way: Japan's `title_save_prompt`,
+  still assembly there, reads the save messages through two words in the
+  middle of a table the C now defines.
+- **`.section .data` after a literal in `.sdata`.** cc1 writes a data
+  object that follows a short literal under `.section .data,"aw",@progbits`,
+  which maspsx does not parse; `tools/ungpopt.py` rewrites it as `.data`.
 
 - `tools/datac.py` reads `build/usa/<program>.elf` for symbols. After a
   failed attempt, restore the sources and rebuild before running it again,
