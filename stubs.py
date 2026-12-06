@@ -11,7 +11,9 @@ longer a stub (a stale row) or is listed twice, or if a stub's `/* HASM: */`
 marker disagrees with its row: a stub is marked exactly when its row says
 [asm:handwritten] or [asm:data] (the marker is what tools/objdiff_report.py
 reads, since the parked list is not public). A row for a function that is
-in C but still has a draft in drafts/ is not stale. tools/tags.py --stubs runs
+in C but still has a draft in drafts/ is not stale, nor is a row for a
+function that only another release keeps as assembly (an
+INCLUDE_REGION_ASM line); those lines need no row. tools/tags.py --stubs runs
 the same check. See docs/tags.md.
 """
 import argparse
@@ -25,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROGRAMS = ("main", "dat00", "dat01")
 STUB_RE = re.compile(r'^\s*INCLUDE_ASM\(\s*"[^"]*"\s*,\s*(\w+)\s*\)', re.M)
+REGION_STUB_RE = re.compile(r'^\s*INCLUDE_REGION_ASM\(\s*"[^"]*"\s*,\s*(\w+)\s*\)', re.M)
 HASM_RE = re.compile(r'^\s*INCLUDE_ASM\(\s*"[^"]*"\s*,\s*(\w+)\s*\);\s*/\*\s*HASM:', re.M)
 ASM_TAG = re.compile(r"\[asm:(handwritten|data)\]")
 
@@ -34,14 +37,16 @@ def program_of(rel):
     return parts[1] if len(parts) > 2 and parts[1] in ("dat00", "dat01") else "main"
 
 
-def find_stubs(root=REPO, marked=False):
+def find_stubs(root=REPO, marked=False, region=False):
     """{program: [function]} of every INCLUDE_ASM line in src/; with
-    marked, only the lines with a HASM marker."""
+    marked, only the lines with a HASM marker; with region, the
+    INCLUDE_REGION_ASM lines (assembly in another release only) instead."""
     out = {p: [] for p in PROGRAMS}
+    rx = REGION_STUB_RE if region else HASM_RE if marked else STUB_RE
     for path in sorted(glob.glob(os.path.join(root, "src", "**", "*.c"), recursive=True)):
         rel = os.path.relpath(path, root)
         text = open(path, errors="replace").read()
-        out[program_of(rel)] += (HASM_RE if marked else STUB_RE).findall(text)
+        out[program_of(rel)] += rx.findall(text)
     return out
 
 
@@ -66,10 +71,11 @@ def draft_names(root=REPO):
     return out
 
 
-def classify(stubs, rows, drafts=frozenset(), hasm=None):
+def classify(stubs, rows, drafts=frozenset(), hasm=None, region=None):
     """{program: {stubs, handwritten, data, candidate, norow, stale, dup, hasm}}
     of name lists; hasm: the stubs whose HASM marker disagrees with their row
-    (hasm, the marked stubs per program, None to skip the check)."""
+    (hasm, the marked stubs per program, None to skip the check); region: the
+    INCLUDE_REGION_ASM names per program, whose rows are not stale."""
     res = {}
     for p in PROGRAMS:
         mine = {}
@@ -91,7 +97,9 @@ def classify(stubs, rows, drafts=frozenset(), hasm=None):
                 r["data"].append(fn)
             else:
                 r["candidate"].append(fn)
-        r["stale"] = [fn for fn in mine if fn not in st and (p, fn) not in drafts]
+        other = set((region or {}).get(p, []))
+        r["stale"] = [fn for fn in mine
+                      if fn not in st and fn not in other and (p, fn) not in drafts]
         if hasm is not None:
             marked = set(hasm.get(p, []))
             r["hasm"] = [fn for fn in st if (fn in marked) != (mine.get(fn) in ("handwritten", "data"))]
@@ -119,7 +127,8 @@ def report(res, show_list=False, programs=PROGRAMS, out=sys.stdout):
 def run(program=None, show_list=False, root=REPO, out=sys.stdout):
     with open(os.path.join(root, "drafts", "parked.txt")) as f:
         rows = find_rows(f.read())
-    res = classify(find_stubs(root), rows, draft_names(root), find_stubs(root, marked=True))
+    res = classify(find_stubs(root), rows, draft_names(root), find_stubs(root, marked=True),
+                   find_stubs(root, region=True))
     progs = (program,) if program else PROGRAMS
     return 1 if report(res, show_list, progs, out) else 0
 
