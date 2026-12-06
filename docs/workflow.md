@@ -1526,8 +1526,9 @@ matching C for libapi, libc, libcard, libcd, libetc, libgpu, libgs, libgte,
 libsnd and libspu, from an earlier PsyQ than ours (its `intr.c` is revision
 1.73, ours 1.74; its `sys.c` 1.83, ours 1.129). Read it to see how a library
 function was written; it is AGPL-3.0, so do not copy its text into this
-repository. Its `setIntr` is the same C as our parked draft, so the draft's C is not
-the problem; and the compiler version is not either: GCC 2.6.3 emits the same
+repository. Its `setIntr` is the same C as our parked draft was (the draft's fault was
+the declaration of the data, a symbol per field where the library has one
+struct variable, `matching/cse.md`); the compiler version was not the problem either: GCC 2.6.3 emits the same
 code as 2.7.2 for the four library drafts parked at the time (`setIntr`,
 `StGetNext`, `timeout`, `dma_execute`), and compiles the rest of the library units
 differently from retail (`docs/toolchain.md`). `tools/trycc.py --gcc

@@ -260,7 +260,10 @@ the series can start from it. Details and evidence are in the documents named.
 - Where retail's order differs and the code is right, read the compiler's
   pass dumps (`cc1 -ds -dt -dL -dc`): they name the pass that moved or
   folded the value, and say whether any source form can survive it
-  (`setIntr`, folded back by the second cse pass).
+  (`setIntr`, folded back by the second cse pass). When no form survives,
+  question the declarations before the compiler: `setIntr` matched as plain
+  C once its environment was declared as the one struct variable the
+  library has, not as a symbol per field.
 
 ## Building in a loop on macOS
 

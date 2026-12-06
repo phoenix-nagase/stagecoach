@@ -90,8 +90,8 @@ aggregate or pointer, and cse derived the others from it. But a non-register
 address whose base is a known constant is always folded back to
 symbol+offset by the cse after loop.
 
-**Change it.** Name one aggregate: `(&intrEnv.handlers[0])[i]` (not
-`handlers[i]`) for trapIntr's walk, one struct for CDREAD.OBJ's variables
+**Change it.** Name one aggregate: one struct variable for INTR.OBJ's
+environment (below), one struct for CDREAD.OBJ's variables
 (`cb_read`), `(&flag)[0]` for `_exeque`'s pending flag, the separate symbol of
 a packet's tail for `_clr`'s terminator; `MoveImage` stores three words of a
 five-word packet and passes its start, and `gpu_move_packet_args[0..2]` with
@@ -112,14 +112,23 @@ without a split: `extern UvQuad D_800B8780[] __asm__("D_800B8781-1");` (a
 sized one writes an `.extern` line the assembler rejects)
 (`fx_spawn_shadow`).
 
-When retail keeps reg+offset addresses that cse2 would fold back (a
-non-volatile access whose base register is a known constant), hide the base
-from cse: `__asm__("" : "=r"(h) : "0"(intrEnv.handlers));` makes `h` an
-unknown value in both passes, and fields written as offsets from it
-(`env = (IntrEnv *)((u16 *)h - 2); env->started`) stay `-4(a1)`, `0x2C(a1)`;
-an access retail has absolute is written through the symbol. A volatile cast
-also stops the fold, but a volatile store never goes in a delay slot
-(`setIntr`, tagged `FAKE(asm)`).
+A base register that is a member's address (`la a1,sym+4`, then `-4(a1)`
+for the member at `sym+0`, `0x2C(a1)` for a later one, and the indexed
+element at `0(a0)`) is an array member of a real struct variable, indexed by
+a variable: `intrEnv.handlers[index]`. For a variable, the member's offset is
+added to the symbol before the index (one constant, `sym+4`, forced into a
+pseudo), and cse's related-value search then rewrites the addresses of the
+other members on the same path as offsets from that pseudo. The same members
+reached through a cast of another symbol (`(*(IntrEnv *)intr_env).handlers[index]`,
+or separate variables per field) put `sym+0` in the pseudo first and add the
+member offset last (`la a1,sym` and `4(a0)`): no form of the accesses
+repairs that, the declaration has to be the struct. Declaring the one struct
+(`IntrEnv intrEnv`, with its jump buffer and stack) made `setIntr`,
+`trapIntr`, `startIntr`, `stopIntr` and `restartIntr` match as plain member
+accesses, where separate symbols had needed an empty asm with an operand to
+hide the base, `(&handlers[0])[i]` and volatile pointer locals. A library
+function that resists with "related-value" addresses: first ask whether the
+data it touches is one object in the original.
 
 **Examples.** `MoveImage`, `trapIntr`, `_exeque`, `_clr`, `cb_read`, `setIntr`.
 
