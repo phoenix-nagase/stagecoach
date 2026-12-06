@@ -308,6 +308,16 @@ where the earlier C needed casts, a spare pointer and a saved call result.
 reloads.
 
 **Change it.**
+- A word stored through a pointer and read back at once (retail has the
+  store, then a load of the same word): look at the order of the stores
+  first, not for a `volatile`. cse forgets every remembered memory value
+  whose address is a pseudo when the next store goes through a pseudo
+  address, even to another offset of the same base. `*(int *)p = TAG;
+  *(int *)&p->r0 = CODE; addPrim(ot, p);` reloads the tag word for the
+  bit-field store; with the two stores in the other order the constant is
+  still known and the load folds away. The scheduler puts the two stores in
+  the same order either way, so the assembly does not show which came first
+  (five font sprite routines of dat00 `497F0`).
 - When retail reuses a load that your C reloads, a dead local that reads the
   same expression early (`S58 *b = base + *(short *)(p + 0x8C);`) can make
   cse keep it.
