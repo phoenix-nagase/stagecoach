@@ -16,7 +16,7 @@ as in C when its unit's C file defines it rather than INCLUDE_ASM-ing it.
 Twins of the function in the other programs (identical code once relocated
 fields are masked) follow the table.
 
-    tools/siblings.py func_800930E0              # top 10 in dat00 (-p dat00)
+    tools/siblings.py func_800930E0              # top 10 in the default program (stagecoach.toml)
     tools/siblings.py func_8001A2B4 -p main -n 20
     tools/siblings.py func_80092674 --no-twins   # skip the other programs
 """
@@ -108,9 +108,10 @@ def names(prog, addrs, limit=4):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("function")
-    ap.add_argument("-p", "--program", default="dat00", choices=sorted(twins.PROGRAMS))
+    ap.add_argument("-p", "--program", default=twins.P.default_program,
+                    choices=list(twins.PROGRAMS))
     ap.add_argument("-n", type=int, default=10, help="how many candidates (default 10)")
-    ap.add_argument("--region", default="usa")
+    ap.add_argument("--region", default=twins.P.reference)
     ap.add_argument("--no-twins", action="store_true", help="skip the other programs")
     args = ap.parse_args()
 

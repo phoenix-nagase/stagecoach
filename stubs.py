@@ -24,8 +24,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import project  # noqa: E402
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PROGRAMS = ("main", "dat00", "dat01")
+P = project.load()
+PROGRAMS = P.program_names()
 STUB_RE = re.compile(r'^\s*INCLUDE_ASM\(\s*"[^"]*"\s*,\s*(\w+)\s*\)', re.M)
 REGION_STUB_RE = re.compile(r'^\s*INCLUDE_REGION_ASM\(\s*"[^"]*"\s*,\s*(\w+)\s*\)', re.M)
 HASM_RE = re.compile(r'^\s*INCLUDE_ASM\(\s*"[^"]*"\s*,\s*(\w+)\s*\);\s*/\*\s*HASM:', re.M)
@@ -33,8 +36,7 @@ ASM_TAG = re.compile(r"\[asm:(handwritten|data)\]")
 
 
 def program_of(rel):
-    parts = rel.split("/")
-    return parts[1] if len(parts) > 2 and parts[1] in ("dat00", "dat01") else "main"
+    return P.program_of_path(rel)
 
 
 def find_stubs(root=REPO, marked=False, region=False):
@@ -65,7 +67,7 @@ def draft_names(root=REPO):
     """(program, function) with a draft in drafts/ (name.program.c)."""
     out = set()
     for path in glob.glob(os.path.join(root, "drafts", "*.c")):
-        m = re.match(r"(\w+)\.(main|dat00|dat01)\.c$", os.path.basename(path))
+        m = re.match(r"(\w+)\.(%s)\.c$" % "|".join(PROGRAMS), os.path.basename(path))
         if m:
             out.add((m.group(2), m.group(1)))
     return out

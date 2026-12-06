@@ -60,6 +60,10 @@ from concurrent.futures import ThreadPoolExecutor
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 import batch  # noqa: E402  (gp_units, parked list)
+import project  # noqa: E402
+
+P = project.load()
+REF = P.reference
 import rename  # noqa: E402  (drafts_of)
 from integrate import distance  # noqa: E402  (how far a round is from a match)
 
@@ -80,7 +84,7 @@ BANNED = re.compile(r"\b(__asm__|asm|INCLUDE_ASM|INCLUDE_RODATA)\b|\.word\b")
 
 # ---------------------------------------------------------------- inputs
 
-def parse_line(line, asm_root, gp, notes, region="usa"):
+def parse_line(line, asm_root, gp, notes, region=REF):
     """One input line -> dict, filling address, size and -G from the asm."""
     t = line.split()
     if not t or t[0].startswith("#"):
@@ -206,8 +210,7 @@ def words(s):
 
 
 def unit_file(prog, unit):
-    d = os.path.join(REPO, "src") if prog == "main" else os.path.join(REPO, "src", prog)
-    return os.path.join(d, unit + ".c")
+    return os.path.join(REPO, P.program(prog).sources, unit + ".c")
 
 
 def gather_decls(fn):
@@ -215,11 +218,11 @@ def gather_decls(fn):
     src = unit_file(fn["prog"], fn["unit"])
     text = open(src).read() if os.path.exists(src) else ""
     includes = re.findall(r'^#include "([^"]+)"', text, re.M)
+    own = P.own_include(fn["prog"])
     if not includes:
-        includes = ["common.h", "structs.h", "psyq/libgpu.h"] + (
-            ["variables.h"] if fn["prog"] == "main" else
-            [f"{fn['prog']}/structs.h", f"{fn['prog']}/variables.h",
-             f"{fn['prog']}/functions.h"])
+        includes = list(P.shared_headers) + ["psyq/libgpu.h"] + (
+            ["variables.h"] if own is None else
+            P.headers(fn["prog"])[len(P.shared_headers):])
     prelude = "".join(f'#include "{i}"\n' for i in includes)
     syms = asm_symbols(fn["asm_path"], fn["func"])
 
@@ -232,8 +235,8 @@ def gather_decls(fn):
             typedefs.update(typedef_blocks(p))
         else:
             in_scope += [l for l in decl_lines(p) if words(l) & syms]
-    if fn["prog"] == "main":
-        typedefs.update(typedef_blocks(os.path.join(REPO, "include", "structs.h")))
+    if own is None:
+        typedefs.update(typedef_blocks(os.path.join(REPO, P.boot.structs)))
 
     suggested = []
     scope_names = set().union(*(words(l) & syms for l in in_scope)) if in_scope else set()
@@ -242,10 +245,10 @@ def gather_decls(fn):
         if l.startswith("extern ") and ";" in l and (words(l) & syms) - scope_names:
             suggested.append(l.rstrip())
     # The boot module's recovered prototypes are for drafting only, not in scope.
-    if fn["prog"] == "main" and "functions.h" not in includes:
+    if own is None and "functions.h" not in includes:
         have = scope_names | set().union(*(words(l) & syms for l in suggested)) \
             if suggested else scope_names
-        for l in decl_lines(os.path.join(REPO, "include", "functions.h")):
+        for l in decl_lines(os.path.join(REPO, P.boot.functions)):
             if (words(l) & syms) - have:
                 suggested.append(l)
 
@@ -264,15 +267,14 @@ def gather_decls(fn):
 # ---------------------------------------------------------------- prompt
 
 # Read-only data of each program: [load address, start of code).
-RODATA = {"main": (0x801C8000, 0x801CB60C), "dat00": (0x80018000, 0x8001BF24),
-          "dat01": (0x80160000, 0x80160CBC)}
+RODATA = {p.name: p.rodata for p in P.programs.values()}
 
 
 def rodata_notes(fn, asm):
     """One line per read-only symbol the assembly names: what it holds, so the
     model knows to reach it by name and what the string says."""
     lo, hi = RODATA[fn["prog"]]
-    img = os.path.join(REPO, "disc", fn.get("region", "usa"), fn["prog"] + ".text")
+    img = os.path.join(REPO, "disc", fn.get("region", REF), fn["prog"] + ".text")
     if not os.path.exists(img):
         return []
     data = open(img, "rb").read()
@@ -293,7 +295,7 @@ def rodata_notes(fn, asm):
 
 def region_draft(fn):
     """A release's own draft: drafts/<region>/<func>.<program>.c."""
-    if fn.get("region", "usa") == "usa":
+    if fn.get("region", REF) == REF:
         return []
     p = os.path.join(REPO, "drafts", fn["region"], f"{fn['func']}.{fn['prog']}.c")
     return [p] if os.path.exists(p) else []
@@ -302,7 +304,7 @@ def region_draft(fn):
 def usa_lead(fn):
     """For another release: the function's C as the unit has it, which
     matches USA (and the releases whose #if branches it holds)."""
-    if fn.get("region", "usa") == "usa":
+    if fn.get("region", REF) == REF:
         return None
     src = unit_file(fn["prog"], fn["unit"])
     if not os.path.exists(src):
@@ -330,11 +332,11 @@ def earlier_draft(fn):
 
 def build_prompt(fn, decls, asm, prev=None, feedback=None):
     prelude, in_scope, suggested, tdefs = decls
-    region = fn.get("region", "usa")
+    region = fn.get("region", REF)
     s = [f"Function `{fn['func']}` in program `{fn['prog']}`, unit `{fn['unit']}`: "
          f"{fn['size']} bytes at 0x{fn['addr']:08X}, compiled at -G{fn['G']}."
          + (f" This is the {region} release's version, built with -DREGION_{region.upper()}."
-            if region != "usa" else ""), ""]
+            if region != REF else ""), ""]
     s += ["Headers included before your code:", "```c", prelude.rstrip(), "```"]
     if tdefs:
         s += ["", "Types from those headers that the declarations use:", "```c",
@@ -407,7 +409,7 @@ def disasm(hexwords):
 
 def trycc(fn, cand, verbose=False):
     cmd = [PYTHON, os.path.join(REPO, "tools", "trycc.py"), "-p", fn["prog"],
-           "--region", fn.get("region", "usa"),
+           "--region", fn.get("region", REF),
            "-G", str(fn["G"]), cand, f"0x{fn['addr']:08X}", str(fn["size"])]
     if verbose:
         cmd.append("-v")
@@ -718,8 +720,8 @@ def split_all(dest):
     saved = open(keep).read()  # splat rewrites this one in place
     dest = os.path.abspath(dest)
     try:
-        for prog in ("main", "dat00", "dat01"):
-            text = open(os.path.join(REPO, "config", "usa", prog + ".yaml")).read()
+        for prog in P.program_names():
+            text = open(os.path.join(REPO, "config", REF, prog + ".yaml")).read()
             paths = {"base_path": REPO, "asm_path": f"{dest}/asm/{prog}",
                      "src_path": f"{dest}/src/{prog}", "build_path": f"{dest}/build",
                      "ld_script_path": f"{dest}/{prog}.ld", "elf_path": f"{dest}/{prog}.elf",
@@ -765,8 +767,9 @@ def main():
                     help="reasoning budget in tokens, instead of --effort; keep it well "
                          "under --max-tokens so there is room left for the answer")
     ap.add_argument("--timeout", type=int, default=600)
-    ap.add_argument("--region", default="usa",
-                    help="release (usa, eur, fra, ger, jpn1, jpn): its image, split and REGION_ macro")
+    ap.add_argument("--region", default=REF,
+                    help=f"release ({', '.join(P.release_tags())}): its image, split and "
+                         "REGION_ macro")
     ap.add_argument("--region-stubs", action="store_true",
                     help="take as input the release's functions still in assembly "
                          "(INCLUDE_REGION_ASM lines without a HASM marker)")

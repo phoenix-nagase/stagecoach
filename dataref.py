@@ -514,15 +514,16 @@ def show_structs(data, ptrs, args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--region", default="usa")
+    ap.add_argument("--region", default=twins.P.reference)
     ap.add_argument("--range", nargs=2, metavar=("LOW", "HIGH"))
     ap.add_argument("--symbol")
     ap.add_argument("--conflicts", action="store_true",
                     help="only symbols whose accesses disagree about width")
     ap.add_argument("--structs", action="store_true",
                     help="propose typedefs for records the accesses show")
-    ap.add_argument("-p", "--program", choices=("main", "dat00", "dat01"),
-                    help="only this program's functions (--structs: default dat00, "
+    ap.add_argument("-p", "--program", choices=twins.P.program_names(),
+                    help="only this program's functions (--structs: default "
+                         f"{twins.P.default_program}, "
                          "since the programs' address spaces overlap)")
     ap.add_argument("--unit", help="with --structs: only the functions of this unit")
     ap.add_argument("--emit", action="store_true",
@@ -530,7 +531,7 @@ def main():
     args = ap.parse_args()
 
     if args.structs:
-        data, ptrs = collect_elf(args.region, args.program or "dat00")
+        data, ptrs = collect_elf(args.region, args.program or twins.P.default_program)
         return show_structs(data, ptrs, args)
     data = collect(args.region, args.program or "*")
     if not data:
@@ -567,9 +568,9 @@ def main():
 
     if args.emit:
         existing = ""
-        for path in glob.glob(os.path.join(REPO, "include", "*.h")):
+        for path in glob.glob(os.path.join(REPO, twins.P.boot.include, "*.h")):
             existing += open(path).read()
-        for path in glob.glob(os.path.join(REPO, "src", "*.c")):
+        for path in glob.glob(os.path.join(REPO, twins.P.boot.sources, "*.c")):
             existing += open(path).read()
         emitted = 0
         for addr, sym, widths, ops, indexed, stores, n, deref in sorted(rows):

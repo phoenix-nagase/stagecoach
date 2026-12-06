@@ -93,15 +93,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "analysis"))
+import project  # noqa: E402
+
+P = project.load()
 
 CROSS = "mipsel-linux-gnu-"
 BINUTILS = "/opt/homebrew/opt/mipsel-linux-gnu-binutils/bin"
 CLANG = ["clang", "--target=mipsel-unknown-none-elf", "-std=gnu89", "-fsyntax-only",
          "-Iinclude", "-Ibuild/usa", "-D__GNUC__=2", "-DREGION_USA", "-Wno-everything"]
-SRC = {"main": "src", "dat00": "src/dat00", "dat01": "src/dat01"}
-VARIABLES = {"main": "include/variables.h", "dat00": "include/dat00/variables.h",
-             "dat01": "include/dat01/variables.h"}
-REGIONS = ["usa", "eur", "fra", "ger", "jpn1", "jpn"]
+SRC = {p.name: p.sources for p in P.programs.values()}
+VARIABLES = {p.name: p.variables for p in P.programs.values()}
+REGIONS = list(P.release_tags())
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 
 SCALARS = {"char": (1, True), "signed char": (1, True), "unsigned char": (1, False),
@@ -315,7 +317,7 @@ def elf_symbols(prog, region="usa"):
             continue
         name = c[7]
         if name.endswith(".NON_MATCHING") or name.startswith(("_gp", "__")) or \
-                re.match(r"^(main|dat00|dat01)_[A-Z_]+$", name):
+                re.match(r"^(%s)_[A-Z_]+$" % "|".join(P.programs), name):
             continue
         a = int(c[1], 16)
         by_addr[a].append(name)
@@ -1645,7 +1647,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0],
                                  epilog="See the module docstring (tools/datac.py) and "
                                         "docs/workflow.md, \"Moving data into C\".")
-    ap.add_argument("-p", "--program", choices=sorted(SRC), default="main")
+    ap.add_argument("-p", "--program", choices=sorted(SRC), default=P.boot.name)
     ap.add_argument("--owners", action="store_true",
                     help="list the symbols of the range with the units that refer to each")
     ap.add_argument("--commons", action="store_true",

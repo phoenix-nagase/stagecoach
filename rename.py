@@ -6,9 +6,9 @@
     tools/rename.py dat00 func_X Name --dry-run --no-twins
     tools/rename.py --table names.txt --split # run make split and make afterwards
 
-Programs are main (the boot module), dat00 and dat01. For each rename:
+Programs are the ones stagecoach.toml lists. For each rename:
 
-- the symbol's line in config/usa/symbol_addrs*.txt of that program is
+- the symbol's line in config/<reference>/symbol_addrs*.txt of that program is
   rewritten, keeping its address, attributes and trailing comment; a symbol
   that had no line gets one (`type:func` for a function, no type for data; a
   symbol past the end of the image, a .bss object, also gets `segment:<name>`,
@@ -54,13 +54,15 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-PROGRAMS = ("main", "dat00", "dat01")
-SYMFILE = {"main": "symbol_addrs.txt", "dat00": "symbol_addrs.dat00.txt",
-           "dat01": "symbol_addrs.dat01.txt"}
-# Code of each program, [start, end): the three do not overlap, so an address
+import project  # noqa: E402
+
+P = project.load()
+REF = P.reference
+PROGRAMS = P.program_names()
+SYMFILE = {p.name: p.symbols for p in P.programs.values()}
+# Code of each program, [start, end): they do not overlap, so an address
 # name in one of these ranges names a function of that program only.
-TEXT = {"main": (0x801CB60C, 0x801DCB38), "dat00": (0x8001BF24, 0x800B7088),
-        "dat01": (0x80160CBC, 0x80182A40)}
+TEXT = {p.name: p.text for p in P.programs.values()}
 # Names cc1 2.7.2 (no -fno-builtin in the Makefile) expands or folds at a call.
 BUILTINS = {"exit", "abort", "memcpy", "memcmp", "memset", "strcpy", "strcmp", "strlen", "abs",
             "labs", "fabs", "sqrt", "sin", "cos", "alloca", "ffs",
@@ -70,11 +72,10 @@ SYMLINE = re.compile(r"^(\s*)(\w+)(\s*=\s*)(0x[0-9A-Fa-f]+)(\s*;.*)$")
 BEGIN = "// --- twins.py: begin"
 END = "// --- twins.py: end ---"
 SECTION = "// Names given with tools/rename.py, in address order."
-OWN_DOC = {"main": "docs/executable.md", "dat00": "docs/dat00.md",
-           "dat01": "docs/dat01.md"}
+OWN_DOC = {p.name: p.doc for p in P.programs.values() if p.doc}
 
 
-def symfile(program, region="usa"):
+def symfile(program, region=REF):
     return os.path.join(REPO, "config", region, SYMFILE[program])
 
 
@@ -89,7 +90,7 @@ def duplicate_symbols(text):
     return sorted(dup)
 
 
-def symbols(program, region="usa"):
+def symbols(program, region=REF):
     """name -> address, from the program's symbol file."""
     out = {}
     path = symfile(program, region)
@@ -101,7 +102,7 @@ def symbols(program, region="usa"):
     return out
 
 
-def asm_address(program, name, region="usa"):
+def asm_address(program, name, region=REF):
     """The address of a function from its split assembly, if it has a file."""
     found = glob.glob(os.path.join(REPO, "asm", region, program, "nonmatchings",
                                    "*", name + ".s"))
@@ -114,7 +115,7 @@ def asm_address(program, name, region="usa"):
     return None
 
 
-def elf_symbols(program, region="usa"):
+def elf_symbols(program, region=REF):
     """name -> address of the global symbols in the program's linked ELF."""
     elf = os.path.join(REPO, "build", region, f"{program}.elf")
     out = {}
@@ -130,7 +131,7 @@ def elf_symbols(program, region="usa"):
     return out
 
 
-def lookup(program, name, region="usa"):
+def lookup(program, name, region=REF):
     """A symbol's address: the symbol file, else the split assembly, else what
     an address name says. None if none of them knows it."""
     a = symbols(program, region).get(name)
@@ -195,13 +196,14 @@ class Twins:
 # ------------------------------------------------------------------ files
 
 def own_files(program):
-    if program == "main":
-        files = glob.glob(os.path.join(REPO, "src", "*.c")) + \
-            glob.glob(os.path.join(REPO, "include", "*.h"))
-    else:
-        files = glob.glob(os.path.join(REPO, "src", program, "**", "*.c"), recursive=True) + \
-            glob.glob(os.path.join(REPO, "include", program, "*.h"))
-    files.append(os.path.join(REPO, OWN_DOC[program]))
+    p = P.program(program)
+    # The boot program's units are the files at the top of its directory;
+    # the others' directories are theirs alone.
+    units = os.path.join(p.sources, "*.c" if p.boot else os.path.join("**", "*.c"))
+    files = glob.glob(os.path.join(REPO, units), recursive=True) + \
+        glob.glob(os.path.join(REPO, p.include, "*.h"))
+    if program in OWN_DOC:
+        files.append(os.path.join(REPO, OWN_DOC[program]))
     return sorted(f for f in files if os.path.isfile(f))
 
 
@@ -253,7 +255,7 @@ def unique_name(name, program, region):
 
 # ------------------------------------------------------------------ edits
 
-def image_range(program, region="usa"):
+def image_range(program, region=REF):
     """[start, end) of the program's image as its split config lays it out
     (the segment's vram, and the size the config's last line gives), or None."""
     try:
@@ -268,7 +270,7 @@ def image_range(program, region="usa"):
     return start, start + int(e[-1], 16)
 
 
-def outside_image(program, addr, region="usa"):
+def outside_image(program, addr, region=REF):
     """Whether addr lies outside every segment of the program (a .bss object
     past the end of the image): splat cannot place such a symbol and stops
     with "Unable to determine a segment" """
@@ -276,7 +278,7 @@ def outside_image(program, addr, region="usa"):
     return r is not None and not r[0] <= addr < r[1]
 
 
-def with_segment(comment, program, addr, region="usa"):
+def with_segment(comment, program, addr, region=REF):
     """The `; // ...` tail of a symbol line, with `segment:<name>` added when
     the address is outside the image and the line does not say it already.
     Splat prints "Unable to determine a segment" for such a user symbol (an
@@ -291,7 +293,7 @@ def with_segment(comment, program, addr, region="usa"):
     return "; // " + (body + " " if body else "") + f"segment:{segment_name(program, region)}"
 
 
-def segment_name(program, region="usa"):
+def segment_name(program, region=REF):
     """The name of the program's one top-level segment in its split config."""
     try:
         text = open(os.path.join(REPO, "config", region, f"{program}.yaml")).read()
@@ -312,7 +314,7 @@ def is_function(program, old, addr):
     return lo <= addr < hi
 
 
-def new_line(program, old, new, addr, region="usa"):
+def new_line(program, old, new, addr, region=REF):
     """The symbol file line for a symbol that had none. A function is
     `type:func`; a data symbol carries no type, as every data line of the
     files does."""
@@ -536,7 +538,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("args", nargs="*", metavar="program old new")
     ap.add_argument("--table", help="file of `program old new` lines")
-    ap.add_argument("--region", default="usa")
+    ap.add_argument("--region", default=REF)
     ap.add_argument("--no-twins", action="store_true", help="do not carry to the twins")
     ap.add_argument("--allow-builtin", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="show what would change")

@@ -51,10 +51,9 @@ import regions  # noqa: E402
 import twins  # noqa: E402
 
 CROSS = "mipsel-linux-gnu-"
-SYMFILE = {"main": "symbol_addrs.txt", "dat00": "symbol_addrs.dat00.txt",
-           "dat01": "symbol_addrs.dat01.txt"}
+SYMFILE = {p.name: p.symbols for p in twins.P.programs.values()}
 OWN_MARKER = "// --- own symbols of this release ---"
-LINKER_NAME = re.compile(r"^(main|dat00|dat01)_[A-Z_]+$")
+LINKER_NAME = re.compile(r"^(%s)_[A-Z_]+$" % "|".join(twins.P.programs))
 ADDRESS_NAME = re.compile(r"^(D|func)_[0-9A-Fa-f]{8}$")
 SYMLINE = re.compile(r"^\s*([A-Za-z_.$][\w.$]*)\s*=\s*(0x[0-9A-Fa-f]+)\s*;(.*)$")
 
@@ -703,7 +702,7 @@ def main():
             os.makedirs(out_dir, exist_ok=True)
             write_yaml(mp, out_dir, problems)
             n, bad = write_symbols(mp, out_dir, problems)
-            if prog == "main":
+            if twins.P.program(prog).boot:
                 write_gp(mp, out_dir)
             print(f"{prog}: {n} symbols written, {bad} unmapped")
             continue

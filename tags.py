@@ -46,7 +46,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import project  # noqa: E402
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+P = project.load()
 
 KINDS = ("pad", "dead", "block", "goto", "expr", "var", "asm", "section")
 TAG_RE = re.compile(r"^\s*\*?\s*(?:FAKE\((%s)\)|(ALIAS)|(PROTO)):\s*(.*)$" % "|".join(KINDS), re.S)
@@ -238,13 +241,10 @@ def source_files(drafts=False):
 
 
 def program_of(rel):
-    parts = rel.split("/")
-    if parts[0] in ("src", "include") and len(parts) > 2 and parts[1] in ("dat00", "dat01"):
-        return parts[1]
-    if parts[0] == "drafts":
-        m = re.search(r"\.(main|dat00|dat01)\.c$", rel)
+    if rel.split("/")[0] == "drafts":
+        m = re.search(r"\.(%s)\.c$" % "|".join(P.programs), rel)
         return m.group(1) if m else "?"
-    return "main"
+    return P.program_of_path(rel)
 
 
 def load(path):
@@ -305,7 +305,7 @@ def list_data(args):
     """The two tags on data that is not (or not everywhere) C: HASM(data)
     in a splat config, on a raw split that was never C; REGION(data) in a C
     file, on definitions only some releases build (docs/tags.md)."""
-    files = sorted(glob.glob(os.path.join(REPO, "config", "usa", "*.yaml"))) + source_files()
+    files = sorted(glob.glob(os.path.join(REPO, "config", P.reference, "*.yaml"))) + source_files()
     n = 0
     for path in files:
         rel = os.path.relpath(path, REPO)
@@ -530,7 +530,7 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--kind", help="one kind: pad dead block goto expr var asm section alias proto "
                     "(with --parked: a row tag such as asm:handwritten)")
-    ap.add_argument("--program", help="main, dat00 or dat01")
+    ap.add_argument("--program", help=", ".join(P.programs))
     ap.add_argument("--count", action="store_true", help="totals per tag and kind")
     ap.add_argument("--lint", action="store_true", help="steering forms without a tag; exit 1 if any")
     ap.add_argument("--drafts", action="store_true",

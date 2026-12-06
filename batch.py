@@ -42,12 +42,13 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
+
+P = project.load()
+REF = P.reference
 # Read-only data of each program: [load address, start of code).
-RODATA = {
-    "main": (0x801C8000, 0x801CB60C),
-    "dat00": (0x80018000, 0x8001BF24),
-    "dat01": (0x80160000, 0x80160CBC),
-}
+RODATA = {p.name: p.rodata for p in P.programs.values()}
 
 
 def gp_units():
@@ -61,11 +62,13 @@ def gp_units():
     for line in text.splitlines():
         if "SDATA_G :=" in line and not line.startswith("#"):
             for o in re.findall(r"src/(?:(\w+)/)?(\w+)\.c\.o", line):
-                units.add(f"{o[0] or 'main'}/{o[1]}")
+                units.add(f"{o[0] or P.boot.name}/{o[1]}")
         m = re.match(r"(\w+)_G0\s*:=\s*(.*)", line)
         if m:
             program, g0 = m.group(1).lower(), set(m.group(2).split())
-            for path in glob.glob(os.path.join(REPO, "src", program, "*.c")):
+            if program not in P.programs:
+                continue
+            for path in glob.glob(os.path.join(REPO, P.programs[program].source_glob)):
                 unit = os.path.basename(path)[:-2]
                 if unit not in g0:
                     units.add(f"{program}/{unit}")
@@ -77,7 +80,7 @@ def owned_slices(program):
     C file's own (`[offset, .rodata, <unit>]`), as addresses. A slice runs to
     the next subsegment."""
     lo, hi = RODATA[program]
-    text = open(os.path.join(REPO, "config", "usa", f"{program}.yaml")).read()
+    text = open(os.path.join(REPO, "config", REF, P.program(program).yaml)).read()
     subs = [(int(o, 16), kind, name) for o, kind, name in re.findall(
         r"^\s*- \[0x([0-9A-Fa-f]+),\s*([.\w]+)(?:,\s*(\w+))?\]", text, re.M)]
     out = {}
@@ -143,7 +146,7 @@ def tried():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("program", choices=sorted(RODATA))
+    ap.add_argument("program", choices=list(RODATA))
     ap.add_argument("--units", help="comma-separated units (default: all)")
     ap.add_argument("--exclude-units", default="", help="comma-separated units to skip")
     ap.add_argument("--min-size", type=lambda s: int(s, 0), default=0)
@@ -161,8 +164,7 @@ def main():
                          "(dat00/flt_main)")
     args = ap.parse_args()
 
-    srcdir = os.path.join(REPO, "src") if args.program == "main" \
-        else os.path.join(REPO, "src", args.program)
+    srcdir = os.path.join(REPO, P.program(args.program).sources)
     want = set(args.units.split(",")) if args.units else None
     skip = set(filter(None, args.exclude_units.split(",")))
     lo, hi = RODATA[args.program]
@@ -187,7 +189,7 @@ def main():
                 continue
             if args.not_by and any(args.not_by in m for m in seen.get(key, ())):
                 continue
-            asm = os.path.join(REPO, "asm", "usa", args.program, "nonmatchings", unit, fn + ".s")
+            asm = os.path.join(REPO, "asm", REF, args.program, "nonmatchings", unit, fn + ".s")
             if not os.path.exists(asm):
                 continue
             text = open(asm).read()

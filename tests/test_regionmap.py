@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 
+os.environ["STAGECOACH_PROJECT"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "stagecoach.toml")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import regionmap  # noqa: E402
 

@@ -22,6 +22,11 @@ import sys
 import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
+
+P = project.load()
+BOOT = P.boot
 PYTHON = sys.executable
 M2C = os.path.join(REPO, "tools", "m2c", "m2c.py")
 CTX_SRC = os.path.join(REPO, "tools", "ctx.c")
@@ -45,7 +50,7 @@ def build_context():
     out = os.path.join(tempfile.gettempdir(), "autodraft_ctx.i")
     r = subprocess.run(
         [os.path.join(TOOLCHAIN, "cpp"), "-lang-c", "-undef", "-D__GNUC__=2",
-         "-DM2CTX", "-I" + os.path.join(REPO, "include"), CTX_SRC, out],
+         "-DM2CTX", "-I" + os.path.join(REPO, P.include_root), CTX_SRC, out],
         capture_output=True, text=True)
     if r.returncode != 0:
         sys.exit("could not preprocess the context: " + r.stderr)
@@ -54,7 +59,7 @@ def build_context():
 
 def unconverted(region):
     done = set()
-    for path in glob.glob(os.path.join(REPO, "src", "*.c")):
+    for path in glob.glob(os.path.join(REPO, BOOT.source_glob)):
         text = open(path).read()
         stubs = set(re.findall(r'INCLUDE_ASM\("[^"]+",\s*(\w+)\)', text))
         for name in re.findall(r"^\w[\w \*]*?(\w+)\(", text, re.M):
@@ -63,7 +68,7 @@ def unconverted(region):
     out = []
     # The boot module's only: its C is src/<unit>.c, and a real name (printf)
     # is in the other programs too.
-    pattern = os.path.join(REPO, "asm", region, "main", "nonmatchings", "**", "*.s")
+    pattern = os.path.join(REPO, "asm", region, BOOT.name, "nonmatchings", "**", "*.s")
     for path in glob.glob(pattern, recursive=True):
         text = open(path).read()
         m = re.search(r"^nonmatching (\S+), 0x([0-9A-Fa-f]+)", text, re.M)
@@ -112,7 +117,7 @@ def split_draft(text):
 
 
 def already_declared(sym):
-    for path in (os.path.join(REPO, "include", "variables.h"),):
+    for path in (os.path.join(REPO, BOOT.variables),):
         if os.path.exists(path) and re.search(rf"\b{sym}\b", open(path).read()):
             return True
     return False
@@ -120,7 +125,7 @@ def already_declared(sym):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--region", default="usa")
+    ap.add_argument("--region", default=P.reference)
     ap.add_argument("--min", type=lambda s: int(s, 0), default=8)
     ap.add_argument("--max", type=lambda s: int(s, 0), default=0x100)
     ap.add_argument("--limit", type=int, default=0)
@@ -196,7 +201,7 @@ def main():
         by_unit.setdefault(unit, []).append((name, decls, body))
     written = 0
     for unit, items in by_unit.items():
-        src = os.path.join(REPO, "src", f"{unit}.c")
+        src = os.path.join(REPO, BOOT.sources, f"{unit}.c")
         text = open(src).read()
         for name, decls, body in items:
             stub = f'INCLUDE_ASM("asm/{args.region}/main/nonmatchings/{unit}", {name});'

@@ -99,10 +99,14 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 import llmcost  # noqa: E402
 import structs  # noqa: E402
+import project  # noqa: E402
+
+P = project.load()
+REF = P.reference
 
 CROSS = "mipsel-linux-gnu-"
 PROMPT = os.path.join(REPO, "tools", "llmname_prompt.md")
-PROGRAMS = {"main": "src", "dat00": "src/dat00", "dat01": "src/dat01"}
+PROGRAMS = {p.name: p.sources for p in P.programs.values()}
 DATA_NAME = re.compile(r"\bD_8[0-9A-F]{7}\b")
 FUNC_NAME = re.compile(r"\bfunc_8[0-9A-F]{7}\b")
 UNIT_OFFSET_NAME = re.compile(r"^[0-9A-F]+$")      # a unit splat named by offset
@@ -139,7 +143,7 @@ def default_runs():
 
 # ---------------------------------------------------------------- the tree
 
-def elf_globals(prog, region="usa"):
+def elf_globals(prog, region=REF):
     """{name: (addr, section, size)} for the symbols the program's ELF defines."""
     elf = os.path.join(REPO, "build", region, f"{prog}.elf")
     if not os.path.exists(elf):
@@ -343,7 +347,7 @@ class FieldTree:
     kind = "field"
 
     def __init__(self, index=None):
-        self.index = index or structs.FieldIndex(structs.c_files(drafts=False), ("usa",))
+        self.index = index or structs.FieldIndex(structs.c_files(drafts=False), (REF,))
         ix = self.index
         self.owned = collections.defaultdict(list)
         self.fkeys = {}            # (program, "Struct.path") -> field key
@@ -705,7 +709,7 @@ def parse_answer(text):
     return json.loads(body)
 
 
-def check(old, new, grade, asked, seen, idents, taken, program="dat00"):
+def check(old, new, grade, asked, seen, idents, taken, program=P.default_program):
     """"ok", or why the answer is not kept; records it in seen and taken.
 
     A name may repeat across programs (each has its own copy of the SDK, and

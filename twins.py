@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Find each function's twin in another program, and the address map it implies.
 
-The boot module and the two programs in ACE2.DAT were linked from the same SDK
-release, so much of the code occurs in more than one of them, differing only in
-the addresses it was linked against. Comparing instructions with relocated
-fields masked finds those twins; pairing the masked fields of matched
-instructions then says which address in one program is which in the other, so
-names and C carry over.
+A game's programs (stagecoach.toml: the boot module and those it loads) are
+often linked from the same SDK release, so much of the code occurs in more
+than one of them, differing only in the addresses it was linked against.
+Comparing instructions with relocated fields masked finds those twins;
+pairing the masked fields of matched instructions then says which address in
+one program is which in the other, so names and C carry over.
 
 Fields masked: `jal`/`j` targets outside the function, `lui` + `%lo` pairs and
 `$gp` offsets whose address falls inside the program. Branches and jumps
@@ -52,18 +52,17 @@ import struct
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CROSS = "mipsel-linux-gnu-"
 
+P = project.load()
 # load address, $gp, end of the program's address space (image + bss),
 # symbol file, C sources (glob) of the program.
-PROGRAMS = {
-    "main": (0x801C8000, 0x801DEBF4, 0x80200000, "symbol_addrs.txt", "src/*.c"),
-    "dat00": (0x80018000, 0x800B7088, 0x801F7FB8, "symbol_addrs.dat00.txt",
-              "src/dat00/*.c"),
-    "dat01": (0x80160000, 0x80182A40, 0x801ECF38, "symbol_addrs.dat01.txt",
-              "src/dat01/*.c"),
-}
+PROGRAMS = {p.name: (p.load, p.gp, p.end, p.symbols, p.source_glob)
+            for p in P.programs.values()}
 
 GP = 28
 LOADS_STORES = set(range(0x20, 0x2F)) | {0x32, 0x3A}  # incl. lwc2/swc2
@@ -818,7 +817,10 @@ class Header:
 def program_headers(prog):
     """include/<program>/{structs,variables,functions}.h as Headers, or None
     for a program that keeps its declarations in its C files."""
-    d = os.path.join(REPO, "include", prog.name)
+    d = P.own_include(prog.name)
+    if d is None:
+        return None
+    d = os.path.join(REPO, d)
     paths = {k: os.path.join(d, k + ".h") for k in ("structs", "variables", "functions")}
     if not all(os.path.exists(p) for p in paths.values()):
         return None
@@ -899,7 +901,7 @@ def transplant(src, tgt, rows, amap, path, region):
     yaml = open(os.path.join(REPO, "config", region, f"{tgt.prog.name}.yaml")).read()
     owns_rodata = re.search(rf"\[\s*0x[0-9A-Fa-f]+\s*,\s*\.rodata\s*,\s*{unit}\s*\]", yaml)
     by_name = {r[2]: r for r in rows}
-    variables = CSource(os.path.join(REPO, "include", "variables.h"))
+    variables = CSource(os.path.join(REPO, P.boot.variables))
     # A program with include/<program>/ headers keeps its declarations there:
     # transplant adds to them instead of to the C file.
     hdrs = program_headers(tgt.prog)
@@ -1287,8 +1289,8 @@ def transplant(src, tgt, rows, amap, path, region):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("target", choices=PROGRAMS)
-    ap.add_argument("--source", choices=PROGRAMS, default="main")
-    ap.add_argument("--region", default="usa")
+    ap.add_argument("--source", choices=PROGRAMS, default=P.boot.name)
+    ap.add_argument("--region", default=P.reference)
     ap.add_argument("--near", type=float, default=0.9,
                     help="similarity for a near twin; 1 disables the search")
     ap.add_argument("--list", action="store_true", help="every target function")

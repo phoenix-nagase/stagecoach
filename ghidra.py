@@ -36,7 +36,12 @@ import subprocess
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GP_VALUE = {"main": 0x801DEBF4, "dat00": 0x800B7088, "dat01": 0x80182A40}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
+
+P = project.load()
+BOOT = P.boot
+GP_VALUE = {p.name: p.gp for p in P.programs.values()}
 
 
 def find_headless():
@@ -63,7 +68,8 @@ def java_env():
 
 
 def check_protos(program, out):
-    hdr = os.path.join(REPO, "include", program, "functions.h")
+    own = P.own_include(program)
+    hdr = os.path.join(REPO, own, "functions.h") if own else ""
     if not os.path.exists(hdr):
         sys.exit(f"{program} has no include/{program}/functions.h")
     protos = {}
@@ -74,7 +80,7 @@ def check_protos(program, out):
         ret, name, args = m.group(1).strip(), m.group(2), m.group(3).strip()
         n = None if args == "" or "..." in args else 0 if args == "void" else len(args.split(","))
         protos[name] = (ret == "void", n)
-    src = "src/*.c" if program == "main" else f"src/{program}/*.c"
+    src = P.program(program).source_glob
     stubs = set()
     for path in glob.glob(os.path.join(REPO, src)):
         stubs |= set(re.findall(r'INCLUDE_ASM\("[^"]+",\s*(\w+)\)', open(path).read()))
@@ -99,7 +105,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("program", choices=sorted(GP_VALUE))
     ap.add_argument("func", nargs="?")
-    ap.add_argument("--region", default="usa")
+    ap.add_argument("--region", default=P.reference)
     ap.add_argument("--force", action="store_true", help="analyse and export again")
     ap.add_argument("--check-protos", action="store_true",
                     help="list prototypes Ghidra's reading disagrees with")

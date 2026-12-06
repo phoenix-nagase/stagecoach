@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a progress report in objdiff's JSON format from the linked build.
 
-    tools/objdiff_report.py [region] [-o FILE]   # default: usa, to stdout
+    tools/objdiff_report.py [region] [-o FILE]   # default: the reference release, to stdout
 
 Progress trackers (decmp.dev, ByteMatch) read the report that
 `objdiff-cli report generate -f json` writes. Every build here already
@@ -29,7 +29,7 @@ that use objdiff count when they compare the matching build with itself
   split the splat config marks `# HASM(data): ...` above its line (the tables
   of a hand-written routine), which is matched as its routine is;
 - a unit is complete when all its code and data are matched;
-- one category per program (main, dat00, dat01).
+- one category per program (its `category` in stagecoach.toml).
 
 Needs a build of the release (`make REGION=<region>`); readelf from the
 MIPS binutils must be in PATH. The numbers agree with tools/progress.py.
@@ -46,11 +46,13 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from progress import CROSS, PROGRAMS  # noqa: E402
 
-# The boot file of each release, the version a tracker shows.
-VERSIONS = {"usa": "SLUS_004.04", "eur": "SCES_006.99", "fra": "SCES_009.01", "ger": "SCES_009.02",
-            # Japan's two releases share a boot file name; Rev 1 is told apart.
-            "jpn1": "SLPS_008.30_rev1", "jpn": "SLPS_008.30"}
-CATEGORIES = {"main": "Boot module", "dat00": "dat00 (the game)", "dat01": "dat01 (runs first)"}
+import project  # noqa: E402
+
+P = project.load()
+# The version of each release a tracker shows: its boot file, or the
+# project file's `version` where two releases share one.
+VERSIONS = {t: P.release(t).version for t in P.release_tags()}
+CATEGORIES = {p.name: p.category for p in P.programs.values()}
 # objdiff's report format version (2: unit counts in the measures). Readers
 # treat a report without one as the oldest format and recompute its measures.
 REPORT_VERSION = 2
@@ -98,14 +100,16 @@ def data_sections(path):
     return out
 
 
-def unit_files(build, sources):
-    """[(unit name, source path, object, masm)] for the C files of a program."""
+def unit_files(build, sources, prog=None):
+    """[(unit name, source path, object, masm)] for the C files of a program
+    (by default the one whose files `sources` matches)."""
+    prog = prog or P.program_of_path(os.path.join(os.path.dirname(sources), "x.c"))
     out = []
     for src in sorted(glob.glob(os.path.join(REPO, sources))):
         rel = os.path.relpath(src, REPO)
-        stem = rel[len("src/"):-len(".c")]
-        name = stem if "/" in stem else "main/" + stem
-        base = os.path.join(build, os.path.dirname(rel), os.path.basename(stem))
+        stem = os.path.basename(rel)[:-len(".c")]
+        name = f"{prog}/{stem}"
+        base = os.path.join(build, os.path.dirname(rel), stem)
         out.append((name, rel, base + ".c.o", base + ".masm"))
     return out
 
@@ -158,7 +162,7 @@ def program_units(build, prog, text, sources):
             linked.setdefault(addr, (name, size))
     by_name = {name: (addr, size) for addr, (name, size) in linked.items()}
     seen, units = set(), []
-    for unit, src, obj, masm in unit_files(build, sources):
+    for unit, src, obj, masm in unit_files(build, sources, prog):
         if not os.path.exists(obj):
             sys.exit("no object %s; run make first" % os.path.relpath(obj, REPO))
         asm = set(INCLUDE.findall(open(masm).read())) if os.path.exists(masm) else set()
@@ -178,7 +182,7 @@ def program_units(build, prog, text, sources):
     region = os.path.basename(build)
     # Only the splits this link uses: a split that a C file has since taken
     # over, or that was cut differently, leaves a stale object in build/.
-    script = os.path.join(REPO, "config", region, "main.ld" if prog == "main" else prog + ".ld")
+    script = os.path.join(REPO, "config", region, P.program(prog).ld)
     linked_objs = open(script).read() if os.path.exists(script) else None
     config = os.path.join(REPO, "config", region, prog + ".yaml")
     never_c = hasm_data(open(config).read()) if os.path.exists(config) else set()
@@ -197,7 +201,7 @@ def report(region):
     units, cats = [], []
     total = None
     for prog, text, sources in PROGRAMS:
-        if prog != "main" and not os.path.exists(os.path.join(build, prog + ".elf")):
+        if not P.program(prog).boot and not os.path.exists(os.path.join(build, prog + ".elf")):
             continue
         m_prog = None
         for unit, src, funcs, data in program_units(build, prog, text, sources):
@@ -223,7 +227,7 @@ def report(region):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("region", nargs="?", default="usa", choices=sorted(VERSIONS))
+    ap.add_argument("region", nargs="?", default=P.reference, choices=sorted(VERSIONS))
     ap.add_argument("-o", "--out", help="file to write (default: stdout)")
     args = ap.parse_args(argv)
     text = json.dumps(report(args.region), indent=0, sort_keys=False) + "\n"

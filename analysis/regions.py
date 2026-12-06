@@ -42,12 +42,12 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, "tools"))
-import ace2dat  # noqa: E402
+import project  # noqa: E402
 import psxexe  # noqa: E402
 import twins  # noqa: E402
 
 REGIONS = ["usa", "jpn", "jpn1", "eur", "fra", "ger"]
-PROGRAMS = ["main", "dat00", "dat01"]
+PROGRAMS = list(project.load().program_names())
 CROSS = "mipsel-linux-gnu-"
 
 JR_RA = 0x03E00008
@@ -487,6 +487,8 @@ def cmd_table(args):
 def dat_rows(regions):
     """Per entry: sizes in each release and the groups of releases whose
     bytes agree."""
+    # ACE2.DAT's reader is the game's extract hook (stagecoach.toml).
+    ace2dat = project.load().hook("extract_hook")
     tables = {r: ace2dat.Archive(os.path.join(disc_dir(r), "ACE2.DAT")) for r in regions}
     n = max(len(t.entries) for t in tables.values())
     rows = []

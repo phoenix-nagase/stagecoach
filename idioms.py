@@ -18,6 +18,11 @@ import re
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
+
+P = project.load()
+BOOT = P.boot
 
 BOLD, DIM, GREEN, YELLOW, RESET = (
     "\033[1m", "\033[2m", "\033[32m", "\033[33m", "\033[0m")
@@ -84,7 +89,7 @@ def idiom(ins):
 
 def converted_names():
     out = set()
-    for path in glob.glob(os.path.join(REPO, "src", "*.c")):
+    for path in glob.glob(os.path.join(REPO, BOOT.source_glob)):
         text = open(path).read()
         stubs = set(re.findall(r'INCLUDE_ASM\("[^"]+",\s*(\w+)\)', text))
         for name in re.findall(r"^\w[\w \*]*?(\w+)\(", text, re.M):
@@ -96,7 +101,7 @@ def converted_names():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--region", default="usa")
+    ap.add_argument("--region", default=P.reference)
     args = ap.parse_args()
 
     done = converted_names()
@@ -133,7 +138,7 @@ def main():
         return 0
 
     # Declare any global that is not already declared.
-    var_path = os.path.join(REPO, "include", "variables.h")
+    var_path = os.path.join(REPO, BOOT.variables)
     variables = open(var_path).read()
     added = []
     for *_, syms in hits:
@@ -151,7 +156,7 @@ def main():
         by_unit.setdefault(unit, []).append((name, body, ret, params))
     written = 0
     for unit, items in by_unit.items():
-        src = os.path.join(REPO, "src", f"{unit}.c")
+        src = os.path.join(REPO, BOOT.sources, f"{unit}.c")
         text = open(src).read()
         if "variables.h" not in text:
             text = text.replace('#include "common.h"',

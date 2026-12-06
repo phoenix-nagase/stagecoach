@@ -29,6 +29,11 @@ import re
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
+
+P = project.load()
+BOOT = P.boot
 
 BOLD, DIM, RED, YELLOW, GREEN, RESET = (
     "\033[1m", "\033[2m", "\033[31m", "\033[33m", "\033[32m", "\033[0m")
@@ -106,7 +111,7 @@ def analyse(lines):
     return arity, sets_v0, params
 
 
-def load(region, program="main"):
+def load(region, program=BOOT.name):
     """name -> (address, instructions, unit) for one program's functions still
     in assembly. One program at a time: a real name (printf) is in all three."""
     funcs = {}
@@ -202,7 +207,7 @@ HEADER = """#ifndef FUNCTIONS_H
 def real_signatures():
     """name -> declaration for functions already converted, from the source."""
     out = {}
-    for path in sorted(glob.glob(os.path.join(REPO, "src", "*.c"))):
+    for path in sorted(glob.glob(os.path.join(REPO, BOOT.source_glob))):
         text = open(path).read()
         for m in re.finditer(r"^([A-Za-z_][\w \*]*?)\b(\w+)\(([^;{)]*)\)\s*\{",
                              text, re.M):
@@ -240,7 +245,7 @@ def write_header(rows, sites=None):
     # recovered set; their callers still need them.
     for name in sorted(set(real) - seen):
         lines.append(f"extern {real[name]};")
-    path = os.path.join(REPO, "include", "functions.h")
+    path = os.path.join(REPO, BOOT.functions)
     with open(path, "w") as f:
         f.write(HEADER + "\n".join(lines) + "\n\n#endif /* FUNCTIONS_H */\n")
     print(f"wrote {os.path.relpath(path, REPO)}: {len(lines)} signatures, "
@@ -249,8 +254,8 @@ def write_header(rows, sites=None):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--region", default="usa")
-    ap.add_argument("--program", default="main", choices=("main", "dat00", "dat01"),
+    ap.add_argument("--region", default=P.reference)
+    ap.add_argument("--program", default=BOOT.name, choices=P.program_names(),
                     help="the program to read (--header writes the boot module's)")
     ap.add_argument("--emit", action="store_true")
     ap.add_argument("--header", action="store_true",
@@ -260,7 +265,7 @@ def main():
                     help="only where the two signals conflict")
     args = ap.parse_args()
 
-    if args.header and args.program != "main":
+    if args.header and args.program != BOOT.name:
         sys.exit("--header writes include/functions.h, the boot module's")
     funcs = load(args.region, args.program)
     if not funcs:

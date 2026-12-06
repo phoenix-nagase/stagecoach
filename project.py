@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""The game this checkout decompiles, as its project file describes it.
+
+Every tool that needs to know the game (its programs, their addresses and
+files, its releases, its disc) reads it here, from `stagecoach.toml` at the
+game repository's root: the directory above `tools/`. STAGECOACH_PROJECT names
+another file (the tests use `tests/fixtures/stagecoach.toml`).
+
+    import project
+    P = project.load()
+    P.name                      # "Ace Combat 2"
+    P.programs                  # {name: Program}, the boot program first
+    P.program("dat00").load     # load address
+    P.release("jpn1").version   # the version name a progress tracker shows
+
+Usage:  tools/project.py [programs|releases|regions|show]
+    programs   the program names, one per line
+    releases   the release tags, the reference first, in build order
+    regions    the same, without the reference (what tools/allregions.sh maps)
+    show       everything, as the tools read it
+
+The file's keys are in tools/README.md ("Starting a new game").
+"""
+import dataclasses
+import importlib.util
+import os
+import sys
+
+TOOLS = os.path.dirname(os.path.abspath(__file__))
+# The game repository: Stagecoach is its tools/ directory.
+ROOT = os.path.dirname(TOOLS)
+FILENAME = "stagecoach.toml"
+ENV = "STAGECOACH_PROJECT"
+
+
+class ProjectError(Exception):
+    pass
+
+
+def _toml():
+    try:
+        import tomllib
+        return tomllib
+    except ImportError:
+        pass
+    # Started through the shebang's older python: run the tool again under
+    # the repository's .venv, as each tool's main does.
+    main = sys.modules.get("__main__")
+    if getattr(main, "__file__", "").endswith(".py") and os.path.exists(sys.argv[0]):
+        sys.path.insert(0, TOOLS)
+        import _venv
+        _venv.reexec()
+    try:
+        import tomli as tomllib
+        return tomllib
+    except ImportError:
+        raise SystemExit("reading stagecoach.toml needs Python 3.11 or later "
+                         "(the repository's .venv)") from None
+
+
+def _range(v, where):
+    if v is None:
+        return None
+    if not (isinstance(v, list) and len(v) == 2 and all(isinstance(x, int) for x in v)
+            and v[0] <= v[1]):
+        raise ProjectError(f"{where}: want [start, end] addresses, got {v!r}")
+    return (v[0], v[1])
+
+
+@dataclasses.dataclass(frozen=True)
+class Program:
+    """One linked program: the boot executable or one loaded at run time."""
+    name: str
+    load: int                 # where its image loads
+    gp: int                   # its $gp
+    end: int                  # end of its address space (image and bss)
+    text: tuple               # [start, end) of its code
+    sources: str              # directory of its C units, from the root
+    include: str              # directory of its own headers
+    symbols: str              # its symbol file in config/<release>/
+    sdata_g: int              # the -G most of its C units are built with
+    doc: str                  # its document, or ""
+    description: str          # its row in README.md's Status table
+    category: str             # its category in an objdiff report
+    boot: bool                # the boot executable (built first, always present)
+
+    @property
+    def rodata(self):
+        """[start, end) of what precedes the code: read-only data."""
+        return (self.load, self.text[0])
+
+    @property
+    def source_glob(self):
+        return os.path.join(self.sources, "*.c")
+
+    @property
+    def variables(self):
+        return os.path.join(self.include, "variables.h")
+
+    @property
+    def functions(self):
+        return os.path.join(self.include, "functions.h")
+
+    @property
+    def structs(self):
+        return os.path.join(self.include, "structs.h")
+
+    @property
+    def yaml(self):
+        return self.name + ".yaml"
+
+    @property
+    def ld(self):
+        return self.name + ".ld"
+
+    def config_file(self, kind):
+        """A splat symbol file of this program by its kind: symbol_addrs,
+        undefined_funcs_auto, undefined_syms_auto, code_labels."""
+        return self.symbols.replace("symbol_addrs", kind, 1)
+
+
+@dataclasses.dataclass(frozen=True)
+class Release:
+    """One release of the game on disc."""
+    tag: str                  # short name: config/<tag>/, disc/<tag>/, build/<tag>/
+    boot: str                 # the boot file SYSTEM.CNF names
+    date: str                 # volume creation date (YYYYMMDD) when the boot file
+                              # name alone does not tell this release, else ""
+    version: str              # the version name a progress tracker shows
+    macros: tuple             # C macros besides REGION_<TAG> that its build defines
+    pieces: int               # pieces that need a regional variant (progress), or 0
+
+
+class Project:
+    def __init__(self, data, path, root=ROOT):
+        self.path = path
+        self.root = root
+        game = data.get("game", {})
+        self.name = game.get("name") or os.path.basename(root)
+        self.include_root = game.get("include", "include")
+        self.shared_headers = tuple(game.get("shared_headers", ["common.h"]))
+        disc = data.get("disc", {})
+        self.volume_id = disc.get("volume_id", "")
+        self.disc_files = tuple(disc.get("files", []))
+        self.extract_hook = disc.get("extract_hook", "")
+        self.programs = {}
+        for i, (name, p) in enumerate((data.get("programs") or {}).items()):
+            where = f"{path}: programs.{name}"
+            try:
+                self.programs[name] = Program(
+                    name=name, load=p["load"], gp=p.get("gp", 0), end=p.get("end", 0),
+                    text=_range(p["text"], where + ".text"),
+                    sources=p.get("sources", "src" if i == 0 else f"src/{name}"),
+                    include=p.get("include", self.include_root if i == 0
+                                  else f"{self.include_root}/{name}"),
+                    symbols=p.get("symbols", "symbol_addrs.txt" if i == 0
+                                  else f"symbol_addrs.{name}.txt"),
+                    sdata_g=p.get("sdata_g", 0), doc=p.get("doc", ""),
+                    description=p.get("description", name),
+                    category=p.get("category", name), boot=i == 0)
+            except KeyError as e:
+                raise ProjectError(f"{where}: no {e.args[0]}") from None
+        if not self.programs:
+            raise ProjectError(f"{path}: no [programs.<name>]")
+        self.releases = {}
+        for r in data.get("releases", []):
+            try:
+                rel = Release(tag=r["tag"], boot=r["boot"], date=str(r.get("date", "")),
+                              version=r.get("version", r["boot"]),
+                              macros=tuple(r.get("macros", [])), pieces=r.get("pieces", 0))
+            except KeyError as e:
+                raise ProjectError(f"{path}: a [[releases]] has no {e.args[0]}") from None
+            self.releases[rel.tag] = rel
+        self.reference = game.get("reference") or next(iter(self.releases), "")
+        # The program a tool's -p/--program means when not given, where the
+        # tool has no better choice: where most of the work is.
+        self.default_program = game.get("default_program") or self.boot.name
+        if self.default_program not in self.programs:
+            raise ProjectError(f"{path}: default_program {self.default_program!r} is not "
+                               "one of the programs")
+
+    # -- programs
+    def program(self, name):
+        try:
+            return self.programs[name]
+        except KeyError:
+            raise SystemExit(f"no program {name!r} in {self.path} "
+                             f"(have {', '.join(self.programs)})") from None
+
+    def program_names(self):
+        return tuple(self.programs)
+
+    @property
+    def boot(self):
+        """The boot program (the first one)."""
+        return next(iter(self.programs.values()))
+
+    def program_of_path(self, rel):
+        """The program a file belongs to by where it is: under a program's
+        source or header directory (the deepest that holds it), or a draft
+        named `<func>.<program>.c`; else the boot program."""
+        rel = rel.replace(os.sep, "/")
+        base = os.path.basename(rel)
+        parts = base.split(".")
+        if len(parts) >= 3 and parts[-1] == "c" and parts[-2] in self.programs:
+            return parts[-2]
+        best, depth = self.boot.name, -1
+        for p in self.programs.values():
+            for d in (p.sources, p.include):
+                d = d.rstrip("/") + "/"
+                if rel.startswith(d) and len(d) > depth:
+                    best, depth = p.name, len(d)
+        return best
+
+    def own_include(self, name):
+        """The program's own header directory, or None for a program whose
+        headers are the include root's (the boot program, usually)."""
+        d = self.program(name).include
+        return None if os.path.normpath(d) == os.path.normpath(self.include_root) else d
+
+    def headers(self, name, own=("structs.h", "variables.h", "functions.h")):
+        """The headers a unit of program `name` includes (from the include
+        root): the shared ones, then the program's own."""
+        p = self.program(name)
+        sub = os.path.relpath(p.include, self.include_root)
+        prefix = "" if sub == "." else sub + "/"
+        out = list(self.shared_headers)
+        out += [prefix + h for h in own if prefix + h not in out]
+        return out
+
+    # -- releases
+    def release(self, tag):
+        try:
+            return self.releases[tag]
+        except KeyError:
+            raise SystemExit(f"no release {tag!r} in {self.path} "
+                             f"(have {', '.join(self.releases)})") from None
+
+    def release_tags(self):
+        """Every release, the reference first, then in the file's order."""
+        return (self.reference,) + tuple(t for t in self.releases if t != self.reference)
+
+    def release_of(self, boot, created=None):
+        """The release tag of a disc by its boot file and volume creation date
+        (`YYYYMMDD...`): a release whose date matches first, then the one with
+        that boot file and no date."""
+        day = (created or "")[:8]
+        for r in self.releases.values():
+            if r.boot == boot and r.date and r.date == day:
+                return r.tag
+        for r in self.releases.values():
+            if r.boot == boot and not r.date:
+                return r.tag
+        return None
+
+    def boot_files(self):
+        return sorted({r.boot for r in self.releases.values()})
+
+    def macros(self, tag):
+        """The REGION_ macros the build of release `tag` defines."""
+        return {f"REGION_{tag.upper()}"} | set(self.release(tag).macros)
+
+    # -- hooks
+    def hook(self, key):
+        """The game's own module that the project file names under `key`
+        (e.g. disc.extract_hook), imported, or None."""
+        rel = {"extract_hook": self.extract_hook}.get(key, key)
+        if not rel:
+            return None
+        path = os.path.join(self.root, rel)
+        if not os.path.exists(path):
+            raise SystemExit(f"{self.path}: {key} names {rel}, which does not exist")
+        name = "stagecoach_hook_" + os.path.splitext(os.path.basename(path))[0]
+        if name in sys.modules:
+            return sys.modules[name]
+        spec = importlib.util.spec_from_file_location(name, path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[name] = mod
+        if TOOLS not in sys.path:
+            sys.path.insert(0, TOOLS)
+        spec.loader.exec_module(mod)
+        return mod
+
+
+_CACHE = {}
+
+
+def path():
+    """The project file the tools read."""
+    return os.environ.get(ENV) or os.path.join(ROOT, FILENAME)
+
+
+def load(file=None):
+    """The project (read once per file)."""
+    file = os.path.abspath(file or path())
+    if file not in _CACHE:
+        if not os.path.exists(file):
+            raise SystemExit(f"no project file at {file}: the game repository describes "
+                             f"itself in {FILENAME} at its root (tools/README.md, "
+                             "\"Starting a new game\")")
+        with open(file, "rb") as f:
+            data = _toml().load(f)
+        _CACHE[file] = Project(data, file)
+    return _CACHE[file]
+
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("what", nargs="?", default="show",
+                    choices=("programs", "releases", "regions", "show"))
+    args = ap.parse_args(argv)
+    P = load()
+    if args.what == "programs":
+        print("\n".join(P.programs))
+    elif args.what == "releases":
+        print("\n".join(P.release_tags()))
+    elif args.what == "regions":
+        print("\n".join(P.release_tags()[1:]))
+    else:
+        print(f"{P.name}  ({os.path.relpath(P.path, os.getcwd())})")
+        for p in P.programs.values():
+            print(f"  program {p.name:<6} load 0x{p.load:08X} gp 0x{p.gp:08X} "
+                  f"text 0x{p.text[0]:08X}-0x{p.text[1]:08X} {p.sources}/ {p.include}/ "
+                  f"{p.symbols} -G{p.sdata_g}")
+        for t in P.release_tags():
+            r = P.releases.get(t)
+            if r:
+                print(f"  release {r.tag:<5} {r.boot}{' ' + r.date if r.date else ''} "
+                      f"({r.version})")
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, TOOLS)
+    import _venv
+    _venv.reexec()
+    main()

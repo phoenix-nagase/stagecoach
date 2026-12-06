@@ -33,7 +33,8 @@ form) come the other measures of the work, each per program:
 - steering tags: the FAKE/ALIAS/PROTO tags in the source (docs/tags.md), which
   a clean-up pass brings down;
 - releases: each other release: not started, configured, built or verifying,
-  with the number of pieces that differ from USA (docs/regions.md) and, once
+  with the number of pieces that differ from the reference release (the
+  project file's `pieces`) and, once
   configured, the functions still included as its own assembly.
 """
 import argparse
@@ -44,6 +45,10 @@ import subprocess
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
+
+P = project.load()
 CROSS = "mipsel-linux-gnu-"
 GREEN, BOLD, YELLOW, RESET = "\033[32m", "\033[1m", "\033[33m", "\033[0m"
 
@@ -52,8 +57,8 @@ GREEN, BOLD, YELLOW, RESET = "\033[32m", "\033[1m", "\033[33m", "\033[0m"
 ADDRESS_NAME = re.compile(r"^func_[0-9A-Fa-f]{8}$")
 
 # The other releases and the pieces of each that need a regional variant,
-# from docs/regions.md ("Supporting another release"), in the recommended order.
-RELEASES = [("eur", 58), ("fra", 110), ("ger", 110), ("jpn1", 132), ("jpn", 130)]
+# in the project file's order.
+RELEASES = [(t, P.release(t).pieces) for t in P.release_tags()[1:]]
 DATA_ADDRESS_NAME = re.compile(r"^(D_|jtbl_|jumptable_)[0-9A-Fa-f]{8}$")
 # an address in a type name: a run of five or more hex characters with a
 # digit in it (MdlFaceF's "dFaceF" is a word, S8005CABC an address)
@@ -62,17 +67,9 @@ RAW_OFFSET = re.compile(r"\*\s*\(\s*[\w ]+\*+\s*\)\s*\(\s*[\w>.-]+\s*\+\s*(?:0x[
                         r"|\(\s*\(\s*[\w ]+\*+\s*\)\s*[\w>.-]+\s*\)\s*\[\s*(?:0x[0-9A-Fa-f]+|\d+)\s*\]")
 
 # The row of README.md's Status table each program fills.
-README_ROWS = {
-    "main": "`SLUS_004.04` resident module",
-    "dat00": "`ACE2.DAT` entry 0, `dat00` (the game)",
-    "dat01": "`ACE2.DAT` entry 1, `dat01` (runs first)",
-}
+README_ROWS = {p.name: p.description for p in P.programs.values()}
 
-PROGRAMS = [
-    ("main", (0x801CB60C, 0x801DCB38), "src/*.c"),
-    ("dat00", (0x8001BF24, 0x800AA874), "src/dat00/*.c"),
-    ("dat01", (0x80160CBC, 0x8016F938), "src/dat01/*.c"),
-]
+PROGRAMS = [(p.name, p.text, p.source_glob) for p in P.programs.values()]
 
 
 def functions(elf, text):
@@ -159,14 +156,14 @@ def other_measures(region, extra):
     print(f"  {'steering tags':<20}{total:>8,}  (" + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items(), key=lambda kv: -kv[1])) + ")")
     print(f"  {'releases':<20}{region} built")
     for rel, pieces in RELEASES:
-        built = os.path.exists(os.path.join(REPO, "build", rel, "main.elf"))
+        built = os.path.exists(os.path.join(REPO, "build", rel, P.boot.name + ".elf"))
         started = os.path.isdir(os.path.join(REPO, "config", rel))
         if not started:
             print(f"  {'':<20}{rel:<5} not started, {pieces} pieces need a regional variant")
             continue
         state = ("verifies" if release_verifies(rel) else "built, does not verify") if built else "configured"
         left = region_asm_left(rel)
-        print(f"  {'':<20}{rel:<5} {state}, {pieces} pieces differ from USA, "
+        print(f"  {'':<20}{rel:<5} {state}, {pieces} pieces differ from {P.reference.upper()}, "
               f"{left} function(s) of its own still assembly")
 
 
@@ -174,7 +171,8 @@ def release_verifies(rel):
     """Whether every program image built for release rel equals the disc's
     (what tools/verify.py checks, without the executables' headers)."""
     disc = os.path.join(REPO, "disc", rel)
-    wants = [os.path.join(disc, "main.text")] + sorted(glob.glob(os.path.join(disc, "dat[0-9][0-9].text")))
+    wants = [os.path.join(disc, p.name + ".text") for p in P.programs.values()
+             if p.boot or os.path.exists(os.path.join(disc, p.name + ".text"))]
     for want in wants:
         got = os.path.join(REPO, "build", rel, os.path.basename(want))
         if not (os.path.exists(want) and os.path.exists(got)):
@@ -186,15 +184,8 @@ def release_verifies(rel):
 
 def region_macros(rel):
     """The REGION_ macros defined when building release rel
-    (include/common.h)."""
-    m = {f"REGION_{rel.upper()}"}
-    if rel in ("eur", "fra", "ger"):
-        m |= {"REGION_EUROPE", "REGION_PAL"}
-    if rel in ("fra", "ger"):
-        m.add("REGION_FRA_GER")
-    if rel in ("jpn", "jpn1"):
-        m.add("REGION_JAPAN")
-    return m
+    (REGION_<TAG> and the release's `macros` in the project file)."""
+    return P.macros(rel)
 
 
 def region_asm_left(rel):
@@ -215,7 +206,8 @@ def region_asm_left(rel):
         return bool(eval(expr))
 
     n = 0
-    for path in glob.glob(os.path.join(REPO, "src", "**", "*.c"), recursive=True):
+    for path in sorted({f for p in P.programs.values()
+                        for f in glob.glob(os.path.join(REPO, p.source_glob))}):
         stack = []          # (this branch active, some branch taken) per level
         for line in open(path, encoding="utf-8", errors="replace"):
             t = line.strip()
@@ -277,30 +269,30 @@ def write_readme(stats):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("region", nargs="?", default="usa")
+    ap.add_argument("region", nargs="?", default=P.reference)
     ap.add_argument("--list", action="store_true", help="list converted functions")
     ap.add_argument("--brief", action="store_true", help="only the per-program lines")
     ap.add_argument("--readme", action="store_true",
                     help="rewrite the Status table in README.md")
     args = ap.parse_args()
 
-    print(f"{BOLD}Ace Combat 2 [{args.region}]{RESET}")
+    print(f"{BOLD}{P.name} [{args.region}]{RESET}")
     done, stats, extra = {}, {}, {}
     for prog, text, sources in PROGRAMS:
         elf = os.path.join(REPO, "build", args.region, f"{prog}.elf")
         if not os.path.exists(elf):
-            if prog == "main":
+            if P.program(prog).boot:
                 sys.exit(f"{YELLOW}no linked ELF at {os.path.relpath(elf, REPO)}; "
                          f"run `make` first{RESET}")
             continue
         sizes = functions(elf, text)
         names = converted(sources)
         mine = {n: s for n, s in sizes.items() if n in names}
-        if prog == "main":
+        if P.program(prog).boot:
             done = mine
         total_fn, total_by = len(sizes), sum(sizes.values())
         done_fn, done_by = len(mine), sum(mine.values())
-        label = "" if prog == "main" else f"{prog}  "
+        label = "" if P.program(prog).boot else f"{prog}  "
         print(f"  {label}functions  {done_fn:>5} / {total_fn:<5} "
               f"{GREEN}{100 * done_fn / total_fn:5.1f}%{RESET}")
         print(f"  {label}bytes      {done_by:>6} / {total_by:<6} "
