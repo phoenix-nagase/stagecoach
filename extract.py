@@ -44,7 +44,7 @@ def region_of(boot, created):
 
 
 def boot_name(cnf):
-    """The boot file SYSTEM.CNF names (`BOOT = cdrom:SLUS_004.04;1`), or None."""
+    """The boot file SYSTEM.CNF names (`BOOT = cdrom:\\<NAME>;1`), or None."""
     for line in cnf.decode("ascii", "replace").splitlines():
         key, _, value = line.partition("=")
         if key.strip().upper() == "BOOT":

@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Wrap a linked flat binary in a PS-X EXE header to produce a bootable image.
 
-Usage: mkexe.py <payload.bin> <out.exe> --entry 0x801CB614 --addr 0x801C8000
-                --sp 0x801FFFF0 --region SLUS
+Usage: mkexe.py <payload.bin> <out.exe> --entry <address> --addr <load address>
+                --region <boot file prefix> [--sp <address>] [--gp <address>]
+
+--region picks the header's area string by boot file prefix (SLUS, SCES, ...;
+psxexe.py). --sp defaults to 0x801FFFF0, 16 bytes below the top of the 2 MB of
+RAM, where PS-X EXEs usually put the stack.
 """
 import argparse
 import os
@@ -22,9 +26,11 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--entry", type=auto_int, required=True)
     ap.add_argument("--addr", type=auto_int, required=True)
-    ap.add_argument("--sp", type=auto_int, default=0x801FFFF0)
+    ap.add_argument("--sp", type=auto_int, default=0x801FFFF0,
+                    help="initial stack pointer (default 0x801FFFF0)")
     ap.add_argument("--gp", type=auto_int, default=0)
-    ap.add_argument("--region", default="SLUS")
+    ap.add_argument("--region", required=True, choices=sorted(psxexe.REGION_STRINGS),
+                    help="the header's area string, by boot file prefix")
     args = ap.parse_args()
 
     with open(args.payload, "rb") as f:

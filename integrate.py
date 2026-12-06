@@ -43,7 +43,7 @@ of the unit's declaration block when one does. A macro the unit already has
 with the same body is not added again; with another body the candidate is
 refused. Everything placed outside the function (macros, helpers, typedefs,
 declarations in the unit or the headers) is listed at the end, one line each:
-`placed  #define SETBOX at src/dat00/AB.c:743`.
+`placed  #define SETBOX at src/<program>/<unit>.c:743`.
 """
 import argparse
 import os
@@ -420,7 +420,7 @@ def placed(kind, name, path, text=None):
 
 
 def placed_line(entry, fresh):
-    """`#define X at src/dat00/AB.c:12`; the line is looked up again in the
+    """`#define X at src/<program>/<unit>.c:12`; the line is looked up again in the
     file as it ended up (fresh), since later candidates move it."""
     kind, name, path, line = entry
     if fresh:

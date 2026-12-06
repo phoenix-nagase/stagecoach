@@ -132,7 +132,7 @@ def other_measures(region, extra):
     import structs
     import tags
     progs = [p for p, _, _ in PROGRAMS if p in extra]
-    head = "".join(f"{p if p != 'main' else 'boot':>17}" for p in progs)
+    head = "".join(f"{p if p != P.boot.name else 'boot':>17}" for p in progs)
     print(f"\n  {'':<20}{head}")
     asm = parked_asm()
     if asm is not None:

@@ -14,6 +14,9 @@ REGION_STRINGS = {
     "SLPS": b"Sony Computer Entertainment Inc. for Japan area",
     "SCES": b"Sony Computer Entertainment Inc. for Europe area",
     "SLES": b"Sony Computer Entertainment Inc. for Europe area",
+    "SCUS": b"Sony Computer Entertainment Inc. for North America area",
+    "SCPS": b"Sony Computer Entertainment Inc. for Japan area",
+    "SLPM": b"Sony Computer Entertainment Inc. for Japan area",
 }
 
 FIELDS = (

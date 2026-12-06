@@ -4,7 +4,7 @@
     tools/stubs.py            # per program: stubs, [asm:handwritten], [asm:data],
                               # parked C candidates (row without an asm tag), no row
     tools/stubs.py --list     # the names in each class
-    tools/stubs.py --program dat00
+    tools/stubs.py --program <program>
 
 Exit status 1 if a stub has no row or a row names a function that is no
 longer a stub (a stale row) or is listed twice, or if a stub's `/* HASM: */`

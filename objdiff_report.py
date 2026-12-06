@@ -10,7 +10,7 @@ that use objdiff count when they compare the matching build with itself
 (Silent Hill's and FF7's decompilations, for example), in objdiff's format
 (report.proto in objdiff-core, version 2):
 
-- a unit for each C file, named `<program>/<file>` (`dat00/flt_main`), with the
+- a unit for each C file, named `<program>/<file>`, with the
   functions its object defines; functions of the code region that no C file
   defines go into a unit `<program>/asm`;
 - a function is matched (fuzzy match 100) when it is written in C, and

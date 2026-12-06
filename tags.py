@@ -3,7 +3,7 @@
 
     tools/tags.py                       # every tag: file:line TAG(kind) function reason
     tools/tags.py --kind goto           # one kind (pad dead block goto expr var asm section alias proto)
-    tools/tags.py --program dat01       # one program (main, dat00, dat01)
+    tools/tags.py --program <program>   # one program (stagecoach.toml)
     tools/tags.py --count               # totals per tag and kind
     tools/tags.py --lint                # steering forms without a tag; exit 1 if any
     tools/tags.py --lint --drafts       # the same over drafts/ too
