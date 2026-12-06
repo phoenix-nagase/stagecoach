@@ -35,5 +35,27 @@ class WorkflowDoc(unittest.TestCase):
             self.assertIsNone(batch.workflow_doc(d, d))
 
 
+class GpUnits(unittest.TestCase):
+    """-G per unit from a game's Makefile, with another game's programs."""
+
+    def test_values_and_g0_list(self):
+        import project
+        from unittest import mock
+        other = project.load(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                          "fixtures", "other.toml"))
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "src", "ov1"))
+            for u in ("b", "c", "d"):
+                open(os.path.join(root, "src", "ov1", u + ".c"), "w").close()
+            with open(os.path.join(root, "Makefile"), "w") as f:
+                f.write("$(BUILD)/src/a.c.o: SDATA_G := 4\n"
+                        "$(BUILD)/src/z.c.o: SDATA_G := 0\n"
+                        "OV1_G0 := b \\\n  d\n"
+                        "$(patsubst %.c,$(BUILD)/%.c.o,$(filter-out $(OV1_G0:%=src/ov1/%.c),"
+                        "$(wildcard src/ov1/*.c))): SDATA_G := 8\n")
+            with mock.patch.multiple(batch, REPO=root, P=other):
+                self.assertEqual(batch.gp_units(), {"boot/a": 4, "ov1/c": 8})
+
+
 if __name__ == "__main__":
     unittest.main()
