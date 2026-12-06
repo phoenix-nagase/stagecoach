@@ -29,6 +29,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLCHAIN = os.path.join(REPO, "tools", "toolchain", "gcc-2.7.2-psx")
 CROSS = "mipsel-linux-gnu-"
@@ -47,16 +50,17 @@ def maspsx_cmd(g, expand_div=False, aspsx_version="2.34"):
              f"--aspsx-version={aspsx_version}", "--dont-expand-li",
              "--use-comm-section", "--max-comm-alignment=4", f"-G{g}"]
             + (["--expand-div"] if expand_div else []))
-LOAD_ADDR = 0x801C8000
+P = project.load()
+REF = P.reference
+LOAD_ADDR = P.boot.load
 # Where each program's extracted image loads.
-PROGRAMS = {"main": 0x801C8000, "dat00": 0x80018000, "dat01": 0x80160000}
-# Each program's $gp (as in tools/twins.py PROGRAMS), for GPREL16.
-GP_VALUE = {"main": 0x801DEBF4, "dat00": 0x800B7088, "dat01": 0x80182A40}
+PROGRAMS = {p.name: p.load for p in P.programs.values()}
+# Each program's $gp in the reference release, for GPREL16.
+GP_VALUE = {p.name: p.gp for p in P.programs.values()}
 # The symbol files splat reads and writes for each program.
 SYMBOL_FILES = {
-    p: [f"symbol_addrs{s}.txt", f"undefined_funcs_auto{s}.txt",
-        f"undefined_syms_auto{s}.txt"]
-    for p, s in (("main", ""), ("dat00", ".dat00"), ("dat01", ".dat01"))}
+    p.name: [p.symbols, p.config_file("undefined_funcs_auto"), p.config_file("undefined_syms_auto")]
+    for p in P.programs.values()}
 # Names that carry their own address.
 ADDR_NAME = re.compile(r"^(?:func|D|jtbl|L)_([0-9A-Fa-f]{8})$")
 
@@ -149,7 +153,7 @@ def region_def(region):
     return "-DREGION_" + region.upper()
 
 
-def host_check(source, region="usa"):
+def host_check(source, region=REF):
     """cc1 crashes rather than reporting an undeclared name or a conflicting
     declaration; the host compiler says what is wrong. Errors stop the tool;
     an implicit function declaration is printed as a warning and goes on."""
@@ -291,12 +295,12 @@ def next_function(addr, elf_syms):
     return min(starts) if starts else None
 
 
-def gp_value(program, region="usa"):
+def gp_value(program, region=REF):
     """The program's $gp in a release: config/<region>/gp.ld for the boot
     module, the split file's gp_value for the others."""
-    if region == "usa":
+    if region == REF:
         return GP_VALUE[program]
-    if program == "main":
+    if P.program(program).boot:
         path, pat = os.path.join(REPO, "config", region, "gp.ld"), r"_gp\s*=\s*(0x[0-9A-Fa-f]+)"
     else:
         path, pat = os.path.join(REPO, "config", region, f"{program}.yaml"), r"gp_value:\s*(0x[0-9A-Fa-f]+)"
@@ -304,7 +308,7 @@ def gp_value(program, region="usa"):
     return int(m.group(1), 16) if m else GP_VALUE[program]
 
 
-def check_relocs(obj, want, got, addr, program, table, resolved=None, region="usa"):
+def check_relocs(obj, want, got, addr, program, table, resolved=None, region=REF):
     """Resolve each .text relocation of the candidate as the linker would and
     compare the result with the retail word.
 
@@ -445,9 +449,9 @@ def main():
     ap.add_argument("source")
     ap.add_argument("addr", help="function address in the retail image, e.g. 0x801D2A10")
     ap.add_argument("size", type=lambda s: int(s, 0), help="function size in bytes")
-    ap.add_argument("--region", default="usa")
-    ap.add_argument("-p", "--program", default="main", choices=sorted(PROGRAMS),
-                    help="which program the function is in (default main)")
+    ap.add_argument("--region", default=REF)
+    ap.add_argument("-p", "--program", default=P.boot.name, choices=list(PROGRAMS),
+                    help=f"which program the function is in (default {P.boot.name})")
     ap.add_argument("-O", default="2", help="optimisation level (default 2)")
     ap.add_argument("-G", default="0", help="small-data threshold (default 0)")
     ap.add_argument("--aspsx-version", default="2.34")

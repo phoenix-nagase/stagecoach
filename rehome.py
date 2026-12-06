@@ -33,7 +33,7 @@ this does it from the configuration:
 
     make split && tools/rehome.py && make
 
-With no argument it does the boot module and both ACE2.DAT programs; name
+With no argument it does every program stagecoach.toml lists; name
 programs to do only those (`tools/rehome.py dat00`).
 
 Idempotent: running it on files that are already right changes nothing.
@@ -44,12 +44,13 @@ import re
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import project  # noqa: E402
+
+P = project.load()
+REF = P.reference
 # program -> (split configuration, symbol file, load address, C directory)
-PROGRAMS = {
-    "main": ("main.yaml", "symbol_addrs.txt", 0x801C8000, "src"),
-    "dat00": ("dat00.yaml", "symbol_addrs.dat00.txt", 0x80018000, "src/dat00"),
-    "dat01": ("dat01.yaml", "symbol_addrs.dat01.txt", 0x80160000, "src/dat01"),
-}
+PROGRAMS = {p.name: (p.yaml, p.symbols, p.load, p.sources) for p in P.programs.values()}
 # Set by use() for the program being done.
 PROGRAM = CONFIG = SYMBOLS = LOAD_ADDR = SRC = None
 
@@ -63,12 +64,18 @@ BODY = r"\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}"
 DECL = rf"(?:extern|typedef)\b(?:[^;{{}}]|{BODY})*;"
 
 
+def own_functions(program):
+    """include/<program>/functions.h, for a program with headers of its own."""
+    d = P.own_include(program)
+    return os.path.join(REPO, d, "functions.h") if d else None
+
+
 def use(program):
     global PROGRAM, CONFIG, SYMBOLS, LOAD_ADDR, SRC
     config, symbols, LOAD_ADDR, src = PROGRAMS[program]
     PROGRAM = program
-    CONFIG = os.path.join(REPO, "config", "usa", config)
-    SYMBOLS = os.path.join(REPO, "config", "usa", symbols)
+    CONFIG = os.path.join(REPO, "config", REF, config)
+    SYMBOLS = os.path.join(REPO, "config", REF, symbols)
     SRC = os.path.join(REPO, src)
 
 
@@ -312,7 +319,7 @@ def prune(text):
 def expected_stubs(unit):
     """Functions splat split out as assembly for this unit."""
     out = []
-    for path in glob.glob(os.path.join(REPO, "asm", "usa", PROGRAM, "nonmatchings",
+    for path in glob.glob(os.path.join(REPO, "asm", REF, PROGRAM, "nonmatchings",
                                        unit, "*.s")):
         m = re.search(r"^nonmatching (\S+), 0x", open(path).read(), re.M)
         if m:
@@ -324,7 +331,7 @@ def expected_rodata(unit):
     """Read-only data splat split out for this unit on its own, not attached
     to a function's assembly."""
     out = []
-    for path in glob.glob(os.path.join(REPO, "asm", "usa", PROGRAM, "nonmatchings",
+    for path in glob.glob(os.path.join(REPO, "asm", REF, PROGRAM, "nonmatchings",
                                        unit, "*.s")):
         if not re.search(r"^nonmatching \S+, 0x", open(path).read(), re.M):
             out.append(os.path.basename(path)[:-2])
@@ -339,8 +346,8 @@ def prototypes(program, texts, moved):
     prototype until a split puts the two in different files. Only for a
     program that keeps its declarations in include/<program>/functions.h.
     """
-    path = os.path.join(REPO, "include", program, "functions.h")
-    if not moved or not os.path.exists(path):
+    path = own_functions(program)
+    if not moved or not path or not os.path.exists(path):
         return []
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import twins
@@ -441,7 +448,7 @@ def insert_in_order(text, chunk, addr, named):
 
 def rehome(program):
     use(program)
-    if not os.path.exists(CONFIG) or not os.path.isdir(os.path.join(REPO, "asm", "usa", program)):
+    if not os.path.exists(CONFIG) or not os.path.isdir(os.path.join(REPO, "asm", REF, program)):
         return 0        # not extracted, or not split yet
     unit_list, end = units()
     named = addresses()
@@ -594,7 +601,7 @@ def rehome(program):
     # A stub for a function splat no longer produces (a boundary moved and it
     # merged into a neighbour, or turned out to be data) would fail to include.
     existing = {os.path.basename(p)[:-2] for p in glob.glob(os.path.join(
-        REPO, "asm", "usa", PROGRAM, "nonmatchings", "*", "*.s"))}
+        REPO, "asm", REF, PROGRAM, "nonmatchings", "*", "*.s"))}
     dropped = 0
     for name in list(texts):
         def keep(m):
@@ -641,7 +648,7 @@ def rehome(program):
             added += 1
 
     moved = [m for m in moves if m[2] == "defn"]
-    if not os.path.exists(os.path.join(REPO, "include", program, "functions.h")):
+    if not (own_functions(program) and os.path.exists(own_functions(program))):
         units_texts = {n: t for n, t in texts.items() if n in unit_names}
         local = local_prototypes(units_texts, {m[3] for m in moved})
         texts.update(units_texts)

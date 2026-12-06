@@ -1,6 +1,6 @@
 # A project file for the tests: the layout of the game Stagecoach was written
 # with (three programs, six releases), so the tests need no game checkout.
-# Addresses are [start, end) and the same in every release.
+# Addresses are the reference release's; ranges are [start, end).
 
 [game]
 name = "Ace Combat 2"
@@ -9,6 +9,9 @@ name = "Ace Combat 2"
 reference = "usa"
 # Headers under include/ that every program's units share.
 shared_headers = ["common.h", "structs.h"]
+# The program tools look in when -p is not given and they have no better
+# choice: most of the game is there.
+default_program = "dat00"
 
 [disc]
 # The primary volume descriptor's volume id that tools/extract.py expects.

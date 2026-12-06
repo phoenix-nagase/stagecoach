@@ -7,9 +7,9 @@
 
 For each candidate: the stub `INCLUDE_ASM(..., func);` in its unit's C file is
 replaced by the definition, the declarations the candidate brought are added
-where the program keeps them (include/<program>/{variables,functions,structs}.h
-at their address's place for dat00 and dat01, the unit file's declaration
-block for the boot module), the function is pinned in the program's symbol
+where the program keeps them (its own include/<program>/{variables,functions,
+structs}.h at their address's place, the unit file's declaration block for
+the boot program; stagecoach.toml lists the programs), the function is pinned in the program's symbol
 file, and its row in the parked list drafts/parked.txt and its draft
 drafts/<func>.c go, where a checkout has them.
 
@@ -55,6 +55,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import twins  # noqa: E402
 from twins import REPO, top_level, decl_name, is_function, canon, Header  # noqa: E402
 import rename  # noqa: E402  (addresses from the symbol files, not from names)
+import project  # noqa: E402
+
+PROJ = project.load()
 
 STUB = r'^INCLUDE_ASM\("[^"]+",\s*{name}\);[ \t]*\n'
 OK = "rebuilds byte-identical"
@@ -65,7 +68,7 @@ class Prog:
 
     def __init__(self, name):
         self.name = name
-        self.symfile = os.path.join(REPO, "config", "usa", twins.PROGRAMS[name][3])
+        self.symfile = os.path.join(REPO, "config", PROJ.reference, twins.PROGRAMS[name][3])
         self.srcglob = twins.PROGRAMS[name][4]
 
         self.named = rename.symbols(name)
@@ -85,7 +88,7 @@ def find_stub(func, prog=None):
     must be given, and ValueError says so."""
     import glob
     found = []
-    for p in ("main", "dat00", "dat01") if prog is None else (prog,):
+    for p in PROJ.program_names() if prog is None else (prog,):
         for path in sorted(glob.glob(os.path.join(REPO, twins.PROGRAMS[p][4]))):
             if re.search(STUB.format(name=func), open(path).read(), re.M):
                 found.append((p, path))
@@ -493,8 +496,8 @@ class Files:
 def existing_decl(name, prog, cpath, hdrs):
     """The declaration of name already in scope for the unit, if any."""
     srcs = [cpath]
-    if prog == "main":
-        srcs += [os.path.join(REPO, "include", "variables.h")]
+    if PROJ.program(prog).boot:
+        srcs += [os.path.join(REPO, PROJ.boot.variables)]
     for p in srcs:
         d = twins.CSource(p).declaration(name)
         if d and decl_name(d) == name:
@@ -526,11 +529,13 @@ def objects(paths):
     for p in paths:
         rel = os.path.relpath(p, REPO)
         if rel.startswith("src/") and rel.endswith(".c"):
-            hits = [os.path.join(REPO, "build", "usa", rel + ".o")]
-        elif rel.startswith("include/"):
-            sub = rel.split("/")[1] if rel.count("/") > 1 else ""
-            pat = f"src/{sub}/*.c.o" if sub in ("dat00", "dat01") else "src/**/*.c.o"
-            hits = glob.glob(os.path.join(REPO, "build", "usa", pat), recursive=True)
+            hits = [os.path.join(REPO, "build", PROJ.reference, rel + ".o")]
+        elif rel.startswith(PROJ.include_root + "/"):
+            # A program's own header: that program's objects; any other, all.
+            q = PROJ.program(PROJ.program_of_path(rel))
+            own = not q.boot and rel.startswith(q.include + "/")
+            pat = os.path.join(q.sources, "*.c.o") if own else "**/*.c.o"
+            hits = glob.glob(os.path.join(REPO, "build", PROJ.reference, pat), recursive=True)
         else:
             continue
         for h in hits:
@@ -625,8 +630,8 @@ def apply(func, cand, files, notes, prog=None):
     prog, cpath = where
     P = Prog(prog)
     hdrs = None
-    if prog != "main":
-        hdrs = {k: Header(os.path.join(REPO, "include", prog, k + ".h"), P)
+    if not PROJ.program(prog).boot:
+        hdrs = {k: Header(os.path.join(REPO, PROJ.program(prog).include, k + ".h"), P)
                 for k in ("structs", "variables", "functions")}
     body, decls, defines = parse_candidate(cand, func)
     sig = twins.defined_in(body, func)
@@ -969,7 +974,7 @@ def main():
                     help="only record the directories' unmatched functions; integrate nothing")
     ap.add_argument("--group", type=int, default=6, help="candidates per make")
     ap.add_argument("--dry-run", action="store_true", help="apply all, build once, undo")
-    ap.add_argument("--program", choices=("main", "dat00", "dat01"),
+    ap.add_argument("--program", choices=PROJ.program_names(),
                     help="the program, for a name that is a stub in several "
                          "(read from results.jsonl for a loop directory)")
     args = ap.parse_args()
@@ -1012,9 +1017,12 @@ def main():
         # Arguments of another pointer or integer type than a prototype that
         # changed: clang names them, and the cast changes no code.
         import glob
-        tprogs = {p for p in ("dat00", "dat01") if any(f"/{p}/" in t for t in files.saved)}
-        if any(re.search(r"/src/[^/]+\.c$|/include/[^/]+\.h$", t) for t in files.saved):
-            tprogs.add("main")
+        tprogs = set()
+        for t in files.saved:
+            rel = os.path.relpath(t, REPO)
+            q = PROJ.program(PROJ.program_of_path(rel))
+            if os.path.dirname(rel) in (q.sources, q.include):
+                tprogs.add(q.name)
         cfiles = sorted(f for p in tprogs for f in glob.glob(os.path.join(REPO, twins.PROGRAMS[p][4])))
         for f in cfiles:
             files.read(f)

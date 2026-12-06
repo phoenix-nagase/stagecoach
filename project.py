@@ -172,6 +172,12 @@ class Project:
                 raise ProjectError(f"{path}: a [[releases]] has no {e.args[0]}") from None
             self.releases[rel.tag] = rel
         self.reference = game.get("reference") or next(iter(self.releases), "")
+        # The program a tool's -p/--program means when not given, where the
+        # tool has no better choice: where most of the work is.
+        self.default_program = game.get("default_program") or self.boot.name
+        if self.default_program not in self.programs:
+            raise ProjectError(f"{path}: default_program {self.default_program!r} is not "
+                               "one of the programs")
 
     # -- programs
     def program(self, name):
@@ -205,6 +211,12 @@ class Project:
                 if rel.startswith(d) and len(d) > depth:
                     best, depth = p.name, len(d)
         return best
+
+    def own_include(self, name):
+        """The program's own header directory, or None for a program whose
+        headers are the include root's (the boot program, usually)."""
+        d = self.program(name).include
+        return None if os.path.normpath(d) == os.path.normpath(self.include_root) else d
 
     def headers(self, name, own=("structs.h", "variables.h", "functions.h")):
         """The headers a unit of program `name` includes (from the include
