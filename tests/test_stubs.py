@@ -36,6 +36,22 @@ class Classify(unittest.TestCase):
         self.assertEqual(res["dat00"]["norow"], ["f1"])   # main's row does not cover dat00
         self.assertEqual(res["main"]["stale"], ["f2", "f3"])
 
+    def test_row_for_another_release_only_is_not_stale(self):
+        rows = stubs.find_rows("main A f5 eur: 2 words\n")
+        res = stubs.classify({"main": [], "dat00": [], "dat01": []}, rows,
+                             region={"main": ["f5"]})
+        self.assertEqual(res["main"]["stale"], [])
+        self.assertEqual(stubs.find_stubs.__defaults__[-1], False)
+
+    def test_region_stub_lines_are_found_apart(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "src"))
+            open(os.path.join(d, "src", "a.c"), "w").write(
+                'INCLUDE_ASM("asm/usa/main/nonmatchings/A", f1);\n'
+                '#ifdef REGION_JPN\nINCLUDE_REGION_ASM("asm/jpn/main/nonmatchings/A", f2);\n#endif\n')
+            self.assertEqual(stubs.find_stubs(d)["main"], ["f1"])
+            self.assertEqual(stubs.find_stubs(d, region=True)["main"], ["f2"])
+
     def test_duplicate_row_fails(self):
         rows = stubs.find_rows("main A f1 x [asm:data]\nmain A f1 y\n")
         res = stubs.classify({"main": ["f1"], "dat00": [], "dat01": []}, rows)
