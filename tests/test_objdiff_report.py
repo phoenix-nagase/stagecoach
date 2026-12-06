@@ -61,6 +61,15 @@ class Parsing(unittest.TestCase):
                 "      - [0x22A60, data, tail]\n")
         self.assertEqual(od.hasm_data(text), {"vlc_tables"})
 
+    def test_hasm_data_marks_a_cleared_piece_by_its_comment(self):
+        text = ("      - {start: 0x16C14, type: .sbss, vram: 0x801DEC58, name: cd_queue}\n"
+                "      # HASM(data): the library objects' own .sbss, which only\n"
+                "      # hand-written routines reach.\n"
+                "      - {start: 0x16C14, type: sbss, vram: 0x801DEC88, name: sbss_libs}\n"
+                "      # The small commons.\n"
+                "      - {start: 0x16C14, type: sbss, vram: 0x801DECC8, name: sbss_commons}\n")
+        self.assertEqual(od.hasm_data(text), {"sbss_libs"})
+
     def test_section_headers(self):
         text = ("  [ 1] .text             PROGBITS        00000000 000040 0001a0 00  AX  0   0 16\n"
                 "  [ 3] .rodata           PROGBITS        00000000 0001e0 000024 00   A  0   0  8\n"
