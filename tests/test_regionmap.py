@@ -96,5 +96,12 @@ class DataAddrTest(unittest.TestCase):
         self.assertEqual(mp.data_addr(0x1010), (None, None))
 
 
+class SubsegmentUnitTest(unittest.TestCase):
+    def test_the_unit_a_subsegment_line_names(self):
+        self.assertEqual(regionmap.subsegment_unit(", .rodata, 6991C]"), "6991C")
+        self.assertEqual(regionmap.subsegment_unit(", type: .sdata, name: keycfg, x: y}"), "keycfg")
+        self.assertIsNone(regionmap.subsegment_unit(", rodata]"))
+
+
 if __name__ == "__main__":
     unittest.main()

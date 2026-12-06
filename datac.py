@@ -7,6 +7,7 @@
     tools/datac.py -p dat01 --owners [START END]                    # who reaches what
     tools/datac.py -p dat01 --commons [--write]                     # one-unit commons
     tools/datac.py -p dat01 cd_queue 0x801600AC 0x801600F4 --strings [--write]
+    tools/datac.py -p dat00 6991C --releases [--write]             # every release
 
 The range START..END (USA addresses, or symbol names) is the part of the
 program's raw data split that the unit owns. For every symbol the USA ELF has
@@ -33,6 +34,15 @@ compared, the definitions go under `#ifdef REGION_USA` with a `REGION(data)`
 tag and an `#else` branch of externs, and each other release needs
 `raw <program> <offset>` in its config/<region>/regionmap.txt so that
 tools/regionmap.py keeps the range a raw split there.
+
+--releases UNIT is how such a range becomes one source again: the unit's
+piece of the section is laid out once per release, each from its own image,
+ELF and declarations, with the strings its tables point to written as
+literals, and the six are merged: one definition where they agree, a region
+macro on an element that differs, `#if` around what only some releases have
+or shape differently. --write replaces the unit's REGION(data) block; the
+yaml and regionmap.txt are then edited by hand (docs/workflow.md, "One
+source for data the releases do not share").
 
 --write puts the definitions in src/<program>/<unit>.c above its first
 function, removes each object's line from the program's variables.h when no
@@ -221,7 +231,7 @@ class Types:
         return out
 
 
-def clang_unit(path, head=None):
+def clang_unit(path, head=None, region="usa"):
     """({variable: (written, desugared)}, {typedef: spelling}, {function:
     (type, storage class)}) of a C file as clang sees it. With head (a line
     count), only what the file's first lines declare."""
@@ -230,7 +240,9 @@ def clang_unit(path, head=None):
         text = read_text(os.path.join(REPO, path), encoding="latin-1").split("\n")
         path = os.path.join("build", "datac_head.c")
         write_text(os.path.join(REPO, path), "\n".join(text[:head]) + "\n", encoding="latin-1")
-    r = subprocess.run(CLANG + ["-Xclang", "-ast-dump=json", path], cwd=REPO,
+    flags = [f.replace("build/usa", f"build/{region}").replace("REGION_USA", "REGION_" + region.upper())
+             for f in CLANG]
+    r = subprocess.run(flags + ["-Xclang", "-ast-dump=json", path], cwd=REPO,
                        capture_output=True, text=True)
     if not r.stdout.strip():
         sys.exit(f"clang could not read {path}:\n{r.stderr[-2000:]}")
@@ -288,12 +300,13 @@ class Image:
         return self.data[o:o + n]
 
 
-def elf_symbols(prog):
+def elf_symbols(prog, region="usa"):
     """{address: [names]} and {name: (address, 'FUNC' | 'OBJECT' | ...)} of
-    the USA ELF, without splat's and the linker script's own names."""
-    elf = os.path.join(REPO, "build", "usa", f"{prog}.elf")
+    a release's ELF (USA's by default), without splat's and the linker
+    script's own names."""
+    elf = os.path.join(REPO, "build", region, f"{prog}.elf")
     if not os.path.exists(elf):
-        sys.exit(f"no build/usa/{prog}.elf: run make first")
+        sys.exit(f"no build/{region}/{prog}.elf: run make first")
     r = subprocess.run([CROSS + "readelf", "-sW", elf], capture_output=True, text=True, env=env())
     by_addr, by_name = collections.defaultdict(list), {}
     for line in r.stdout.splitlines():
@@ -346,6 +359,9 @@ def region_choice(vals, fmt):
         firsts = [v[g[0]] for g in gs]
         return all(same(g) for g in groups) and len(set(firsts)) == len(firsts)
 
+    if "fra" in have and "ger" in have and split(["usa", "eur"], ["fra"], ["ger"], ["jpn", "jpn1"]):
+        return (f"USA_FRA_GER_JPN({f('usa')}, {f('fra')}, {f('ger')}, "
+                f"{f([r for r in ('jpn1', 'jpn') if r in have][0])})"), None
     if split(["usa", "jpn", "jpn1"], ["eur", "fra", "ger"]):
         return f"USA_EUR({f('usa')}, {f([r for r in ('eur', 'fra', 'ger') if r in have][0])})", None
     if split(["usa", "eur", "fra", "ger"], ["jpn", "jpn1"]):
@@ -377,6 +393,21 @@ class Writer:
         self.lo, self.hi = span              # the program's address space
         self.undeclared = set()              # symbols the initialisers name
         self.problems = []
+        self.literal_spans = None            # --releases: where a pointed-to string is a literal
+
+    def literal_at(self, v):
+        """The C literal for the string at v, when v is in the read-only or
+        small data, no C object is defined there and the bytes are one
+        NUL-terminated string padded to a word; else None."""
+        if not self.literal_spans or v % 4 or not any(a <= v < b for a, b in self.literal_spans):
+            return None
+        raw = self.images[0][1].bytes(v, min(2048, self.image_end - v)) or b""
+        text = raw.split(b"\0", 1)[0]
+        if len(text) == len(raw) or any(raw[len(text):(len(text) + 4) & ~3]):
+            return None
+        if any(c < 32 and c not in (9, 10, 13) for c in text):
+            return None
+        return c_literal(text)
 
     # -- symbols
 
@@ -455,12 +486,17 @@ class Writer:
             want = t.spelling
             if raw == 0:
                 return "0"
+            lit = self.literal_at(raw)
+            if lit is not None:
+                return lit if _plain(want) == "char *" else f"({want}){lit}"
             if self.lo <= raw < self.hi:
                 ref = self.reference(raw, want) or (self.near(raw, want) if moves else None)
                 if ref:
                     return ref
                 self.unnamed.add(raw)
             return f"({want})0x{raw:08X}"
+        if t.size == 4 and self.literal_at(raw) is not None:
+            return "(int)" + self.literal_at(raw)
         if t.size == 4 and self.lo <= raw < self.hi and raw in self.by_addr:
             return self.reference(raw, "int")
         if t.size == 4 and self.lo <= raw < self.image_end and not moves:
@@ -525,6 +561,10 @@ class Writer:
                 while len(items) > 1 and items[-1] == "0":
                     items.pop()
                 per = 8 if all(len(x) <= 10 for x in items) else 4 if all(len(x) <= 24 for x in items) else 1
+                if any('"' in x for x in items):
+                    per = 1                  # a table of strings: one to a line
+                    if len(items) > 1:
+                        return "{\n" + "".join(f"{pad}    {x},\n" for x in items) + pad + "}"
                 if len(items) <= per and sum(len(x) + 2 for x in items) < 76:
                     return "{ " + ", ".join(items) + " }"
                 rows = [", ".join(items[i:i + per]) for i in range(0, len(items), per)]
@@ -1311,6 +1351,240 @@ def strings_to_literals(prog, unit, start, end, write, section=".rodata"):
     return 0
 
 
+# ------------------------------------------------------------------ every release
+
+def _subsegments(prog, region):
+    """[(offset, type, name)] of a release's yaml, in order, and the load address."""
+    import yaml
+    with open(os.path.join(REPO, "config", region, f"{prog}.yaml")) as f:
+        cfg = yaml.safe_load(f)
+    seg = [s for s in cfg["segments"] if isinstance(s, dict) and s.get("name") == prog][0]
+    out = []
+    for e in seg["subsegments"]:
+        if isinstance(e, dict):
+            out.append((e["start"], e.get("type"), e.get("name")))
+        else:
+            out.append((e[0], e[1] if len(e) > 1 else None, e[2] if len(e) > 2 else None))
+    return out, seg["vram"]
+
+
+def unit_piece(prog, region, unit, section):
+    """(start, end, [(lo, hi)]) in a release: the addresses of the unit's
+    piece of `section`, found at the position USA's has in the yaml (tools/
+    regionmap.py keeps the order), and the spans of the read-only and small
+    data, where a string a table points to is a literal."""
+    usa, _ = _subsegments(prog, "usa")
+    here, load = _subsegments(prog, region)
+    if len(usa) != len(here):
+        sys.exit(f"config/{region}/{prog}.yaml has {len(here)} subsegments, USA's {len(usa)}: "
+                 f"run tools/regionmap.py {region} --write")
+    hits = [i for i, (_, t, n) in enumerate(usa) if n == unit and t == section]
+    if len(hits) != 1:
+        sys.exit(f"{unit}: {len(hits)} {section} pieces in config/usa/{prog}.yaml")
+    i = hits[0]
+    code = min(o for o, t, _ in here if t in ("c", "asm", "hasm"))
+    small = min([o for o, t, _ in here if t == ".sdata"] or [here[-1][0]])
+    spans = []
+    for (o, t, n), nxt in zip(here, here[1:]):
+        # A string is a literal where it lies in a raw piece of the read-only
+        # or small data, or in this unit's own (one the C already emits).
+        if (o < code or o >= small) and (t in ("rodata", "data") or
+                                         (n == unit and t in (".rodata", ".sdata"))):
+            spans.append((load + o, load + nxt[0]))
+    return load + here[i][0], load + here[i + 1][0], spans
+
+
+DEF_NAME = re.compile(r"(\w+)(?:\s*\[[^\]]*\])*(?: __attribute__\(\(section\(\"\.data\"\)\)\))? = ")
+
+
+def release_objects(prog, unit, region, section):
+    """([(name, text)], externs, problems) for one release's piece of the
+    unit, from that release's image, ELF and view of the declarations."""
+    import regions as regs
+    start, end, spans = unit_piece(prog, region, unit, section)
+    path = os.path.join(SRC[prog], unit + ".c")
+    text = read_text(os.path.join(REPO, path), encoding="latin-1").split("\n")
+    variables, typedefs, functions = clang_unit(path, head=insertion_line(text), region=region)
+    if region != "usa":
+        # An array this release sees unsized has the size USA's definition gives.
+        for n, v in clang_unit(path, head=insertion_line(text))[0].items():
+            if n in variables and variables[n][0].endswith("[]") and not v[0].endswith("[]"):
+                variables[n] = v
+    types = unit_types(path, variables, typedefs)
+    by_addr, by_name = elf_symbols(prog, region)
+    b = regs.Build(region, prog)
+    w = Writer(types, [(region, Image(b.load, b.image), lambda a: a)], by_addr, by_name,
+               variables, functions, (b.load, b.end))
+    w.later = clang_unit(path, region=region)[2]
+    w.literal_spans = spans
+    _, hdecls = header_decls(os.path.join(REPO, VARIABLES[prog]))
+    small = 0
+    if section == ".data":
+        import batch
+        if f"{prog}/{unit}" in batch.gp_units():
+            small = 8
+    lines, _, problems, _ = lay_out(w, types, hdecls, unit, start, end, {}, small)
+    objects, externs, tag = [], [], None
+    for line in lines:
+        if line == SECTION_TAG:
+            tag = line
+            continue
+        m = DEF_NAME.search(line.split("\n", 1)[0])
+        if m is None:
+            externs.append(line)
+            continue
+        objects.append((m.group(1), (tag + "\n" if tag else "") + line))
+        tag = None
+    problems = [p for p in problems if "declared in" not in p]
+    return objects, externs, [f"{region}: {p}" for p in problems]
+
+
+def region_condition(group):
+    """The preprocessor condition that is true in exactly the releases of group."""
+    g = set(group)
+    parts = []
+    for macro, members in (("REGION_EUROPE", {"eur", "fra", "ger"}), ("REGION_JAPAN", {"jpn", "jpn1"}),
+                           ("REGION_FRA_GER", {"fra", "ger"})):
+        if members <= g:
+            parts.append(f"defined({macro})")
+            g -= members
+    parts += [f"defined(REGION_{r.upper()})" for r in REGIONS if r in g]
+    return " || ".join(parts)
+
+
+def _one_item(line):
+    """The single initialiser a line holds (`    x,`), or None."""
+    m = re.match(r"^\s+(.*),$", line)
+    if not m or "," in re.sub(r'"(?:[^"\\]|\\.)*"', "S", m.group(1)):
+        return None
+    return m.group(1)
+
+
+def merge_object(name, texts, everywhere):
+    """[(condition or None or "else", text)] for one object from {region: text}: one definition where the
+    releases agree, a region macro on each element that differs when one
+    fits, else one definition per group of releases under #if. everywhere:
+    the releases compared; an object some lack is under #if as a whole."""
+    have = [r for r in everywhere if r in texts]
+    groups = collections.OrderedDict()
+    for r in have:
+        groups.setdefault(texts[r], []).append(r)
+    body = None
+    if len(groups) == 1:
+        body = [texts[have[0]]]
+    elif len(have) == len(everywhere) and len({t.count("\n") for t in groups}) == 1:
+        rows = [texts[r].split("\n") for r in have]
+        out = []
+        for row in zip(*rows):
+            if len(set(row)) == 1:
+                out.append(row[0])
+                continue
+            items = [_one_item(x) for x in row]
+            choice, problem = (None, True) if None in items else \
+                region_choice(list(zip(have, items)), lambda x: x)
+            if problem:
+                out = None
+                break
+            out.append(re.match(r"^\s*", row[0]).group(0) + choice + ",")
+        if out is not None:
+            body = ["\n".join(out)]
+    if body is not None:
+        return [(None if len(have) == len(everywhere) else region_condition(have), body[0])]
+    order = sorted(groups.items(), key=lambda kv: "usa" in kv[1])   # USA's group is the #else
+    out = []
+    for i, (text, rs) in enumerate(order):
+        last = i == len(order) - 1 and len(have) == len(everywhere)
+        out.append(("else" if last else region_condition(rs), text))
+    return out
+
+
+def conditional_lines(merged):
+    """C lines from [[(condition, text)]], one list per object in link
+    order: consecutive objects with the same conditions share one #if."""
+    out, i = [], 0
+    while i < len(merged):
+        conds = [c for c, _ in merged[i]]
+        j = i
+        while j < len(merged) and [c for c, _ in merged[j]] == conds:
+            j += 1
+        if conds == [None]:
+            out += [m[0][1] for m in merged[i:j]]
+        else:
+            for k, c in enumerate(conds):
+                out.append("#else" if c == "else" else ("#if " if k == 0 else "#elif ") + c)
+                out += [m[k][1] for m in merged[i:j]]
+            out.append("#endif")
+        i = j
+    return out
+
+
+def merge_releases(per_region):
+    """One block of C from {region: [(name, text)]}: the objects in link
+    order (which must agree between the releases that have both of a pair),
+    each through merge_object."""
+    order = []
+    for r in per_region:
+        prev = None
+        for name, _ in per_region[r]:
+            if name not in order:
+                order.insert(order.index(prev) + 1 if prev else 0, name)
+            prev = name
+    problems = []
+    for r in per_region:
+        names = [n for n, _ in per_region[r]]
+        if names != [n for n in order if n in names]:
+            problems.append(f"{r}: its objects are in another order than the merged block")
+    merged = []
+    for name in order:
+        texts = {r: dict(per_region[r])[name] for r in per_region if name in dict(per_region[r])}
+        merged.append(merge_object(name, texts, list(per_region)))
+    return conditional_lines(merged), problems
+
+
+REGION_BLOCK = "#ifdef REGION_USA /* REGION(data):"
+
+
+def all_releases(prog, unit, section, write):
+    """--releases: the unit's piece of `section` defined for every release
+    from each one's own image, merged into one block."""
+    per_region, externs, problems = collections.OrderedDict(), [], []
+    for r in REGIONS:
+        if not os.path.exists(os.path.join(REPO, "build", r, f"{prog}.elf")):
+            continue
+        per_region[r], ext, probs = release_objects(prog, unit, r, section)
+        externs += [e for e in ext if e not in externs]
+        problems += probs
+    block, probs = merge_releases(per_region)
+    problems += probs
+    start, end, _ = unit_piece(prog, "usa", unit, section)
+    block = [f"/* {unit}'s {section}, 0x{start:08X}-0x{end:08X} in USA. */"] + externs + block
+    path = os.path.join(REPO, SRC[prog], unit + ".c")
+    lines = read_text(path, encoding="latin-1").split("\n")
+    at = [i for i, l in enumerate(lines) if l.startswith(REGION_BLOCK)]
+    if not write or len(at) != 1:
+        print("\n".join(block))
+        if write:
+            problems.append(f"{len(at)} REGION(data) blocks in the unit: place the block by hand")
+    else:
+        depth, j = 0, at[0]
+        while True:
+            if lines[j].startswith("#if"):
+                depth += 1
+            elif lines[j].startswith("#endif"):
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        lines[at[0]:j + 1] = block
+        write_text(path, "\n".join(lines), encoding="latin-1")
+        print(f"{SRC[prog]}/{unit}.c: the REGION(data) block replaced by {len(block)} lines for "
+              f"{' '.join(per_region)}; now the yaml and regionmap.txt (docs/workflow.md)",
+              file=sys.stderr)
+    for p in problems:
+        print("check: " + p, file=sys.stderr)
+    return 0
+
+
 def move_commons(prog, write):
     """Move each common (`int x;`, no extern) that one unit alone uses from
     the program's variables.h into that unit, as the same line. Nothing in
@@ -1392,6 +1666,11 @@ def main(argv=None):
                     help="the fallback when the releases differ beyond a macro: do not "
                          "compare them, and put the definitions under #ifdef REGION_USA "
                          "(tagged REGION(data)) with externs for the others")
+    ap.add_argument("--releases", action="store_true",
+                    help="UNIT alone: define its piece of the section for every release, "
+                         "each from its own image, as one block (region macros, #if); "
+                         "strings the tables point to become literals. With --write it "
+                         "replaces the unit's REGION(data) block")
     ap.add_argument("args", nargs="*", metavar="UNIT START END")
     args = ap.parse_args(argv)
     prog = args.program
@@ -1400,6 +1679,10 @@ def main(argv=None):
     if args.owners:
         a = [resolve(prog, x) for x in args.args[-2:]] if len(args.args) >= 2 else [None, None]
         return owners(prog, a[0], a[1])
+    if args.releases:
+        if len(args.args) != 1:
+            ap.error("--releases UNIT")
+        return all_releases(prog, args.args[0], args.section, args.write)
     if len(args.args) != 3:
         ap.error("UNIT START END")
     unit = args.args[0]

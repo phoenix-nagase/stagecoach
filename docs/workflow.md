@@ -355,8 +355,9 @@ only ever read with `lui`) shows no owner; it goes to the unit whose
 `.sdata` it follows.
 
 A table's strings cannot be literals where the table is C for USA only
-(`REGION(data)`): the other releases' assembly data names them. Their
-range stays raw, and a unit's piece can only take the function literals
+(`REGION(data)`): the other releases' assembly data names them. Until the
+unit is done for every release ("One source for data the releases do not
+share") their range stays raw, and a unit's piece can only take the function literals
 before or after them (dat00's `title_screens`, `62720`, `menu_select`).
 The jump-table alignment above also bounds such a piece: a slice that
 cannot start at an offset 8-aligned from its tables is not one object
@@ -852,12 +853,85 @@ takes a release's own names before the mapping. dat01 had no such
 value: its two builds differ only in addresses.
 
 Where a whole range differs too much for that (translated text tables,
-records of another size), use the fallback: `--usa-only` puts the
-definitions under `#ifdef REGION_USA /* REGION(data): ... */` with externs
-in the `#else`, and each other release gets `raw <program> <USA offset>` in
-`config/<region>/regionmap.txt`, which makes `tools/regionmap.py` keep that
-piece a raw split there. It is per piece, so the whole of a unit's section.
-`tools/tags.py --data` lists these, and they are work left over.
+records of another size, objects only some releases have), the unit's data
+is still one source for every release; the method is the next section.
+`--usa-only` (definitions under `#ifdef REGION_USA /* REGION(data): ... */`,
+externs in the `#else`, `raw <program> <USA offset>` in each other release's
+`config/<region>/regionmap.txt`) is only a first step that gets USA's bytes
+into C: `tools/tags.py --data` lists what is left in that state.
+
+### One source for data the releases do not share
+
+`tools/datac.py -p <program> <unit> --releases` lays the unit's piece out
+once per release, each from that release's own image, ELF and view of the
+declarations (clang with its `REGION_` macro), and merges the six:
+
+- an object that is the same text everywhere is written once;
+- an element that differs gets the region macro that fits, on its own line
+  (`USA_FRA_GER_JPN(u, f, g, j)` for a text in the four languages, the
+  others as above);
+- an object whose shape differs (another size, no macro fits) is written
+  once per group of releases under `#if`/`#elif`/`#else`, and an object
+  only some releases have is under `#if`; neighbours with the same
+  conditions share one `#if`, so a release's captions read as one table per
+  language;
+- a pointer to a string in the read-only or small data is written as the
+  literal (`"..."`, `(int)"..."` in an `int` table), bytes outside ASCII as
+  octal escapes: names do not map where the text is translated, and the
+  literal is what places the string in the unit's `.rodata`/`.sdata`. A
+  target in another unit's C piece stays a name.
+
+The piece of each release is the one at USA's position in its yaml, so the
+`raw` line must still be there when the tool runs. `--write` replaces the
+unit's `REGION(data)` block with the merged one. Then, by hand:
+
+1. **Read the block against what the code reads.** Objects under a
+   `D_<address>` name that differs between two releases are one object:
+   give it one name in each release's own-symbols section (or let
+   `names-from` do it) and run again. Words with "no symbol: nothing refers
+   to these bytes" between named pointers, several one-word `FAKE(section)`
+   objects in a row, or tables indexed with the same variable mean one
+   array (`char *captions[3][2]`, an eleven-pointer caption table): declare
+   it as that in `variables.h`, write the uses as elements, run again. The
+   literals prove it, see 3.
+2. **An object a later unit alone reads is that unit's.** France, Germany
+   and Japan have menu captions after 6991C's data that only menu_select
+   reads: a `subsegment <program> <USA offset> <offset here>` line starts
+   menu_select's piece at them in those releases.
+3. **Where the literals land.** cc1 writes an initialiser's literals when
+   it writes the object, last element first, object by object in source
+   order, and shares equal ones across the file. So the strings of one
+   table are in the read-only data in reverse, a run of strings in reverse
+   across several "objects" is one array, and a table whose strings lie
+   between two functions' literals is defined between those functions:
+   move it there (with an `extern` above for earlier users), as for a
+   version string. Strings of at most 8 bytes with their NUL go to
+   `.sdata` in a `-G8` unit by the same order. An `""` or a short word
+   that a table shares with a function of another unit says the two units
+   are one object: record it in the yaml (see below), and until the units
+   are joined define the table in the unit that holds the literal.
+4. **The yaml.** In USA, cut the raw `rodata`/`data` pieces that held the
+   table strings into the unit's `.rodata`/`.sdata` (extend the piece it
+   has; the rules of "Strings and other read-only data" apply). Remove the
+   `raw` line from every release's `regionmap.txt`. A release whose strings
+   start elsewhere than the mapping says needs `subsegment` lines; where a
+   unit has read-only data in some releases and none in USA, give USA an
+   empty piece (`[off, .rodata, unit]` before the piece at the same offset)
+   and place it per release with `subsegment <program> <USA offset>
+   <offset here> <unit>`: the fifth word limits the line to that unit's
+   piece, since two USA pieces share the offset (the directive is tested, but
+   no unit has needed it yet).
+5. **A release that still has a function of the unit as assembly** names
+   the strings and the inner addresses its instructions reach: a table
+   element is given to the link by `code_labels.<program>.txt`
+   (`tools/regionmap.py` writes those for names inside C-owned data); a
+   string only the stub reaches stays raw after the unit's literals
+   (`subsegment`), as for `title_save_prompt`.
+6. `tools/allregions.sh`, six times "rebuilds byte-identical"; the tag is
+   gone with the block, `tools/tags.py --data` no longer lists the unit.
+
+6991C was done this way first: its three objects turned out equal in all
+six releases once the captions after them went to menu_select.
 
 ### What `tools/regionmap.py` does with data, and its traps
 
