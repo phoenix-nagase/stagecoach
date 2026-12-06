@@ -111,6 +111,33 @@ class AsmWordsTest(unittest.TestCase):
                 regionmap._ASM_WORDS.update(cache)
 
 
+class AsmWordsOtherReleaseTest(unittest.TestCase):
+    def test_another_release_stub_does_not_count(self):
+        """Europe's split holds a title_save_prompt.s too, but only the
+        Japanese releases build it as assembly: its names are not Europe's."""
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "config", "eur"))
+            os.makedirs(os.path.join(d, "asm", "eur", "dat00", "nonmatchings", "u"))
+            os.makedirs(os.path.join(d, "src"))
+            with open(os.path.join(d, "src", "u.c"), "w") as f:
+                f.write('INCLUDE_REGION_ASM("asm/jpn1/dat00/nonmatchings/u", f);\n'
+                        'INCLUDE_ASM("asm/usa/dat00/nonmatchings/u", g);\n')
+            for fn, word in (("f", "str_jp"), ("g", "str_all")):
+                with open(os.path.join(d, "asm", "eur", "dat00", "nonmatchings", "u", fn + ".s"), "w") as f:
+                    f.write("lui $a0, %%hi(%s)\n" % word)
+            repo, cache = regionmap.REPO, dict(regionmap._ASM_WORDS)
+            regionmap.REPO = d
+            regionmap._ASM_WORDS.clear()
+            try:
+                words = regionmap.asm_words("eur", "dat00")
+            finally:
+                regionmap.REPO = repo
+                regionmap._ASM_WORDS.clear()
+                regionmap._ASM_WORDS.update(cache)
+        self.assertIn("str_all", words)
+        self.assertNotIn("str_jp", words)
+
+
 class DataAddrTest(unittest.TestCase):
     """A table no instruction reaches, holding code addresses that differ
     between releases, between two reached addresses that disagree: the
