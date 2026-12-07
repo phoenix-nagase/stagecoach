@@ -35,8 +35,10 @@ and y halves of `D_800B97E8[idx]` were read as `sym + idx * 4` and `sym + 2 +
 idx * 4`; cse wrote the second base as `r + 2`, so `r` had two uses and the
 first address left a `(use)` (frame 0x38 for 0x30). Reading y through the
 symbol at +2 under its own name (`D_800B97EA + idx * 4`) gives each base one
-use and no slot; a struct array (`[idx].x`, `.y`) removes the slot too but
-makes one `la` base where retail has two `lui at` loads. The slot that stayed
+use and no slot. A struct array (`DVECTOR[]`, `[idx].x` and `.y`) was once
+thought to make one `la` base where retail has two `lui at` loads; it does
+match (Bellissima's `keycfg_btn_screen` is a `DVECTOR[22]`). The slot that
+stayed
 was the pointer table's (`menu_tile_prims[disp_buf]`), whose symbol register is
 used again in the loop.
 
