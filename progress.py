@@ -35,7 +35,8 @@ form) come the other measures of the work, each per program:
 - releases: each other release: not started, configured, built or verifying,
   with the number of pieces that differ from the reference release (the
   project file's `pieces`) and, once
-  configured, the functions still included as its own assembly.
+  configured, the functions still included as its own assembly (not
+  counting hand-written assembly, marked `HASM`).
 """
 import argparse
 import glob
@@ -193,7 +194,8 @@ def region_macros(rel):
 def region_asm_left(rel):
     """Functions of release rel still included as its own assembly
     (INCLUDE_REGION_ASM, docs/regions.md): the lines that the release's
-    #if/#ifdef on REGION_ macros keep. A condition on anything else is taken
+    #if/#ifdef on REGION_ macros keep, except hand-written assembly (a `HASM`
+    comment, docs/tags.md), which is never to convert. A condition on anything else is taken
     to be true."""
     macros = region_macros(rel)
 
@@ -233,7 +235,7 @@ def region_asm_left(rel):
                 stack[-1] = (not taken, True)
             elif t.startswith("#endif") and stack:
                 stack.pop()
-            elif active and t.startswith("INCLUDE_REGION_ASM("):
+            elif active and t.startswith("INCLUDE_REGION_ASM(") and "HASM" not in t:
                 n += 1
     return n
 
@@ -248,7 +250,9 @@ def converted(sources):
     for path in glob.glob(os.path.join(REPO, sources)):
         text = open(path).read()
         stubs = set(re.findall(r'INCLUDE_ASM\("[^"]+",\s*(\w+)\)', text))
-        for name in re.findall(r"^[A-Za-z_][\w \*]*?\b(\w+)\s*\([^;{]*\)\s*" + OLD_STYLE + r"\{",
+        # a function returning a pointer to a function is declared
+        # `T (*name(args))` (libcd's CdDataCallback, as the SDK's header has it)
+        for name in re.findall(r"^[A-Za-z_][\w \*]*?(?:\(\s*\*\s*)?\b(\w+)\s*\([^;{]*\)\s*" + OLD_STYLE + r"\{",
                                text, re.M):
             if name not in stubs:
                 names.add(name)
