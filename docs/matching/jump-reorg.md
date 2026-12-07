@@ -74,7 +74,7 @@ tail); through a plain `unsigned char *` both copies went.
 *Earlier belief:* maspsx refuses to move a volatile store into a `jal` slot.
 The slot is filled by the compiler's reorg, which does the refusing.
 
-**Examples.** `viewer_load` (dat00/62720), `loadscr_init_prims` (dat00/536B0), `_exeque` (`gpu_env_drawsync_pending`
+**Examples.** `viewer_load` (dat00/62720), `loadscr_init_prims` (dat00/536B0), `_exeque` (`gpu_env.drawsync_pending`
 clear), `tgt_rank_candidate` (dat00/ai_air).
 
 ## <a id="slot-source"></a>A delay-slot instruction names a source position
