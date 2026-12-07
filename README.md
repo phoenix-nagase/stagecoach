@@ -8,7 +8,7 @@ Stagecoach is developed alongside the
 where it is the `tools/` submodule. The method and the compiler reference
 apply to any game built with the same toolchain; what the tools know of one
 game (its programs, addresses, releases and disc) is in the game repository's
-`stagecoach.toml` ([Starting a new game](#starting-a-new-game)).
+`stagecoach.toml` ([the project file](docs/project-file.md)).
 
 The tools and documentation were written with Anthropic's Claude models
 under human direction.
@@ -39,60 +39,10 @@ writes itself (the project file, an extract hook, the splat configuration,
 the Makefile, the headers) and what to run first, and ends with a stand-in
 game ([`examples/standin/`](examples/standin/), no commercial game's bytes)
 taken from a disc image to a matching function. Its `project/` is a
-complete one-program project to copy. This section is the reference for the
-project file.
+complete one-program project to copy.
 
-Every tool reads the game through `project.py`, from `stagecoach.toml` at
-the game repository's root (the directory above `tools/`; the environment
-variable `STAGECOACH_PROJECT` names another file). `tools/project.py show`
-prints what the tools read. Addresses are the reference release's; a range is
-`[start, end]`, end exclusive.
-
-| Key | What it holds |
-|---|---|
-| `[game] name` | the game's name, in reports |
-| `[game] reference` | the release the C is written for (default: the first `[[releases]]`) |
-| `[game] shared_headers` | headers under `include/` that every program's units include |
-| `[game] default_program` | the program a tool's `-p` means when not given (default: the boot program) |
-| `[game] include` | the include root (default `include`) |
-| `[disc] volume_id` | the volume id `extract.py` expects, so a wrong disc is refused |
-| `[disc] files` | files copied out of the disc besides `SYSTEM.CNF` and the boot file |
-| `[disc] extract_hook` | the game's hook for programs packed inside its files (below) |
-| `[build] cc1_flags` | cc1's options besides `-quiet` and `-G`, as the Makefile's (default `["-O2"]`) |
-| `[build] maspsx_flags` | maspsx's options besides `-G`, as the Makefile's (`--aspsx-version=...`, `--dont-expand-li`, ...; default none) |
-| `[programs.<name>]` | one per linked program, the boot executable first |
-| `load`, `gp`, `end` | where its image loads, its `$gp`, the end of its address space with bss |
-| `text` | `[start, end]` of its code; what precedes it is read-only data |
-| `sources`, `include` | its C units and its own headers (default `src/` and `include/` for the boot program, `src/<name>/` and `include/<name>/` for the others) |
-| `symbols` | its splat symbol file in `config/<release>/` (default `symbol_addrs.txt`, `symbol_addrs.<name>.txt`); the other splat files share its suffix |
-| `sdata_g` | the `-G` most of its units are built with |
-| `[programs.<name>.decl_headers]` | `prefix = "<header>.h"`: for a program whose shared declarations are split by subsystem, the header a new declaration several units use goes in when no header is named for its prefix; a whole name as key overrides its prefix's (`decls.py`, `home`) |
-| `doc`, `description`, `category` | its document, its row in README.md's Status table (`progress.py --readme`), its category in an objdiff report |
-| `[[releases]]` | one per release, in build order |
-| `tag`, `boot` | its short name (`config/<tag>/`, `disc/<tag>/`) and the boot file `SYSTEM.CNF` names |
-| `date` | the volume's creation date, `YYYYMMDD`, for a release that keeps another's boot file name |
-| `version` | the version name a progress tracker shows (default: the boot file) |
-| `macros`, `pieces` | C macros its build defines besides `REGION_<TAG>` (`datac.py` writes `#if defined(<macro>)` for the releases that share one); the pieces that need a regional variant (`progress.py`) |
-| `[[region_values]]` | `macro`, `groups`: a macro of the game's headers that picks its n-th argument in the releases of `groups[n]`, such as `USA_EUR(u, e)`; `datac.py` writes the first that fits a value the releases differ in |
-
-The conventions the file does not state: a program's image is
-`disc/<release>/<name>.text` and its link `build/<release>/<name>.elf`, its
-splat configuration `config/<release>/<name>.yaml` and linker script
-`<name>.ld`; the boot program's `$gp` in another release is in
-`config/<release>/gp.ld`, the others' in their yaml's `gp_value`.
-
-Hooks are Python files in the game repository that the project file names;
-`project.load().hook(key)` imports one. There is one:
-
-- `extract_hook`: `extract(region_dir)`, called by `extract.py` after it has
-  copied the disc's files into `disc/<release>/`. It writes each program
-  that is packed inside a file as `<name>.text` (the image splat reads) and
-  `<name>.exe`, and returns `{name: {"size": ..., "sha1": ...}}` for the
-  manifest. Ace Combat 2's (`scripts/ace2dat.py` in Bellissima) reads the
-  programs out of `ACE2.DAT`.
-
-The tests read `tests/fixtures/stagecoach.toml`, so they run without a game
-checkout.
+[`docs/project-file.md`](docs/project-file.md) is the reference for the
+project file, `stagecoach.toml`, through which every tool reads the game.
 
 ## Tools
 
@@ -150,6 +100,7 @@ docstring at the top of each file describes it in full.
 | Language models | `llmloop.py` | a model converts functions, with compiler feedback each round |
 |  | `llmname.py` | names and struct fields from a model, by batch |
 |  | `llmcost.py` | prices, keys and an optional spending ledger |
+| Porting | `hostlint.py` | in a native port's 64-bit build, C that reaches into records by the console's offsets, strides or sizes |
 | Publishing | `audit.py` | a repository's tracked files hold no disassembly, game data, keys or private names; run before every push and in CI |
 | Analysis | `analysis/` | PsyQ signatures, BIOS call names, unit boundaries (some written for Ace Combat 2 only: `analysis/README.md`) |
 | Example | `examples/standin/` | a stand-in game, built from its own C into a disc image, for a dry run of [`docs/new-game.md`](docs/new-game.md) |
@@ -166,6 +117,8 @@ docstring at the top of each file describes it in full.
   steer the compiler.
 - [`docs/new-game.md`](docs/new-game.md): starting a new game, step by
   step, and what it writes itself.
+- [`docs/project-file.md`](docs/project-file.md): `stagecoach.toml`, key by
+  key, and the hooks a game provides.
 - [`docs/lessons.md`](docs/lessons.md): what a new PlayStation decompilation
   can start from.
 
