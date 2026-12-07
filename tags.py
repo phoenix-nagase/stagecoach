@@ -29,8 +29,9 @@ func_* names fail, other names are only a WARN)
 with no tag on the same line, the line above (a multi-line comment ending
 there counts; so does an earlier line of a run of volatile, __asm__ or PART_NAME lines), or, for goto, anywhere earlier in the same function.  A
 `while (0)` also counts a tag on the line of its `do {`.  Lines inside a
-#define are skipped.  config/tags_allow.txt lists the rest:
-`path-glob:regex  # reason`, matched against the line's text.
+#define are skipped, and so are the `.include` lines of splat's
+include_asm.h (every split game has them).  config/tags_allow.txt lists the
+rest: `path-glob:regex  # reason`, matched against the line's text.
 
 --lint also fails on a struct name defined in more than one place with
 different bodies (tools/structs.py dups lists every duplicate; only this
@@ -429,9 +430,15 @@ def local_decls(src, first, last):
     return out
 
 
+# Accepted in every game: splat writes include_asm.h, whose __asm__ lines
+# feed the macro files to the assembler.
+DEFAULT_ALLOW = [("*include_asm.h", re.compile(r'^__asm__\(".include'),
+                  "splat's INCLUDE_ASM support")]
+
+
 def load_allow():
     path = os.path.join(REPO, "config", "tags_allow.txt")
-    out = []
+    out = list(DEFAULT_ALLOW)
     if os.path.exists(path):
         for l in open(path):
             l = l.rstrip("\n")

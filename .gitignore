@@ -11,3 +11,6 @@
 __pycache__/
 *.pyc
 .DS_Store
+
+# The stand-in game's build (examples/standin/Makefile, OUT=build).
+/examples/standin/build

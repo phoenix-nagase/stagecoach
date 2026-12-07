@@ -1,0 +1,10 @@
+# Generated, or the game's own files (disc/): never committed.
+/disc
+/build
+/asm
+/.venv
+# splat writes these on every split.
+/config/*/main.ld
+/config/*/undefined_funcs_auto.txt
+/config/*/undefined_syms_auto.txt
+__pycache__/

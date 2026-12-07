@@ -128,6 +128,9 @@ def show_built(prog, func, size_only):
 
 def main():
     a = sys.argv[1:]
+    if "-h" in a or "--help" in a:
+        print(__doc__.strip())
+        return
     size_only = "--size" in a
     a = [x for x in a if x != "--size"]
     prog = None

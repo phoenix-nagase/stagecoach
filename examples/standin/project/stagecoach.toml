@@ -1,0 +1,23 @@
+# The stand-in game (tools/examples/standin/), as docs/new-game.md writes it.
+# tools/README.md ("Starting a new game") describes each key.
+
+[game]
+name = "Stand-in"
+
+[disc]
+volume_id = "STANDIN"         # tools/psxdisc.py <image> prints it
+files = []
+
+# maspsx's options besides -G, as the Makefile's MASPSXFLAGS.
+[build]
+maspsx_flags = ["--aspsx-version=2.34"]
+
+[programs.main]
+load = 0x80010000             # the PS-X EXE header's text address
+gp = 0                        # crt0 loads no $gp
+end = 0x8001039C              # the end crt0 clears to
+text = [0x80010034, 0x80010350]   # crt0 to the first data
+
+[[releases]]
+tag = "usa"
+boot = "SLUS_999.99"          # the boot file SYSTEM.CNF names

@@ -13,8 +13,9 @@ marker disagrees with its row: a stub is marked exactly when its row says
 reads, since the parked list is not public). A row for a function that is
 in C but still has a draft in drafts/ is not stale, nor is a row for a
 function that only another release keeps as assembly (an
-INCLUDE_REGION_ASM line); those lines need no row. tools/tags.py --stubs runs
-the same check. See docs/tags.md.
+INCLUDE_REGION_ASM line); those lines need no row. Without a parked list
+(a new game) there is nothing to check, and the status is 0. tools/tags.py
+--stubs runs the same check. See docs/tags.md.
 """
 import argparse
 import glob
@@ -127,7 +128,12 @@ def report(res, show_list=False, programs=PROGRAMS, out=sys.stdout):
 
 
 def run(program=None, show_list=False, root=REPO, out=sys.stdout):
-    with open(os.path.join(root, "drafts", "parked.txt")) as f:
+    path = os.path.join(root, "drafts", "parked.txt")
+    if not os.path.exists(path):
+        # A new game parks nothing yet: there is nothing to check against.
+        out.write("no drafts/parked.txt: no parked functions to check the stubs against\n")
+        return 0
+    with open(path) as f:
         rows = find_rows(f.read())
     res = classify(find_stubs(root), rows, draft_names(root), find_stubs(root, marked=True),
                    find_stubs(root, region=True))

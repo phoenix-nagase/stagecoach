@@ -1,0 +1,55 @@
+# The stand-in game's boot program, split by splat. The target is the image
+# without its 2 KB PS-X EXE header (tools/extract.py writes it); the build
+# writes the header again (tools/mkexe.py).
+name: standin_usa_main
+sha1: 3345391e9ba69c88b25114150c5d873a55015e9a
+
+options:
+  platform: psx
+  basename: main
+  base_path: ../..
+  target_path: disc/usa/main.text
+  asm_path: asm/usa/main
+  src_path: src
+  build_path: build/usa
+  ld_script_path: config/usa/main.ld
+  elf_path: build/usa/main.elf
+
+  compiler: GCC
+  symbol_addrs_path: config/usa/symbol_addrs.txt
+  undefined_funcs_auto_path: config/usa/undefined_funcs_auto.txt
+  undefined_syms_auto_path: config/usa/undefined_syms_auto.txt
+
+  find_file_boundaries: true
+  disasm_unknown: true
+  do_c_func_detection: true
+  asm_inc_header: ""
+  subalign: 4
+  # The cleared data is not in the image: the link places it, and the build
+  # pads the image to a whole sector (tools/padimage.py).
+  ld_bss_is_noload: true
+  # Read-only data precedes code, as Sony's linker laid it out.
+  section_order: [".rodata", ".text", ".data", ".sbss", ".bss"]
+  ld_align_section_vram_end: false
+
+segments:
+  - name: main
+    type: code
+    start: 0x0
+    vram: 0x80010000
+    # From the end of the image to the end crt0 clears to.
+    bss_size: 0x8
+    subsegments:
+      # A C unit's read-only data is `.rodata`: splat attaches each string
+      # and jump table to the function that uses it.
+      - [0x0, .rodata, game]
+      # crt0 stays assembly, as a real one is hand-written.
+      - [0x34, asm, crt0]
+      # The first split writes src/game.c, a stub per function.
+      - [0x98, c, game]
+      # Writable and cleared data, raw and unnamed until tools/datac.py
+      # moves a unit's into its C (`[0x350, .data, game]`): the Makefile
+      # leaves a piece named after a C unit out of the link.
+      - [0x350, data]
+      - { start: 0x394, type: bss, vram: 0x80010394 }
+  - [0x800]
