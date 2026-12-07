@@ -150,6 +150,7 @@ docstring at the top of each file describes it in full.
 | Language models | `llmloop.py` | a model converts functions, with compiler feedback each round |
 |  | `llmname.py` | names and struct fields from a model, by batch |
 |  | `llmcost.py` | prices, keys and an optional spending ledger |
+| Porting | `hostlint.py` | in a native port's 64-bit build, C that reaches into records by the console's offsets, strides or sizes |
 | Publishing | `audit.py` | a repository's tracked files hold no disassembly, game data, keys or private names; run before every push and in CI |
 | Analysis | `analysis/` | PsyQ signatures, BIOS call names, unit boundaries (some written for Ace Combat 2 only: `analysis/README.md`) |
 | Example | `examples/standin/` | a stand-in game, built from its own C into a disc image, for a dry run of [`docs/new-game.md`](docs/new-game.md) |
