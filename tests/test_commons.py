@@ -19,6 +19,38 @@ class DeclaredSizes(unittest.TestCase):
         self.assertEqual(commons.declared_sizes([text]), {"a": 4, "b": 4, "c": 12, "g": 16})
 
 
+class Declared(unittest.TestCase):
+    def test_units_commons_and_pointers(self):
+        text = ("int *filetab_count;\n"
+                "u32 *volatile boot_tim_pack0;\n"
+                "extern struct EXEC *sys_exec;\n"
+                "extern short st_sector_no;\n"
+                "extern POLY_F3 *polys[2];\n"
+                "void (*hook)(int);\n"
+                "static int unit_pad;\n"
+                "void f(void) {\n    int local;\n}\n"
+                "/* int commented; */\n")
+        self.assertEqual(commons.declared([text]), {
+            "filetab_count": (4, True), "boot_tim_pack0": (4, True),
+            "sys_exec": (4, True), "st_sector_no": (2, False),
+            "polys": (8, True), "hook": (4, True)})
+
+    def test_the_first_declaration_with_a_size_wins(self):
+        self.assertEqual(commons.declared(["extern char a[];\n", "extern char a[4];\n",
+                                           "extern char a[8];\n"]), {"a": (4, False)})
+
+    def test_parts(self):
+        text = ("PART_NAME(short, D_1F800080, SCRATCHPAD(0x80));\n"
+                "PART_NAME(int, cam_obj_pos_y, &cam_obj.m.pos.vy);\n"
+                "PART_NAME(int, rec_log_values_13, rec_log_values + 13);\n"
+                "PART_ASM_NAME(int, cam_obj_w, \"cam_obj\", &cam_obj);\n"
+                "PART_ASM_NAME(char, D_800B97EA, \"keycfg_btn_screen+2\", keycfg_btn_screen + 2);\n"
+                "    PART_ASM_NAME_N(int, bd20c, 1, \"cam_view_at_y\", &cam_view.at.vy);\n")
+        self.assertEqual(commons.parts([text]), {
+            "D_1F800080": "SCRATCHPAD", "cam_obj_pos_y": "cam_obj",
+            "rec_log_values_13": "rec_log_values", "cam_view_at_y": "cam_view"})
+
+
 class Alignment(unittest.TestCase):
     def test_size_to_a_power_of_two_at_most_8(self):
         self.assertEqual([commons.align_of(n) for n in (1, 2, 3, 4, 5, 8, 12, 0x800)],
@@ -30,6 +62,11 @@ class Alignment(unittest.TestCase):
         self.assertEqual(commons.definition("a", 4, "BSS"), "int a BSS;")
         self.assertEqual(commons.definition("a", 3, "BSS"), "char a[3] BSS;")
         self.assertEqual(commons.definition("a", 0x18, "BSS"), "char a[0x18] BSS ALIGN8;")
+
+    def test_a_pointer_is_void_star(self):
+        self.assertEqual(commons.definition("p", 4, "SBSS", True), "void *p SBSS;")
+        self.assertEqual(commons.definition("p", 0xC, "BSS", True), "void *p[3] BSS ALIGN8;")
+        self.assertEqual(commons.definition("p", 6, "BSS", True), "char p[6] BSS ALIGN8;")
 
 
 class Commons(unittest.TestCase):
@@ -55,6 +92,21 @@ class Commons(unittest.TestCase):
         self.assertEqual(sorted(inner, key=lambda x: x[1]),
                          [("t", 0x102), ("busy", 0x103), ("w", 0x104)])
         self.assertEqual(commons.layout_errors(0x100, 0x200, defs), [])
+
+    def test_parts_are_aliases_not_objects(self):
+        # cam_obj has no declared size: without the part, it would end at
+        # cam_obj_pos_y; the part is no boundary
+        names = [(0x100, "cam_obj"), (0x104, "cam_obj_pos_y"), (0x140, "next")]
+        reached = {"cam_obj", "cam_obj_pos_y", "next"}
+        defs, inner = commons.commons(names, 0x100, 0x144, {"next": 4}, reached,
+                                      {"cam_obj_pos_y": "cam_obj"})
+        self.assertEqual([d[:3] for d in defs], [("cam_obj", 0x100, 0x40), ("next", 0x140, 4)])
+        self.assertEqual(inner, [("cam_obj_pos_y", 0x104)])
+
+    def test_a_hole_name_is_not_laid_out_around(self):
+        by_addr = {0x100: ["a"], 0x104: ["D_00000104"], 0x108: ["D_00000108"]}
+        self.assertEqual(commons.layout_names(by_addr, {"a", "D_00000108"}),
+                         [(0x100, "a"), (0x108, "D_00000108")])
 
     def test_layout(self):
         defs = [("a", 0x100, 4, ""), ("b", 0x108, 8, ""), ("c", 0x110, 1, ""), ("d", 0x114, 4, "")]

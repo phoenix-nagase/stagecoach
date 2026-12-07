@@ -447,11 +447,53 @@ pin it.
 
 ## Rebuild after a fast edit
 
-Make compares timestamps at one-second granularity, so an edit and a rebuild
-landing in the same second can leave a stale object in place and report a
-mismatch that is not real. When reverting a negative test, the pause has to come
-between the last build and the revert, not after the revert. If a result looks wrong immediately after an edit,
-confirm with `make clean && make` before believing it.
+Make 3.81 (macOS's) compares timestamps at one-second granularity, so an
+edit and a rebuild landing in the same second can leave a stale object in
+place, or an image linked in the second an object was rebuilt can be kept;
+the check that follows then passes or fails on a stale image (three lanes
+were fooled so). `tools/stale.py [region ...]` removes the linked files of
+a release's build and every object not a whole second newer than its
+source (or, for C, than any header); `tools/allregions.sh` runs it before
+each release's make, and a game's Makefile can run it when it parses a
+goal that verifies and the run is not a dry one (Bellissima's does, so
+`make` always relinks, a few seconds; `make -n` changes nothing, as its
+Makefile skips it when `$(findstring n,$(firstword -$(MAKEFLAGS)))`). When reverting a
+negative test by hand, the pause has to come between the last build and
+the revert, not after the revert. If a result looks wrong immediately
+after an edit, confirm with `make clean && make` before believing it.
+
+## C a port can compile
+
+The matching C is written for one compiler and one machine, but a native
+port can compile the same files with a host compiler against a
+reimplemented SDK, if the C keeps to a few forms. Each is a macro with a
+matching-build meaning and a host meaning; the game's header defines them
+under `PSX_BUILD` (set when `__GNUC__` is 2, as the Makefile defines it),
+and none changes the retail image. Bellissima's
+[port.md](https://github.com/phoenix-nagase/bellissima/blob/main/docs/port.md)
+is the example; its forms:
+
+- `SCRATCHPAD(off)` and `FIXED_RAM(addr)`: the scratchpad and the few fixed
+  main-memory addresses, never reached by number. A host defines them as
+  buffers. An access through them is not a raw offset
+  (`tools/progress.py` does not count it).
+- `PART_NAME(type, name, target)`, `PART_ASM_NAME(type, name, "sym",
+  target)`, `PART_ASM_NAME_N`: a second name for part of an object, where
+  the code only matches when the compiler cannot tell the two are one
+  (an `extern type name[]`, or with an assembler name, in the matching
+  build; a constant pointer to `target` for a host). Each has an `ALIAS`
+  tag ([tags.md](tags.md)); `tools/decls.py` counts it as a declaration,
+  `tools/commons.py` defines its symbol with `ALIAS_AT` on the object its
+  target names.
+- `HARD_REG("$2")`: a local pinned to a register (`__asm__` in the matching
+  build, which `tools/tags.py --lint` treats it as).
+- `RETURN_UNSET`: a bare `return` in an `int` function (0 for a host).
+- `setTagLen(p, n)`: a packet's length and cleared link in one store.
+- `intptr_t` for an address computed with integer arithmetic; a pointer is
+  never kept in an `int`. A common that holds a pointer is `void *` in
+  `commons.c` (`tools/commons.py` writes it so), and an SDK function is
+  declared once, in the SDK headers, with the SDK's prototype
+  (`tools/funcsig.py --header` leaves those out of `functions.h`).
 
 ## When a draft comes out short
 
@@ -1192,11 +1234,13 @@ elsewhere it is initialised, in `.sdata`).
    `tools/commons.py -p <program> .sbss START END .bss START END`, run on a
    build that still has the commons as labels, writes the definitions: a
    type that gives each its alignment (`char`, `short`, `int`, else a char
-   array, `ALIGN8` past 4 bytes), the size from the objects' common
-   declarations, else from the headers' `extern`s, else to the next name
-   (marked), a common "named by no code" for each unexplained hole, and
-   `ALIAS_AT(name, object, offset)` for a name the units reach inside
-   another; it checks the layout. A name with a size its address cannot
+   array, `ALIGN8` past 4 bytes; `void *`, or an array of them, for what
+   the C declares as a pointer, so that a port's wider pointers fit), the
+   size from the objects' common declarations, else from the `extern`s of
+   the headers and units, else to the next name (marked), a common "named
+   by no code" for each unexplained hole, and `ALIAS_AT(name, object,
+   offset)` for a name the units reach inside another (one declared with
+   `PART_NAME` on the object its target names); it checks the layout. A name with a size its address cannot
    start (a 12-byte object four bytes past a multiple of 8, a byte at an
    odd address) is a reach into the object before it. The other releases
    share the file: run it with `-r <release>` on each release's build from
@@ -1617,11 +1661,14 @@ output is. Three generated headers feed it, through `tools/ctx.c`:
   Symbols the code dereferences are left out, because a width says nothing
   about a pointer's target.
 - `include/functions.h` — a signature for every function, from
-  `tools/funcsig.py`: the argument registers a function reads before writing,
-  those its call sites set, and whether it leaves a value in the result
-  register. **Included only by the context**, never by the sources, so a
-  recovered signature that is wrong misleads a draft rather than breaking the
-  build.
+  `tools/funcsig.py --header`: a converted function's from its C definition;
+  the SDK's left to `include/psyq/` (the header includes those); one still in
+  assembly with the prototype the sources declare, or else recovered from
+  the argument registers it reads before writing, those its call sites set,
+  and whether it leaves a value in the result register. **Included only by
+  the context**, never by the sources, so a recovered signature that is
+  wrong misleads a draft rather than breaking the build. Regenerate it
+  after converting functions (it reads the linked ELF: run make first).
 - `include/structs.h` — recovered structures the programs share, and
   `include/psyq/*.h` the SDK's (see "Recovering a struct" for which goes
   where). Types used in signatures have to live in a header, or the context

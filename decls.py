@@ -93,11 +93,34 @@ def statements(text):
     return out
 
 
+# PART_NAME(type, name, target), PART_ASM_NAME(type, name, "sym", target),
+# PART_ASM_NAME_N(type, name, n, "sym", target): a name for part of another
+# object (docs/workflow.md, "C a port can compile"), an `extern` declaration
+# in the matching build
+PART = re.compile(r"^PART_(?:NAME\(\s*[^,]+,\s*(\w+),|ASM_NAME\(\s*[^,]+,\s*(\w+),"
+                  r"\s*\"(\w*)|ASM_NAME_N\(\s*[^,]+,\s*(\w+),\s*[^,]+,\s*\"(\w*))")
+
+
+def part(statement):
+    """(name, symbol) of a PART_NAME declaration: the symbol the link places
+    is the name, or PART_ASM_NAME's assembler name (up to a `+`); None for
+    another statement."""
+    m = PART.match(statement)
+    if not m:
+        return None
+    name, asm_name, sym, asm_name_n, sym_n = m.groups()
+    return (name, name) if name else (asm_name or asm_name_n, sym or sym_n)
+
+
 def declarations(path):
     """[(name, 'extern' | 'common', statement)] for the top-level declarations."""
     out = []
     for s in statements(open(path).read()):
         if s.startswith("typedef") or NO_DECLARATOR.search(s):
+            continue
+        p = part(s)
+        if p:
+            out.append((p[0], "extern", s))
             continue
         m = DECL.search(s)
         if m:
@@ -110,8 +133,8 @@ def uses(text):
     declare or define it: function bodies (and their signatures), the
     initialisers of top-level definitions, and preprocessor lines (a macro
     may reach it). The declarators of top-level statements, `extern` lines
-    and a macro call that defines a name (`ALIAS_AT(name, base, 4);`) are
-    left out, so a file that only defines an object (a commons.c) does not
+    a macro call that defines a name (`ALIAS_AT(name, base, 4);`) and the
+    name a `PART_NAME` declares (its target is a use) are left out, so a file that only defines an object (a commons.c) does not
     count as one of its users. Each branch of an `#if` starts at the brace
     depth the `#if` had (a function's two signatures under `#if`/`#else`)."""
     out, cur, depth, body, stack = [], [], 0, False, []
@@ -142,6 +165,11 @@ def uses(text):
                 st = "".join(cur)
                 if body:
                     out.append(st)
+                elif part(st.strip()):
+                    # the target is a use (the port's initialiser), the
+                    # declared name is not
+                    n = 4 if "PART_ASM_NAME_N" in st else 3 if "PART_ASM" in st else 2
+                    out.append(st.split(",", n)[-1])
                 else:
                     eq = re.search(r"(?<![=!<>])=(?!=)", st)
                     if eq:
@@ -157,10 +185,11 @@ def classify(prog):
     texts = {os.path.relpath(f, REPO): uses(COMMENT.sub(" ", open(f).read()))
              for f in sorted(glob.glob(os.path.join(REPO, src, "*.c")))}
     out = collections.defaultdict(list)
-    for name, kind, _ in declarations(os.path.join(REPO, header)):
+    for name, kind, st in declarations(os.path.join(REPO, header)):
         pat = re.compile(r"\b%s\b" % re.escape(name))
         users = [f for f, t in texts.items() if pat.search(t)]
-        cls = ("unused" if not users else "absolute" if name not in defined else
+        symbol = (part(st) or (name, name))[1]
+        cls = ("unused" if not users else "absolute" if symbol not in defined else
                "one unit" if len(users) == 1 else "several")
         out[(kind, cls)].append((name, users))
     return out

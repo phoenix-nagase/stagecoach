@@ -19,6 +19,11 @@ class Measures(unittest.TestCase):
         typed = "((Win *)p)[14].w = 1; ((MenuLine *)recs)[8] .step = 1; t = ((SVECTOR *)q)[16].vz;"
         self.assertEqual(len(progress.RAW_OFFSET.findall(typed)), 0)
         self.assertEqual(len(progress.RAW_OFFSET.findall("x = ((int *)p)[3]; y = ((short *)q)[2] + 1;")), 2)
+        # the port's fixed addresses are reached by number on purpose
+        port = ("x = *(short *)SCRATCHPAD(0x80); y = *(int *)(SCRATCHPAD(0x3D8) + 4);"
+                " z = ((short *)SCRATCHPAD(0x80))[3]; w = *(int *)(FIXED_RAM(0x80016804) + 8);"
+                " PART_NAME(int, rec_13, rec_values + 13);")
+        self.assertEqual(len(progress.RAW_OFFSET.findall(port)), 0)
 
     def test_names(self):
         self.assertTrue(progress.DATA_ADDRESS_NAME.match("D_800B9498"))

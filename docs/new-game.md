@@ -91,7 +91,9 @@ These are the game's own files; copy Bellissima's and change them.
   program, `variables.h` and `functions.h` (the boot program's at the
   include root, the others' under `include/<program>/`).
 - `Makefile`: Bellissima's rules for cpp, cc1, maspsx, gas, the link per
-  program, `mkexe.py` for the PS-X EXE headers, and `verify.py`. The tools
+  program, `mkexe.py` for the PS-X EXE headers, and `verify.py` (with
+  `stale.py` run when a verifying goal is parsed, not in a dry run: [workflow.md](workflow.md),
+  "Rebuild after a fast edit"). The tools
   read these lines from it, so keep their form:
   - `CC1FLAGS` and `MASPSXFLAGS`: the same as `[build]` in the project file;
   - a unit built with another `-G`: `$(BUILD)/src/<unit>.c.o: SDATA_G := 8`,

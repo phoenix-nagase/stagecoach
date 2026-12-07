@@ -24,10 +24,10 @@ can start from the list, and --lint keeps new ones from going untagged.
 
 A lint hit is a line that looks like a steering form (a local array named
 pad/unused/gap/dummy, a local that is never used again, `while (0)`, goto,
-`__asm__`, a section attribute, a `(volatile T *)` cast (but not one on a constant address, a register's type), `x |= 0;` and its kin, an unprototyped `()` declaration:
+`__asm__` (and HARD_REG and PART_ASM_NAME, which are `__asm__` in the matching build), a PART_NAME declaration, a section attribute, a `(volatile T *)` cast (but not one on a constant address, a register's type), `x |= 0;` and its kin, an unprototyped `()` declaration:
 func_* names fail, other names are only a WARN)
 with no tag on the same line, the line above (a multi-line comment ending
-there counts; so does an earlier line of a run of volatile or __asm__ lines), or, for goto, anywhere earlier in the same function.  A
+there counts; so does an earlier line of a run of volatile, __asm__ or PART_NAME lines), or, for goto, anywhere earlier in the same function.  A
 `while (0)` also counts a tag on the line of its `do {`.  Lines inside a
 #define are skipped.  config/tags_allow.txt lists the rest:
 `path-glob:regex  # reason`, matched against the line's text.
@@ -379,7 +379,7 @@ def list_parked(args):
 
 # ------------------------------------------------------------------ lint
 
-CHAIN = ("volatile", "asm")   # a run of consecutive lines needs one tag
+CHAIN = ("volatile", "asm", "alias")   # a run of consecutive lines needs one tag
 KEYWORDS = {"return", "goto", "break", "continue", "else", "case", "default", "do",
             "typedef", "sizeof", "extern", "switch", "if", "while", "for"}
 DECL_RE = re.compile(r"^\s*((?:\w+\s+)*\w+)\s+([*\s]*\w+(?:\s*\[[^\]]*\])*\s*(?:=[^;]*|,[^;]*)?)\s*;\s*$")
@@ -452,7 +452,7 @@ def lint_source(src, rel, allow):
 
     def add(line, kind, goto=False, also=(), text=None):
         raw = src.raw[line - 1].strip()
-        if (kind in CHAIN and (kind, line - 1) in covered) or src.tagged(line, goto) \
+        if (kind in CHAIN and any((k, line - 1) in covered for k in CHAIN)) or src.tagged(line, goto) \
                 or any(src.tagged(a) for a in also) \
                 or any(fnmatch.fnmatch(rel, g) and p.search(raw) for g, p, _ in allow):
             covered.add((kind, line))
@@ -467,8 +467,12 @@ def lint_source(src, rel, allow):
             add(i, "while0", also=(do,))
         if re.search(r"\bgoto\b", l):
             add(i, "goto", goto=True)
-        if "__asm__" in l:
+        # HARD_REG and PART_ASM_NAME are __asm__ in the matching build;
+        # PART_NAME is a second name for part of an object (docs/tags.md)
+        if "__asm__" in l or re.search(r"\b(?:HARD_REG|PART_ASM_NAME(?:_N)?)\s*\(", l):
             add(i, "asm")
+        elif re.search(r"\bPART_NAME\s*\(", l):
+            add(i, "alias")
         if SECTION_RE.search(l):
             add(i, "link" if CLEARED_SECTION_RE.search(src.raw[i - 1]) else "section")
         if VOLATILE_RE.search(REGISTER_CAST.sub("", l)):

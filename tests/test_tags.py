@@ -179,6 +179,18 @@ class Lint(unittest.TestCase):
         self.assertEqual(lint(self.BODY % '    __asm__("");'), [(3, "asm")])
         self.assertEqual(lint(self.BODY % '    __asm__(""); /* FAKE(asm): barrier */'), [])
 
+    def test_port_forms_that_hide_asm_or_a_second_name(self):
+        """HARD_REG and PART_ASM_NAME are __asm__ in the matching build;
+        PART_NAME names part of an object (an ALIAS)."""
+        self.assertEqual(lint(self.BODY % '    register int v HARD_REG("$2");'), [(3, "asm")])
+        self.assertEqual(lint(self.BODY % '    /* FAKE(asm): v in $v0 */\n'
+                                          '    register int v HARD_REG("$2");'), [])
+        parts = ("PART_NAME(int, a_y, &a.y);\nPART_NAME(int, a_z, &a.z);\n"
+                 'PART_ASM_NAME(int, a_w, "a", &a);\n')
+        self.assertEqual(lint(parts), [(1, "alias"), (2, "alias"), (3, "asm")])
+        self.assertEqual(lint("/* ALIAS: a's fields apart */\n" + parts), [])
+        self.assertEqual(lint("int SCRATCHPAD_user(void)\n{\n    return *(short *)SCRATCHPAD(0x80);\n}\n"), [])
+
     def test_section_attribute(self):
         attr = 'char s[8] __attribute__((section(".data"))) = { 1 };\n'
         self.assertEqual(lint(attr), [(1, "section")])
