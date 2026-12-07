@@ -149,5 +149,170 @@ class PerHeader(unittest.TestCase):
         self.assertEqual(dict(got["include/p/hud.h"]), {"several": 2, "unused": 1, "absolute": 1})
 
 
+class OncePerProgram(unittest.TestCase):
+    """A name declared in each branch of an #if (or in two headers) is one
+    row: the first."""
+    FILES = dict(PerHeader.FILES, **{
+        "include/p/hud.h": "#ifdef REGION_J\nextern int hud_tab[17];\n#else\n"
+                           "extern int hud_tab[18];\n#endif\nextern int shared_a;\n",
+    })
+    setUp = PerHeader.setUp
+    tearDown = PerHeader.tearDown
+
+    def test_once(self):
+        got = [(h, n) for h, n, _, _, _ in decls.rows("p")]
+        self.assertEqual(got, [("include/p/variables.h", "shared_a"),
+                               ("include/p/variables.h", "lonely"),
+                               ("include/p/hud.h", "hud_tab")])
+
+
+# A made-up game: a boot program whose variables.h declares its globals, and
+# an overlay whose declarations are split by subsystem (variables.h only
+# includes the others).
+TOML = """
+[game]
+name = "Example"
+
+[programs.boot]
+load = 0x80010000
+text = [0x80010800, 0x8001F000]
+
+[programs.ov1]
+load = 0x80100000
+text = [0x80100000, 0x80104000]
+
+[programs.ov1.decl_headers]
+wpn = "obj.h"
+cam_view = "menu.h"
+
+[[releases]]
+tag = "us"
+boot = "SLUS_000.01"
+"""
+
+GAME = {
+    "include/variables.h": "#ifndef VARIABLES_H\n#define VARIABLES_H\nextern int boot_x;\n#endif\n",
+    "include/ov1/structs.h": "",
+    "include/ov1/functions.h": "",
+    "include/ov1/variables.h": ('#ifndef OV1_VARIABLES_H\n#define OV1_VARIABLES_H\n'
+                                '/* every subsystem header */\n#include "ov1/cam.h"\n'
+                                '#include "ov1/menu.h"\n#include "ov1/obj.h"\n'
+                                '#endif /* OV1_VARIABLES_H */\n'),
+    "include/ov1/cam.h": "extern int cam_mode;\n",
+    "include/ov1/menu.h": "extern int menu_item;\n",
+    "include/ov1/obj.h": "extern int obj_count;\n",
+    "src/ov1/menu_main.c": '#include "common.h"\n#include "ov1/menu.h"\nvoid m(void) { D_80100100 = 1; }\n',
+    "src/ov1/menu_draw.c": '#include "common.h"\n#include "ov1/menu.h"\nvoid d(void) { D_80100100 = 2; }\n',
+    "src/ov1/123AB.c": '#include "common.h"\n#include "ov1/obj.h"\n#include "ov1/menu.h"\nvoid e(void) { D_80100104 = 1; }\n',
+    "src/ov1/45CD0.c": '#include "common.h"\n#include "ov1/obj.h"\nvoid f(void) { D_80100104 = 2; }\n',
+    "src/ov1/9ABC0.c": '#include "common.h"\n#include "ov1/cam.h"\nvoid g(void) { D_80100108 = 2; }\n',
+}
+
+
+class Game(unittest.TestCase):
+    """A made-up project, as decls reads it."""
+
+    def setUp(self):
+        import tomllib
+        import project
+        self.dir = tempfile.TemporaryDirectory()
+        root = self.dir.name
+        for rel, text in GAME.items():
+            path = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+        P = project.Project(tomllib.loads(TOML), os.path.join(root, "stagecoach.toml"), root)
+        self.saved = (decls.REPO, decls.HEADERS, decls.P)
+        decls.REPO, decls.P = root, P
+        decls.HEADERS = {p.name: (P.variable_headers(p.name), p.sources) for p in P.programs.values()}
+
+    def tearDown(self):
+        decls.REPO, decls.HEADERS, decls.P = self.saved
+        self.dir.cleanup()
+
+
+class Home(Game):
+    def test_umbrella(self):
+        self.assertTrue(decls.umbrella("include/ov1/variables.h"))
+        self.assertFalse(decls.umbrella("include/ov1/cam.h"))
+        self.assertFalse(decls.umbrella("include/variables.h"))
+        self.assertEqual(decls.targets("ov1"), ["include/ov1/cam.h", "include/ov1/menu.h",
+                                                "include/ov1/obj.h"])
+
+    def test_by_prefix(self):
+        units = ["src/ov1/9ABC0.c", "src/ov1/45CD0.c"]
+        self.assertEqual(decls.home("ov1", "cam_angle", units), "include/ov1/cam.h")
+        # the project file's table, the longest key first
+        self.assertEqual(decls.home("ov1", "wpn_list", units), "include/ov1/obj.h")
+        self.assertEqual(decls.home("ov1", "cam_view", units), "include/ov1/menu.h")
+        self.assertEqual(decls.home("ov1", "cam_view_at", units), "include/ov1/menu.h")
+        self.assertEqual(decls.home("ov1", "cam_viewer", units), "include/ov1/cam.h")
+
+    def test_by_the_users(self):
+        # no prefix: the users' file names (menu_*.c), then their includes
+        self.assertEqual(decls.home("ov1", "D_80100100", decls.users("ov1", "D_80100100")),
+                         "include/ov1/menu.h")
+        self.assertEqual(decls.home("ov1", "D_80100104", decls.users("ov1", "D_80100104")),
+                         "include/ov1/obj.h")
+        # nothing decides
+        self.assertIsNone(decls.home("ov1", "D_80100108", ["src/ov1/9ABC0.c", "src/ov1/45CD0.c"]))
+
+    def test_never_the_umbrella_and_a_single_header(self):
+        self.assertNotEqual(decls.home("ov1", "variables_x", ["src/ov1/45CD0.c"]),
+                            "include/ov1/variables.h")
+        self.assertEqual(decls.home("boot", "D_80010000", ["src/a.c", "src/b.c"]),
+                         "include/variables.h")
+
+    def test_users(self):
+        self.assertEqual(decls.users("ov1", "D_80100100"),
+                         ["src/ov1/menu_draw.c", "src/ov1/menu_main.c"])
+
+
+class UnitText(Game):
+    UNIT = ('#include "common.h"\n#include "ov1/structs.h"\n#include "ov1/cam.h"\n'
+            '#include "ov1/obj.h"\n#include "ov1/functions.h"\n\nvoid f(void) {}\n')
+
+    def test_add_include_in_name_order(self):
+        got = decls.add_include(self.UNIT, "include/ov1/menu.h")
+        self.assertIn('#include "ov1/cam.h"\n#include "ov1/menu.h"\n#include "ov1/obj.h"\n', got)
+        self.assertEqual(decls.add_include(got, "include/ov1/menu.h"), got)
+        bare = '#include "common.h"\n#include "ov1/structs.h"\n#include "ov1/functions.h"\n'
+        self.assertIn('structs.h"\n#include "ov1/menu.h"\n#include "ov1/functions.h"',
+                      decls.add_include(bare, "include/ov1/menu.h"))
+        self.assertEqual(decls.add_include('#include "common.h"\nint x;\n', "include/ov1/menu.h"),
+                         '#include "common.h"\n#include "ov1/menu.h"\nint x;\n')
+
+    def test_unit_declarations(self):
+        got = decls.add_unit_decls(self.UNIT, ["extern int a;"])
+        self.assertIn('functions.h"\n\n' + decls.HEADING + "\nextern int a;\n\nvoid f", got)
+        got = decls.add_unit_decls(got, ["extern int b;"])
+        self.assertIn(decls.HEADING + "\nextern int a;\nextern int b;\n\nvoid f", got)
+
+    def test_drop_unit_decl(self):
+        text = decls.add_unit_decls(self.UNIT, ["/* the b of it */", "extern int b;", "",
+                                                "extern int a; /* trailing */", "int c[4];",
+                                                "extern int keep;"])
+        text += "int g(int b);\nint d = 1;\nstatic int e;\nvoid h(void)\n{\n    extern int k;\n}\n"
+        got, lines = decls.drop_unit_decl(text, "b")
+        self.assertEqual(lines, ["/* the b of it */", "extern int b;"])
+        got, lines = decls.drop_unit_decl(got, "a")
+        self.assertEqual(lines, ["extern int a; /* trailing */"])
+        got, lines = decls.drop_unit_decl(got, "c")
+        self.assertEqual(lines, ["int c[4];"])
+        # a prototype, a definition, a static and a block-scope extern stay
+        for n in ("g", "d", "e", "k"):
+            self.assertEqual(decls.drop_unit_decl(got, n), (got, None))
+        # a blank line inside the block: what is below it is still under the heading
+        self.assertIn(decls.HEADING, got)
+        # the heading goes with the last line under it, though commons follow
+        text = decls.add_unit_decls(self.UNIT, ["extern int only;"])
+        got, _ = decls.drop_unit_decl(text, "only")
+        self.assertEqual(got, self.UNIT)
+        commons = self.UNIT.replace("\nvoid f", "\n/* u's commons */\nint u1;\n\nvoid f")
+        got, _ = decls.drop_unit_decl(decls.add_unit_decls(commons, ["extern int only;"]), "only")
+        self.assertEqual(got, commons)
+
+
 if __name__ == "__main__":
     unittest.main()

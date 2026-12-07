@@ -170,7 +170,7 @@ def asm_symbols(path, func):
 # ---------------------------------------------------------- declarations
 
 def header_path(name, prog):
-    for d in (os.path.join(REPO, "include"),):
+    for d in (os.path.join(REPO, P.include_root),):
         p = os.path.join(d, name)
         if os.path.exists(p):
             return p
@@ -226,15 +226,27 @@ def gather_decls(fn):
     prelude = "".join(f'#include "{i}"\n' for i in includes)
     syms = asm_symbols(fn["asm_path"], fn["func"])
 
-    in_scope, typedefs = [], {}
+    # The program's headers of globals: variables.h and, where declarations
+    # are split by subsystem, a header per subsystem (variables.h then only
+    # includes them). What the unit's includes reach is in scope.
+    globals_ = {os.path.relpath(h, P.include_root): os.path.join(REPO, h)
+                for h in P.variable_headers(fn["prog"])}
+    in_scope, typedefs, seen = [], {}, set()
     for inc in includes:
         p = header_path(inc, fn["prog"])
         if not p:
             continue
         if inc.endswith("structs.h"):
             typedefs.update(typedef_blocks(p))
-        else:
-            in_scope += [l for l in decl_lines(p) if words(l) & syms]
+            continue
+        reach = [(inc, p)]
+        if inc in globals_:
+            reach += [(i, globals_[i]) for i in re.findall(r'^#include "([^"]+)"', open(p).read(), re.M)
+                      if i in globals_ and i != inc]
+        for i, q in reach:
+            if i not in seen:
+                seen.add(i)
+                in_scope += [l for l in decl_lines(q) if words(l) & syms]
     if own is None:
         typedefs.update(typedef_blocks(os.path.join(REPO, P.boot.structs)))
 
@@ -244,6 +256,11 @@ def gather_decls(fn):
     for l in text.splitlines():
         if l.startswith("extern ") and ";" in l and (words(l) & syms) - scope_names:
             suggested.append(l.rstrip())
+    # The program's other headers of globals, which the unit does not include.
+    for i, q in globals_.items():
+        if i not in seen and os.path.exists(q):
+            have = scope_names | set().union(*(words(l) & syms for l in suggested))
+            suggested += [l for l in decl_lines(q) if (words(l) & syms) - have]
     # The boot module's recovered prototypes are for drafting only, not in scope.
     if own is None and "functions.h" not in includes:
         have = scope_names | set().union(*(words(l) & syms for l in suggested)) \

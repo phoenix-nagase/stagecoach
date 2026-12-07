@@ -62,6 +62,7 @@ prints what the tools read. Addresses are the reference release's; a range is
 | `sources`, `include` | its C units and its own headers (default `src/` and `include/` for the boot program, `src/<name>/` and `include/<name>/` for the others) |
 | `symbols` | its splat symbol file in `config/<release>/` (default `symbol_addrs.txt`, `symbol_addrs.<name>.txt`); the other splat files share its suffix |
 | `sdata_g` | the `-G` most of its units are built with |
+| `[programs.<name>.decl_headers]` | `prefix = "<header>.h"`: for a program whose shared declarations are split by subsystem, the header a new declaration several units use goes in when no header is named for its prefix; a whole name as key overrides its prefix's (`decls.py`, `home`) |
 | `doc`, `description`, `category` | its document, its row in README.md's Status table (`progress.py --readme`), its category in an objdiff report |
 | `[[releases]]` | one per release, in build order |
 | `tag`, `boot` | its short name (`config/<tag>/`, `disc/<tag>/`) and the boot file `SYSTEM.CNF` names |
@@ -101,7 +102,7 @@ file describes it in full.
 | Compiler internals | `ccdump.py` (cc1's RTL dumps, read for a difference), `permute.py` (decomp-permuter with the unit's flags), `volsearch.py` |
 | Drafting | `autodraft.py` (m2c drafts that already match), `idioms.py`, `families.py`, `siblings.py`, `twins.py` (shared functions across programs), `funcsig.py` (signatures; `--header` writes the boot module's `functions.h` from the C), `ghidra.py` |
 | Integrating | `integrate.py` (place matches, building after each), `rehome.py`, `batch.py` (what to convert next) |
-| Names and types | `rename.py`, `renameunit.py`, `structs.py` (raw offsets to struct fields, field renames by type), `dataref.py`, `decls.py` (where each declaration belongs; `--headers` per header) |
+| Names and types | `rename.py`, `renameunit.py`, `structs.py` (raw offsets to struct fields, field renames by type), `dataref.py`, `decls.py` (where each declaration belongs; `--headers` per header; where a new one goes, for `integrate.py` and `twins.py`) |
 | Data | `datac.py` (a unit's data as C definitions with initialisers, from the image; one-unit declarations into their unit), `commons.py` (the definitions that place a program's commons where retail has them, a pointer as `void *`), `datacheck.sh` (the checks after each unit) |
 | Releases | `regionmap.py` (another release's configuration from the reference one), `allregions.sh` (split and build every release, stale files removed first) |
 | Project | `project.py` (the game's `stagecoach.toml`, read once for every tool) |

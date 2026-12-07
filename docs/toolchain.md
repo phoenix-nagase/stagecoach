@@ -189,8 +189,8 @@ unmodified at the commit `tools/get_toolchain.sh` pins. The C therefore
 declares each small variable the way the original source must have:
 
 - reached through `$gp` from a `-G8` unit: a common, `int x;` (no `extern`,
-  no initialiser), in the program's `variables.h`, so every unit sees the same
-  common, as a header of the period would have had it;
+  no initialiser), in a header of the program's globals, so every unit sees
+  the same common, as a header of the period would have had it;
 - reached with `lui`: `extern int x;`. That covers `game_state`, the one
   initialised small variable that other units read (259 reads, all `lui`), and
   words of `.bss` objects that a unit reads as scalars;
@@ -303,7 +303,7 @@ all three, and the latest, `0x8006B6B0`, is taken. The unit is split there:
 with `demo_init`. The read-only data (`0x800190D0`-`0x800191C4`, the jump
 tables of `demo_init_objects` and later) is all after the boundary, so `536B0` owns
 it and `demo_main` owns none; neither has data or `.bss` of its own. The two
-variables are `extern` in `dat00/variables.h` and common in `536B0.c`. If a
+variables are `extern` in `dat00/demo.h` and common in `536B0.c`. If a
 later match shows one of the two moved functions needs the other side, move
 the line in `config/usa/dat00.yaml` and the functions with it.
 

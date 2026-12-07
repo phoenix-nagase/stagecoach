@@ -116,7 +116,9 @@ def split_draft(text):
 
 
 def already_declared(sym):
-    for path in (os.path.join(REPO, BOOT.variables),):
+    # every header of the boot program's globals (variables.h and any
+    # subsystem headers beside it)
+    for path in (os.path.join(REPO, h) for h in P.variable_headers(BOOT.name)):
         if os.path.exists(path) and re.search(rf"\b{sym}\b", open(path).read()):
             return True
     return False

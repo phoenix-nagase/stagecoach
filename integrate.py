@@ -7,15 +7,27 @@
 
 For each candidate: the stub `INCLUDE_ASM(..., func);` in its unit's C file is
 replaced by the definition, the declarations the candidate brought are added
-where the program keeps them (its own include/<program>/{variables,functions,
-structs}.h at their address's place, the unit file's declaration block for
-the boot program; stagecoach.toml lists the programs), the function is pinned in the program's symbol
+where the program keeps them, the function is pinned in the program's symbol
 file, and its row in the parked list drafts/parked.txt and its draft
 drafts/<func>.c go, where a checkout has them.
 
 `trycc.py` compiles a candidate against its own declarations, not the unit's
 (a callee declared `int` that the unit defines `unsigned char` adds a
-zero-extension at the call), so a match can still break the image. Candidates are applied in groups and `make` is run after each; a group
+zero-extension at the call), so a match can still break the image.
+
+Where declarations go, for a program with headers of its own
+(include/<program>/; stagecoach.toml lists the programs): a prototype in
+functions.h and a typedef in structs.h; a global in the unit, after its
+#include lines, when no other C file of the program uses it, else in the
+header of globals tools/decls.py picks (home: the one named for its prefix,
+or the project file's decl_headers entry for it), never in a variables.h that
+only includes the subsystem headers. Another unit that declared it the same
+way gives its line up to the header and includes it; the unit includes the
+header of every global the candidate declares that a header has. No header
+fitting refuses the candidate. The boot program's units declare everything
+in their declaration block. docs/workflow.md, "Where a global is declared".
+
+Candidates are applied in groups and `make` is run after each; a group
 that fails is undone and its functions are retried one at a time, and one
 that fails alone is left out and listed (with the first lines of the build's
 complaint). Every file touched is restored from memory on failure; nothing is
@@ -56,6 +68,7 @@ import twins  # noqa: E402
 from twins import REPO, top_level, decl_name, is_function, canon, Header  # noqa: E402
 import rename  # noqa: E402  (addresses from the symbol files, not from names)
 import project  # noqa: E402
+from decls import add_include, add_unit_decls  # noqa: E402
 
 PROJ = project.load()
 
@@ -494,10 +507,18 @@ class Files:
 
 
 def existing_decl(name, prog, cpath, hdrs):
-    """The declaration of name already in scope for the unit, if any."""
+    """The declaration of name already in scope for the unit, if any: the
+    unit's own, one of the program's headers', or that of another header the
+    unit includes (sdk_variables.h)."""
     srcs = [cpath]
     if PROJ.program(prog).boot:
         srcs += [os.path.join(REPO, PROJ.boot.variables)]
+    elif os.path.exists(cpath):
+        own = {os.path.normpath(h.path) for h in (hdrs or {}).values()}
+        for inc in re.findall(r'^#include "([^"]+)"', open(cpath).read(), re.M):
+            p = os.path.normpath(os.path.join(REPO, PROJ.include_root, inc))
+            if p not in own and os.path.exists(p) and not inc.startswith("psyq/"):
+                srcs.append(p)
     for p in srcs:
         d = twins.CSource(p).declaration(name)
         if d and decl_name(d) == name:
@@ -629,10 +650,9 @@ def apply(func, cand, files, notes, prog=None):
         raise ValueError("no stub (already converted?)")
     prog, cpath = where
     P = Prog(prog)
-    hdrs = None
-    if not PROJ.program(prog).boot:
-        hdrs = {k: Header(os.path.join(REPO, PROJ.program(prog).include, k + ".h"), P)
-                for k in ("structs", "variables", "functions")}
+    # structs.h, functions.h and the headers of globals (variables.h, or a
+    # header per subsystem beside it), or None for the boot program
+    hdrs = None if PROJ.program(prog).boot else twins.program_headers(P)
     body, decls, defines = parse_candidate(cand, func)
     sig = twins.defined_in(body, func)
     helpers = candidate_helpers(cand, func)
@@ -653,6 +673,7 @@ def apply(func, cand, files, notes, prog=None):
 
     unit_new = []
     pend = []       # (kind, name, header or None for the unit) placed outside the function
+    need = set()    # headers of globals (from the root) the unit must include
     for d in decls:
         d = re.sub(r"/\*.*?\*/", "", d, flags=re.S).strip()
         if d.startswith("typedef"):
@@ -683,10 +704,10 @@ def apply(func, cand, files, notes, prog=None):
                 and "volatile" in d and "volatile" not in have:
             # The candidate matched with the reloads volatile gives: take it.
             new = d if d.startswith("extern") else "extern " + d
-            if hdrs:
-                h = hdrs["variables"] if hdrs["variables"].find(name) else None
-                if h:
-                    files.touch_header(h); h.replace(name, new)
+            h = twins.find_global(hdrs, name)
+            if h:
+                files.touch_header(h); h.replace(name, new)
+                need.add(os.path.relpath(h.path, REPO))
             else:
                 t = files.read(where_)
                 files.write(where_, t.replace(have.rstrip(";") + ";", new, 1))
@@ -698,16 +719,19 @@ def apply(func, cand, files, notes, prog=None):
             # The candidate declares it a common, which a -G 8 unit reaches
             # through $gp where an extern gets lui (docs/toolchain.md, "Small
             # data and $gp"): make the declaration one.
-            if hdrs:
-                h = hdrs["variables"] if hdrs["variables"].find(name) else None
-                if h:
-                    files.touch_header(h); h.replace(name, d)
+            h = twins.find_global(hdrs, name)
+            if h:
+                files.touch_header(h); h.replace(name, d)
+                need.add(os.path.relpath(h.path, REPO))
             else:
                 t = files.read(where_)
                 files.write(where_, t.replace(have.rstrip(";") + ";", d.rstrip(";") + ";", 1))
             notes.append(f"{func}: made {name} a common (`{twins.signature(d)}`)")
             continue
         if have:
+            h = twins.find_global(hdrs, name)
+            if h and where_ == h.path:
+                need.add(os.path.relpath(h.path, REPO))
             if canon(have) != canon(d) and not d.startswith("typedef"):
                 notes.append(f"{func}: kept {os.path.relpath(where_, REPO)}'s "
                              f"`{twins.signature(have)}` (candidate: `{twins.signature(d)}`)")
@@ -727,9 +751,22 @@ def apply(func, cand, files, notes, prog=None):
                 files.touch_header(hdrs["structs"])
                 hdrs["structs"].append_type(with_comment(d, comments))
                 pend.append(("typedef", name, hdrs["structs"]))
-            else:
-                h = hdrs["functions" if is_function(d, name) else "variables"]
+            elif is_function(d, name):
+                h = hdrs["functions"]
                 files.touch_header(h); h.insert(with_comment(d, {d: dcom[name]} if name in dcom else {}), alias_sort_name(d, name, P))
+                pend.append(("declaration", name, h))
+            else:
+                # A global: in the unit when no other C file uses it, else in
+                # the header of globals its prefix or its users pick
+                # (twins.place_global, decls.home).
+                h, d, why = twins.place_global(hdrs, prog, name, d, cpath, files.read, files.write,
+                                               dcom.get(name), alias_sort_name(d, name, P))
+                notes += [f"{func}: {w}" for w in why]
+                if h is None:
+                    unit_new.append(with_comment(d, {d: dcom[name]} if name in dcom else {}))
+                else:
+                    files.touch_header(h)       # saved before h.save() below
+                    need.add(os.path.relpath(h.path, REPO))
                 pend.append(("declaration", name, h))
         else:
             unit_new.append(with_comment(d, comments if d.startswith("typedef")
@@ -795,7 +832,14 @@ def apply(func, cand, files, notes, prog=None):
     text = place_helpers(text, helpers, func,
                          "\n".join(hoisted + [with_comment(d, comments) for d in local_defs]))
     text = re.sub(STUB.format(name=func), lambda m: body + "\n", text, count=1, flags=re.M)
-    if unit_new or top_defs:
+    if hdrs:
+        for h in sorted(need):
+            text = add_include(text, h)
+        if top_defs:
+            text = unit_decl_insert(text, [with_comment(d, comments) for d in top_defs])
+        if unit_new:
+            text = add_unit_decls(text, unit_new)
+    elif unit_new or top_defs:
         text = unit_decl_insert(text, [with_comment(d, comments) for d in top_defs] + unit_new)
     files.write(cpath, text)
     if hdrs:

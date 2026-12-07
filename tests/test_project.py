@@ -136,7 +136,22 @@ class Defaults(unittest.TestCase):
             self.assertEqual(P.variable_headers("ov1"), ["include/ov1/cam.h", "include/ov1/hud.h"])
 
 
+    def test_decl_headers(self):
+        P = small()
+        self.assertEqual(P.program("ov1").decl_headers, ())
+        P = project.Project(tomllib.loads(SMALL.replace(
+            "sdata_g = 8\n", 'sdata_g = 8\n\n[programs.ov1.decl_headers]\nwpn = "obj.h"\ncam_view = "menu.h"\n')),
+            "x.toml")
+        self.assertEqual(dict(P.program("ov1").decl_headers), {"wpn": "obj.h", "cam_view": "menu.h"})
+
+
 class Errors(unittest.TestCase):
+    def test_bad_decl_headers(self):
+        for v in ('wpn = "obj"', 'wpn = "ov1/obj.h"', "wpn = 3"):
+            bad = SMALL.replace("sdata_g = 8\n", f"sdata_g = 8\n\n[programs.ov1.decl_headers]\n{v}\n")
+            with self.assertRaisesRegex(project.ProjectError, "decl_headers"):
+                project.Project(tomllib.loads(bad), "x.toml")
+
     def test_bad_range(self):
         bad = SMALL.replace("text = [0x80100000, 0x80104000]", "text = [0x80104000, 0x80100000]")
         with self.assertRaises(project.ProjectError):

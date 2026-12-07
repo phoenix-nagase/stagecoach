@@ -339,5 +339,81 @@ class Faults2(unittest.TestCase):
             self.assertEqual(got, [os.path.join("drafts", "g.c")])
 
 
+class Globals(unittest.TestCase):
+    """apply() in a made-up checkout of the fixture's dat00, whose
+    declarations are split by subsystem: a global only the unit uses is
+    declared there; one another unit uses too goes in the header its prefix
+    names, out of that unit, and both include it; one a header has is
+    included; variables.h, which only includes the others, gets nothing."""
+
+    STUB = 'INCLUDE_ASM("asm/usa/dat00/nonmatchings/a", func_80020000);\n'
+    FILES = {
+        "include/dat00/structs.h": "#ifndef S_H\n#define S_H\n#endif\n",
+        "include/dat00/functions.h": "#ifndef F_H\n#define F_H\n#endif\n",
+        "include/dat00/variables.h": ('#ifndef V_H\n#define V_H\n#include "dat00/hud.h"\n'
+                                      '#include "dat00/sys.h"\n#endif\n'),
+        "include/dat00/hud.h": "#ifndef HUD_H\n#define HUD_H\nextern int hud_x;\n#endif\n",
+        "include/dat00/sys.h": "#ifndef SYS_H\n#define SYS_H\nextern int sys_mode;\n#endif\n",
+        "src/dat00/a.c": ('#include "common.h"\n#include "dat00/structs.h"\n'
+                          '#include "dat00/sys.h"\n#include "dat00/functions.h"\n\n' + STUB),
+        "src/dat00/b.c": ('#include "common.h"\n#include "dat00/structs.h"\n#include "dat00/functions.h"\n\n'
+                          + integrate.twins.decls.HEADING + "\nextern int b_own;\n/* shared with a.c */\n"
+                          "extern int hud_shared;\n\nvoid b(void) { b_own = hud_shared; }\n"),
+        "config/usa/symbol_addrs.dat00.txt": "func_80020000 = 0x80020000; // type:func\n",
+    }
+    CAND = ("extern int hud_x;\nextern int hud_shared;\nextern int sys_mode;\nextern int lonely;\n\n"
+            "void func_80020000(void) { lonely = hud_x + hud_shared + sys_mode; }\n")
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        d = self.dir.name
+        for rel, text in self.FILES.items():
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+            open(os.path.join(d, rel), "w").write(text)
+        self.cand = os.path.join(d, "func_80020000.c")
+        open(self.cand, "w").write(self.CAND)
+        twins = integrate.twins
+        decls = twins.decls
+        self.saved = (integrate.REPO, twins.REPO, rename.REPO, decls.REPO, decls.HEADERS)
+        integrate.REPO = twins.REPO = rename.REPO = decls.REPO = d
+        hs = ["include/dat00/variables.h", "include/dat00/hud.h", "include/dat00/sys.h"]
+        decls.HEADERS = dict(decls.HEADERS, dat00=(hs, "src/dat00"))
+
+    def tearDown(self):
+        twins = integrate.twins
+        decls = twins.decls
+        (integrate.REPO, twins.REPO, rename.REPO, decls.REPO, decls.HEADERS) = self.saved
+        self.dir.cleanup()
+
+    def read(self, rel):
+        return open(os.path.join(self.dir.name, rel)).read()
+
+    def test_apply(self):
+        notes = []
+        integrate.apply("func_80020000", self.cand, integrate.Files(), notes, "dat00")
+        a, b = self.read("src/dat00/a.c"), self.read("src/dat00/b.c")
+        self.assertIn('#include "dat00/structs.h"\n#include "dat00/hud.h"\n#include "dat00/sys.h"\n', a)
+        self.assertIn(integrate.twins.decls.HEADING + "\nextern int lonely;\n", a)
+        self.assertNotIn("hud_shared;", a.split("void func_80020000")[0])
+        self.assertNotIn("hud_shared", b.split("void b")[0])
+        self.assertIn('#include "dat00/structs.h"\n#include "dat00/hud.h"\n', b)
+        self.assertIn(integrate.twins.decls.HEADING + "\nextern int b_own;\n\nvoid b", b)
+        self.assertEqual(self.read("include/dat00/hud.h"),
+                         "#ifndef HUD_H\n#define HUD_H\nextern int hud_x;\n/* shared with a.c */\n"
+                         "extern int hud_shared;\n#endif\n")
+        self.assertEqual(self.read("include/dat00/variables.h"), self.FILES["include/dat00/variables.h"])
+        self.assertEqual(self.read("include/dat00/sys.h"), self.FILES["include/dat00/sys.h"])
+
+    def test_no_header_fits(self):
+        open(self.cand, "w").write(self.CAND.replace("hud_shared", "D_80030000"))
+        b = self.FILES["src/dat00/b.c"].replace("hud_shared", "D_80030000")
+        open(os.path.join(self.dir.name, "src/dat00/b.c"), "w").write(b)
+        files = integrate.Files()
+        with self.assertRaisesRegex(ValueError, "decl_headers"):
+            integrate.apply("func_80020000", self.cand, files, [], "dat00")
+        files.undo()
+        self.assertEqual(self.read("src/dat00/b.c"), b)
+
+
 if __name__ == "__main__":
     unittest.main()

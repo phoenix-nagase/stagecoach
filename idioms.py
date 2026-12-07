@@ -20,6 +20,7 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import project  # noqa: E402
+import decls  # noqa: E402
 
 P = project.load()
 BOOT = P.boot
@@ -137,30 +138,52 @@ def main():
               f"verify{RESET}")
         return 0
 
-    # Declare any global that is not already declared.
-    var_path = os.path.join(REPO, BOOT.variables)
-    variables = open(var_path).read()
-    added = []
-    for *_, syms in hits:
-        for sym, t in syms:
-            if not re.search(rf"\b{sym}\b", variables):
-                variables = variables.replace(
-                    "\n#endif /* VARIABLES_H */",
-                    f"\nextern {t} {sym};\n\n#endif /* VARIABLES_H */")
-                added.append(sym)
-    if added:
-        open(var_path, "w").write(variables)
-
+    # Declare each global nothing declares yet: in the unit when no other
+    # file uses it, else in the header of globals decls.home() picks (the
+    # boot module's variables.h, unless its declarations are split).
     by_unit = {}
     for name, unit, size, body, ret, params, syms in hits:
         by_unit.setdefault(unit, []).append((name, body, ret, params))
+    rel = {u: os.path.join(BOOT.sources, f"{u}.c") for u in by_unit}
+    texts = decls.unit_texts(BOOT.name)
+    headers = {h: open(os.path.join(REPO, h)).read() for h in decls.HEADERS[BOOT.name][0]}
+    sym_units, sym_type = {}, {}
+    for name, unit, size, body, ret, params, syms in hits:
+        for sym, t in syms:
+            sym_units.setdefault(sym, set()).add(rel[unit])
+            sym_type.setdefault(sym, t)
+    unit_new, need, added = {}, {}, []
+    for sym, units in sorted(sym_units.items()):
+        if any(re.search(rf"\b{sym}\b", t) for t in headers.values()) or any(
+                re.search(rf"^extern[^;]*\b{sym}\b", open(os.path.join(REPO, u)).read(), re.M)
+                for u in units):
+            continue
+        users = set(units) | set(decls.users(BOOT.name, sym, texts))
+        line = f"extern {sym_type[sym]} {sym};"
+        if len(users) == 1:
+            unit_new.setdefault(next(iter(users)), []).append(line)
+        else:
+            h = decls.home(BOOT.name, sym, sorted(users))
+            if h is None:
+                print(f"  {YELLOW}{sym}: no header of globals fits; declare it by hand{RESET}")
+                continue
+            headers[h] = re.sub(r"\n(#endif[^\n]*\n?)$", f"\nextern {sym_type[sym]} {sym};\n\n\\1",
+                                headers[h], count=1)
+            for u in users:
+                need.setdefault(u, set()).add(h)
+        added.append(sym)
+    for h, text in headers.items():
+        if text != open(os.path.join(REPO, h)).read():
+            open(os.path.join(REPO, h), "w").write(text)
+
     written = 0
     for unit, items in by_unit.items():
         src = os.path.join(REPO, BOOT.sources, f"{unit}.c")
         text = open(src).read()
-        if "variables.h" not in text:
-            text = text.replace('#include "common.h"',
-                                '#include "common.h"\n#include "variables.h"', 1)
+        for h in sorted(need.get(rel[unit], ())):
+            text = decls.add_include(text, h)
+        if unit_new.get(rel[unit]):
+            text = decls.add_unit_decls(text, unit_new[rel[unit]])
         for name, body, ret, params in items:
             stub = f'INCLUDE_ASM("asm/{args.region}/main/nonmatchings/{unit}", {name});'
             if stub not in text:

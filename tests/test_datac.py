@@ -618,3 +618,81 @@ class MoveDeclsTest(unittest.TestCase):
                "int x = 0;", '#include "late.h"']
         self.assertEqual(datac.include_end(src), 3)
         self.assertEqual(datac.include_end(["int x;"]), 0)
+
+
+class SplitHeadersTest(unittest.TestCase):
+    """--write, --decls and --commons read every header of a program's
+    globals and edit the one a declaration is in: a made-up dat00 with
+    hud.h and sys.h beside a variables.h that only includes them."""
+
+    FILES = {
+        "include/dat00/variables.h": '#include "dat00/hud.h"\n#include "dat00/sys.h"\n',
+        "include/dat00/hud.h": "extern int hud_x;\n/* hud_t's own */\nint hud_t;\n\nint hud_c;\n",
+        "include/dat00/sys.h": "extern int sys_a;\nint sys_b;\n",
+        "src/dat00/u.c": ('#include "common.h"\n#include "dat00/hud.h"\n#include "dat00/sys.h"\n\n'
+                          "void u(void) { sys_a = hud_x + hud_t + hud_c + sys_b; }\n"),
+        "src/dat00/v.c": ('#include "common.h"\n#include "dat00/sys.h"\n\n'
+                          "void v(void) { sys_b = 1; }\n"),
+    }
+
+    def setUp(self):
+        import decls
+        self.dir = tempfile.TemporaryDirectory()
+        d = self.dir.name
+        for rel, text in self.FILES.items():
+            os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+            datac.write_text(os.path.join(d, rel), text)
+        hs = ["include/dat00/variables.h", "include/dat00/hud.h", "include/dat00/sys.h"]
+        self.saved = (datac.REPO, datac.HEADERS, decls.REPO, decls.HEADERS, decls.placed_symbols)
+        datac.REPO = decls.REPO = d
+        datac.HEADERS = dict(datac.HEADERS, dat00=hs)
+        decls.HEADERS = dict(decls.HEADERS, dat00=(hs, "src/dat00"))
+        decls.placed_symbols = lambda prog, regions=None: {"hud_x", "hud_t", "hud_c", "sys_a", "sys_b"}
+
+    def tearDown(self):
+        import decls
+        (datac.REPO, datac.HEADERS, decls.REPO, decls.HEADERS, decls.placed_symbols) = self.saved
+        self.dir.cleanup()
+
+    def read(self, rel):
+        return datac.read_text(os.path.join(self.dir.name, rel))
+
+    def test_program_decls(self):
+        lines, found = datac.program_decls("dat00")
+        self.assertEqual(list(lines), datac.HEADERS["dat00"])
+        self.assertEqual({n: h for n, (h, _, _) in found.items()},
+                         {"hud_x": "include/dat00/hud.h", "hud_t": "include/dat00/hud.h",
+                          "hud_c": "include/dat00/hud.h", "sys_a": "include/dat00/sys.h",
+                          "sys_b": "include/dat00/sys.h"})
+        self.assertEqual(sorted(datac.all_header_decls("dat00")), sorted(found))
+
+    def test_write_header_edits_each_header(self):
+        comments = {}
+        removed, kept = datac.write_header("dat00", "u", ["hud_t", "sys_a", "sys_b"], comments)
+        self.assertEqual((removed, kept), (["hud_t", "sys_a"], ["sys_b"]))
+        self.assertEqual(comments, {"hud_t": ["/* hud_t's own */"]})
+        self.assertEqual(self.read("include/dat00/hud.h"), "extern int hud_x;\n\nint hud_c;\n")
+        self.assertEqual(self.read("include/dat00/sys.h"), "extern int sys_b;\n")
+        self.assertEqual(self.read("include/dat00/variables.h"),
+                         self.FILES["include/dat00/variables.h"])
+
+    def test_move_decls_from_every_header(self):
+        import contextlib
+        import io
+        with contextlib.redirect_stderr(io.StringIO()):
+            datac.move_decls("dat00", True)
+        u = self.read("src/dat00/u.c")
+        self.assertIn(datac.decls.HEADING + "\nextern int hud_x;\n\n/* hud_t's own */\nint hud_t;\n"
+                      "\nint hud_c;\n\nextern int sys_a;\n\nvoid u", u)
+        self.assertEqual(self.read("include/dat00/hud.h"), "\n")
+        self.assertEqual(self.read("include/dat00/sys.h"), "int sys_b;\n")
+
+    def test_move_commons_from_every_header(self):
+        import contextlib
+        import io
+        with contextlib.redirect_stderr(io.StringIO()):
+            datac.move_commons("dat00", True)
+        self.assertIn("/* u's uninitialised data: commons, which the linker places. */\n"
+                      "int hud_t;\nint hud_c;\n", self.read("src/dat00/u.c"))
+        self.assertEqual(self.read("include/dat00/hud.h"), "extern int hud_x;\n/* hud_t's own */\n\n")
+        self.assertEqual(self.read("include/dat00/sys.h"), self.FILES["include/dat00/sys.h"])
