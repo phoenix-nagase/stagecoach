@@ -24,7 +24,7 @@ becomes the reason (shortened if long).
 | `FAKE(asm)` | `__asm__("")` or other inline asm inside a function body | `__asm__(""); /* FAKE(asm): keeps the stores below the call's constants */` |
 | `FAKE(section)` | a section attribute on a data definition: a scalar or struct of at most 8 bytes that retail has in `.data` (reached with `lui`), defined in a `-G8` unit where cc1 would put it in `.sdata`; `tools/datac.py` writes it. An array needs none: defined without its size (`char s[] = { ... };`) it stays in `.data` | `/* FAKE(section): small object retail has in .data, ... */` above `char s[8] __attribute__((section(".data"))) = { ... };` |
 | `FAKE(link)` | a definition that stands in for the original linker: a common (`int x;`) defined at the address that linker gave it, with a section attribute (`.bss`, `.sbss`) and `-fno-common`, in a program's `commons.c` ([workflow.md](workflow.md), "Cleared data"); one tag above the definitions | `/* FAKE(link): the commons in the original linker's order */` above `COMMON(disp_buf, 4);` |
-| `ALIAS` | one piece of data reached under a second name: an `__asm__("D_...")` label on a declaration, a second symbol for the middle of an array or struct, a block-scope `extern` that re-declares a global with another type or size | `extern char *hud_gauge_prims_1; /* ALIAS: second element of hud_gauge_prims under its own name */` |
+| `ALIAS` | one piece of data reached under a second name: an `__asm__("D_...")` label on a declaration, a second symbol for the middle of an array or struct, a block-scope `extern` that re-declares a global with another type or size; in C a port can compile, the `PART_NAME` and `PART_ASM_NAME` declarations ([workflow.md](workflow.md), "C a port can compile") | `PART_NAME(int, cam_view_at, &cam_view.at.vx); /* ALIAS: a field under its own symbol, for the accesses that only match so */` |
 | `PROTO` | a declaration that is knowingly not the real one: a function defined or declared unprototyped `()` on purpose, called with another argument count, or declared with another return type in one unit | `extern void f(); /* PROTO: defined with 3 arguments; callers pass 1 */` |
 
 A comment that explains a tag over several lines starts with the tag; the
@@ -36,8 +36,10 @@ code it marks follows on the line below, or the tag trails the line:
 int unused[4];
 ```
 
-A run of consecutive lines with the same `volatile` or `__asm__` form needs one
-tag, on the first line. A `while (0)` is covered by a tag on the line of its
+A run of consecutive lines with a `volatile`, `__asm__` or `PART_NAME` form
+needs one tag, on the first line. `HARD_REG` and `PART_ASM_NAME`, which are
+`__asm__` in the matching build, count as `__asm__`; `RETURN_UNSET`,
+`setTagLen`, `SCRATCHPAD` and `FIXED_RAM` steer nothing and need no tag. A `while (0)` is covered by a tag on the line of its
 `do {`. Lines inside a `#define` are not checked.
 
 ## Assembly that was never C: `HASM`
