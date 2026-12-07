@@ -7,12 +7,15 @@
 # `make REGION=<region>`. Prints one line per release, the build's last line,
 # and exits 1 if any is not "rebuilds byte-identical". The releases and their
 # order come from stagecoach.toml ([[releases]]); the order can matter (a
-# release may take its names from another's split).
+# release may take its names from another's split). Before each make,
+# tools/stale.py removes the linked files and any object make 3.81 could
+# take for up to date (built in the same second as its source changed), so
+# the verdict is never a stale image's.
 # --no-map skips regionmap.py and the splits (the C changed, no yaml did).
 # With regions named, only those (the reference is always first).
 export PATH=/opt/homebrew/opt/mipsel-linux-gnu-binutils/bin:$PATH
 cd "$(dirname "$0")/.." || exit 1
-case "$1" in -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0;; esac
+case "$1" in -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0;; esac
 map=1
 if [ "$1" = "--no-map" ]; then map=0; shift; fi
 ref=$(./.venv/bin/python tools/project.py releases | head -1)
@@ -30,6 +33,7 @@ for r in $ref $regions; do
         fi
         make split REGION="$r" > "$log" 2>&1 || { echo "$r: make split failed"; tail -3 "$log"; fail=1; continue; }
     fi
+    ./.venv/bin/python tools/stale.py "$r" > /dev/null
     make -j4 REGION="$r" > "$log" 2>&1
     last=$(grep -a "byte-identical\|differ" "$log" | tail -1 | sed 's/\x1b\[[0-9;]*m//g')
     if echo "$last" | grep -q "rebuilds byte-identical"; then
