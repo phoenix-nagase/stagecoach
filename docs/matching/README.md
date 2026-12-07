@@ -121,6 +121,7 @@ runs; most alias problems are a record that should be a struct.
 | Load scheduled earlier than retail (above a store) | [alias.md#plain-store-holds-load](alias.md#plain-store-holds-load), [alias.md#array-vs-scalar](alias.md#array-vs-scalar), [sched.md#anchors](sched.md#anchors) |
 | Global scalar stores all above an `addPrim` where retail has them inside it; link registers one off | [alias.md#plain-load-held](alias.md#plain-load-held) |
 | Load scheduled later than retail (below a store) | [alias.md#struct-store-lets-load-rise](alias.md#struct-store-lets-load-rise), [alias.md#fixed-address](alias.md#fixed-address), [alias.md#stack-args](alias.md#stack-args) |
+| Loads reordered or hoisted after retyping an access to a struct member; registers change with `->a.b` vs a pointer to the member | [alias.md#retype-member](alias.md#retype-member) |
 | Global reloaded after a store where retail is not, or the reverse | [alias.md](alias.md), [cse.md#keep-value](cse.md#keep-value), [data.md#volatile](data.md#volatile) |
 | A value re-read right after its store; `lhu; sll; sra` | [data.md#volatile](data.md#volatile), [alias.md#bytes](alias.md#bytes) |
 | Instructions of one block in another order | [sched.md#model](sched.md#model), [sched.md#raise](sched.md#raise), [sched.md#source-order](sched.md#source-order) |
