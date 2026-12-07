@@ -1626,14 +1626,13 @@ One process note stays here:
 
 ### Hand-written, stays assembly
 
-Every SDK function still in assembly is a BIOS call stub, a compiled
-function not yet matched, or one of these. The BIOS stubs
+Every SDK function still in assembly is a BIOS call stub or one of these. The BIOS stubs
 (`li $t2, 0xA0/B0/C0; jr $t2; li $t1, N`; 41 in main, 41 in
 dat00, 25 in dat01, counting `_96_remove` with its nop padding) are not listed
 in the table below. When this was last counted there were 18 hand-written
 besides the BIOS stubs in main, 47 in dat00 and 12 in dat01, plus 2, 3 and 2
-data islands. The compiled ones parked are `setIntr` in each program, dat01's
-`dma_execute`, and main's `filetab_read`, a C candidate not yet matched. What
+data islands. The compiled functions once parked here (`setIntr` in each
+program, dat01's `dma_execute`, main's `filetab_read`) are C now. What
 marks the rest as written in assembly: registers only `$t0`-`$t9`/`$k0` with
 no frame, trapping `add`/`addi` (GCC emits `addu`/`addiu`), `multu` for
 signed products, coprocessor moves, `jalr`/`jr` through a register loaded
