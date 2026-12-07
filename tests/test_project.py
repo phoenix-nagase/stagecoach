@@ -121,6 +121,20 @@ class Defaults(unittest.TestCase):
         self.assertEqual(P.headers("boot"), ["common.h", "structs.h", "variables.h", "functions.h"])
         self.assertEqual(P.headers("ov1", own=("structs.h",)), ["common.h", "ov1/structs.h"])
 
+    def test_variable_headers(self):
+        with tempfile.TemporaryDirectory() as root:
+            for h in ("variables.h", "types.h", "ov1/structs.h", "ov1/functions.h",
+                      "ov1/variables.h", "ov1/hud.h", "ov1/cam.h", "ov1/notes.txt"):
+                os.makedirs(os.path.dirname(os.path.join(root, "include", h)), exist_ok=True)
+                open(os.path.join(root, "include", h), "w").close()
+            P = small(root)
+            # the boot program's directory is the include root: variables.h only
+            self.assertEqual(P.variable_headers("boot"), ["include/variables.h"])
+            self.assertEqual(P.variable_headers("ov1"), ["include/ov1/variables.h",
+                                                         "include/ov1/cam.h", "include/ov1/hud.h"])
+            os.unlink(os.path.join(root, "include", "ov1", "variables.h"))
+            self.assertEqual(P.variable_headers("ov1"), ["include/ov1/cam.h", "include/ov1/hud.h"])
+
 
 class Errors(unittest.TestCase):
     def test_bad_range(self):

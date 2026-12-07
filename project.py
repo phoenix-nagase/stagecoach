@@ -248,6 +248,20 @@ class Project:
         d = self.program(name).include
         return None if os.path.normpath(d) == os.path.normpath(self.include_root) else d
 
+    def variable_headers(self, name):
+        """The headers that declare program `name`'s globals (from the
+        root), the ones that exist: its variables.h and, for a program with
+        a header directory of its own, every other header there but
+        structs.h and functions.h (a header per subsystem), by name."""
+        p = self.program(name)
+        out = [p.variables]
+        if self.own_include(name):
+            d = os.path.join(self.root, p.include)
+            if os.path.isdir(d):
+                out += [os.path.join(p.include, f) for f in sorted(os.listdir(d))
+                        if f.endswith(".h") and f not in ("structs.h", "functions.h", "variables.h")]
+        return [h for h in out if os.path.exists(os.path.join(self.root, h))]
+
     def headers(self, name, own=("structs.h", "variables.h", "functions.h")):
         """The headers a unit of program `name` includes (from the include
         root): the shared ones, then the program's own."""

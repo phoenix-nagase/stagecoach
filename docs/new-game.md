@@ -89,7 +89,10 @@ These are the game's own files; copy Bellissima's and change them.
 - `include/`: `common.h` (with `include_asm.h` and `INCLUDE_ASM`),
   `macro.inc`, `labels.inc`, `types.h`, the shared `structs.h` and, per
   program, `variables.h` and `functions.h` (the boot program's at the
-  include root, the others' under `include/<program>/`).
+  include root, the others' under `include/<program>/`). A program with its
+  own directory may split its shared declarations into a header per
+  subsystem beside `variables.h`: every header there but `structs.h` and
+  `functions.h` counts as one of its headers of globals (`decls.py`).
 - `Makefile`: Bellissima's rules for cpp, cc1, maspsx, gas, the link per
   program, `mkexe.py` for the PS-X EXE headers, and `verify.py` (with
   `stale.py` run when a verifying goal is parsed, not in a dry run: [workflow.md](workflow.md),
