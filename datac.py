@@ -1677,7 +1677,7 @@ def move_commons(prog, write):
     lines, hdecls = header_decls(path)
     by_unit = collections.OrderedDict()
     drop = set()
-    for name, users in decls.classify(prog).get(("common", "one unit"), []):
+    for name, users in decls.classify(prog, VARIABLES[prog]).get(("common", "one unit"), []):
         if name not in hdecls:
             continue
         i, _ = hdecls[name]
@@ -1798,7 +1798,7 @@ def move_decls(prog, write):
     skip = guarded(lines)
     moves = {}
     for kind in ("extern", "common"):
-        for name, users in decls.classify(prog).get((kind, "one unit"), []):
+        for name, users in decls.classify(prog, VARIABLES[prog]).get((kind, "one unit"), []):
             if name not in hdecls:
                 print(f"{name}: not a one-line declaration, left", file=sys.stderr)
                 continue

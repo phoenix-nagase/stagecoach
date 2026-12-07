@@ -101,7 +101,7 @@ file describes it in full.
 | Compiler internals | `ccdump.py` (cc1's RTL dumps, read for a difference), `permute.py` (decomp-permuter with the unit's flags), `volsearch.py` |
 | Drafting | `autodraft.py` (m2c drafts that already match), `idioms.py`, `families.py`, `siblings.py`, `twins.py` (shared functions across programs), `funcsig.py` (signatures; `--header` writes the boot module's `functions.h` from the C), `ghidra.py` |
 | Integrating | `integrate.py` (place matches, building after each), `rehome.py`, `batch.py` (what to convert next) |
-| Names and types | `rename.py`, `renameunit.py`, `structs.py` (raw offsets to struct fields, field renames by type), `dataref.py`, `decls.py` (where each declaration belongs) |
+| Names and types | `rename.py`, `renameunit.py`, `structs.py` (raw offsets to struct fields, field renames by type), `dataref.py`, `decls.py` (where each declaration belongs; `--headers` per header) |
 | Data | `datac.py` (a unit's data as C definitions with initialisers, from the image; one-unit declarations into their unit), `commons.py` (the definitions that place a program's commons where retail has them, a pointer as `void *`), `datacheck.sh` (the checks after each unit) |
 | Releases | `regionmap.py` (another release's configuration from the reference one), `allregions.sh` (split and build every release, stale files removed first) |
 | Project | `project.py` (the game's `stagecoach.toml`, read once for every tool) |

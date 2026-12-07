@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Where the declarations in each program's variables.h are used.
+"""Where the declarations in each program's headers of globals are used.
 
     tools/decls.py                 # the table, per program
+    tools/decls.py --headers       # the same, per header
     tools/decls.py --list one      # the declarations only one unit uses
     tools/decls.py --list several -p <program>
 
-Each `extern` and each common in each program's variables.h (include/ and
-include/<program>/, as stagecoach.toml says) is put in one of four classes:
+A program's headers of globals are its variables.h and, for a program with a
+header directory of its own (include/<program>/, as stagecoach.toml says),
+every other header there but structs.h and functions.h: the shared
+declarations split by subsystem (project.py, variable_headers). Each
+`extern` and each common in them is put in one of four classes:
 
   one unit   used by a single C file: once that file defines the object (the
              data moved out of the raw splits), the header line can go;
@@ -20,7 +24,8 @@ include/<program>/, as stagecoach.toml says) is put in one of four classes:
              objects does.
 
 A declaration only some releases build (under `#if`) is placed if any
-release's ELF places it. Only top-level declarations count: the members of a
+release's ELF places it. --list gives each declaration's header after its
+users; --headers puts the externs and commons of a header in one row. Only top-level declarations count: the members of a
 struct written in the header are not declarations of their own, and neither
 is a struct or union definition with no declarator.
 
@@ -64,8 +69,12 @@ def placed_symbols(prog, regions=None):
     return out
 
 
-HEADERS = {p.name: (p.variables, p.sources) for p in P.programs.values()}
+HEADERS = {p.name: (P.variable_headers(p.name), p.sources) for p in P.programs.values()}
 DECL = re.compile(r"(\w+)\s*(?:\[[^\]]*\])*\s*;")
+# a function pointer (or a pointer to one, or an array of them):
+# `void (**name)(void);`, the statement's first parenthesis opening the
+# declarator, so a prototype's parameters (`int f(int (*cb)(void));`) are not
+FUNC_PTR = re.compile(r"^[^(]*\(\s*\*+\s*(?:(?:const|volatile)\s+)*(\w+)\s*(?:\[[^\]]*\])*\s*\)\s*\(")
 CLASSES = ("one unit", "several", "unused", "absolute")
 
 
@@ -122,7 +131,7 @@ def declarations(path):
         if p:
             out.append((p[0], "extern", s))
             continue
-        m = DECL.search(s)
+        m = FUNC_PTR.match(s) or DECL.search(s)
         if m:
             out.append((m.group(1), "extern" if s.startswith("extern") else "common", s))
     return out
@@ -178,20 +187,40 @@ def uses(text):
     return "\n".join(out + cur)
 
 
-def classify(prog):
-    """{(kind, class): [(name, units)]} for one program's header."""
-    header, src = HEADERS[prog]
+def rows(prog):
+    """[(header, name, kind, class, units)] for one program's headers of
+    globals, header by header, each in its order."""
+    headers, src = HEADERS[prog]
     defined = placed_symbols(prog)
     texts = {os.path.relpath(f, REPO): uses(COMMENT.sub(" ", open(f).read()))
              for f in sorted(glob.glob(os.path.join(REPO, src, "*.c")))}
+    out = []
+    for header in headers:
+        for name, kind, st in declarations(os.path.join(REPO, header)):
+            pat = re.compile(r"\b%s\b" % re.escape(name))
+            users = [f for f, t in texts.items() if pat.search(t)]
+            symbol = (part(st) or (name, name))[1]
+            cls = ("unused" if not users else "absolute" if symbol not in defined else
+                   "one unit" if len(users) == 1 else "several")
+            out.append((header, name, kind, cls, users))
+    return out
+
+
+def classify(prog, header=None):
+    """{(kind, class): [(name, units)]} for one program's headers, or for
+    the one header given (a path from the root)."""
     out = collections.defaultdict(list)
-    for name, kind, st in declarations(os.path.join(REPO, header)):
-        pat = re.compile(r"\b%s\b" % re.escape(name))
-        users = [f for f, t in texts.items() if pat.search(t)]
-        symbol = (part(st) or (name, name))[1]
-        cls = ("unused" if not users else "absolute" if symbol not in defined else
-               "one unit" if len(users) == 1 else "several")
-        out[(kind, cls)].append((name, users))
+    for h, name, kind, cls, users in rows(prog):
+        if header is None or os.path.normpath(h) == os.path.normpath(header):
+            out[(kind, cls)].append((name, users))
+    return out
+
+
+def per_header(found):
+    """{header: Counter(class)} of rows(), externs and commons together."""
+    out = collections.OrderedDict()
+    for h, _, _, cls, _ in found:
+        out.setdefault(h, collections.Counter())[cls] += 1
     return out
 
 
@@ -200,15 +229,22 @@ def main(argv=None):
     ap.add_argument("-p", "--program", choices=sorted(HEADERS))
     ap.add_argument("--list", choices=("one", "several", "unused", "absolute"),
                     help="list the declarations of one class")
+    ap.add_argument("--headers", action="store_true",
+                    help="the table per header (externs and commons together)")
     args = ap.parse_args(argv)
     progs = [args.program] if args.program else list(HEADERS)
     if args.list:
         cls = "one unit" if args.list == "one" else args.list
         for prog in progs:
-            for (kind, c), items in sorted(classify(prog).items()):
-                if c == cls:
-                    for name, users in items:
-                        print(f"{prog} {kind:<6} {name:<32} {' '.join(users)}")
+            found = sorted((r for r in rows(prog) if r[3] == cls), key=lambda r: (r[2], r[0]))
+            for h, name, kind, _, users in found:
+                print(f"{prog} {kind:<6} {name:<32} {' '.join(users)}  [{h}]")
+        return 0
+    if args.headers:
+        print(f"{'':<32}" + "".join(f"{c:>10}" for c in CLASSES))
+        for prog in progs:
+            for h, got in per_header(rows(prog)).items():
+                print(f"{h:<32}" + "".join(f"{got[c]:>10,}" for c in CLASSES))
         return 0
     print(f"{'':<8}{'':<8}" + "".join(f"{c:>10}" for c in CLASSES))
     for prog in progs:
