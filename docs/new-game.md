@@ -39,8 +39,8 @@ emulates. Check that first, from the binary
 ## 2. `stagecoach.toml`
 
 The game describes itself once, at the repository's root; every tool reads
-it through `project.py`. The keys are in the README's table ("Starting a new
-game"); `tools/project.py show` prints what the tools read.
+it through `project.py`. The keys are in [project-file.md](project-file.md);
+`tools/project.py show` prints what the tools read.
 
 Start from the disc: `tools/psxdisc.py /path/to/disc.bin` prints its volume
 id, creation date and files, the boot file `SYSTEM.CNF` names and that
