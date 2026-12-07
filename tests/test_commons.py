@@ -40,14 +40,14 @@ class Declared(unittest.TestCase):
                                            "extern char a[8];\n"]), {"a": (4, False)})
 
     def test_parts(self):
-        text = ("PART_NAME(short, D_1F800080, SCRATCHPAD(0x80));\n"
+        text = ("PART_NAME(short, scratch_half, SCRATCHPAD(0x80));\n"
                 "PART_NAME(int, cam_obj_pos_y, &cam_obj.m.pos.vy);\n"
                 "PART_NAME(int, rec_log_values_13, rec_log_values + 13);\n"
                 "PART_ASM_NAME(int, cam_obj_w, \"cam_obj\", &cam_obj);\n"
                 "PART_ASM_NAME(char, D_800B97EA, \"keycfg_btn_screen+2\", keycfg_btn_screen + 2);\n"
                 "    PART_ASM_NAME_N(int, bd20c, 1, \"cam_view_at_y\", &cam_view.at.vy);\n")
         self.assertEqual(commons.parts([text]), {
-            "D_1F800080": "SCRATCHPAD", "cam_obj_pos_y": "cam_obj",
+            "scratch_half": "SCRATCHPAD", "cam_obj_pos_y": "cam_obj",
             "rec_log_values_13": "rec_log_values", "cam_view_at_y": "cam_view"})
 
 
