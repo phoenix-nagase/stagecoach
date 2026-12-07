@@ -283,5 +283,69 @@ class SubsegmentUnitTest(unittest.TestCase):
         self.assertIsNone(regionmap.subsegment_unit(", rodata]"))
 
 
+class SplitLabelsTest(unittest.TestCase):
+    """The names a release's split made up: by the address each labels, so
+    that what an earlier run wrote in the symbol file does not decide them
+    (bellissima#55: two checkouts wrote two German symbol files)."""
+
+    BSS = (".section .bss\n\n"
+           "dlabel D_800BE574\n    /* 800BE524 */ .space 0x04\n\n"
+           "dlabel D_800BE574\n    /* 800BE574 */ .space 0x04\n\n"
+           "dlabel D_800BE578\n    /* 800BE578 */ .space 0x04\n\n"
+           "dlabel land_zone\n    /* 800BE580 */ .space 0x04\n")
+    DATA = "dlabel D_800B7930\n    /* 9F930 800B7930 */ .short 0x0\n"
+
+    def labels(self, symbols, files, auto=""):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "config", "ger"))
+            with open(os.path.join(d, "config", "ger", regionmap.SYMFILE["dat00"]), "w") as f:
+                f.write(symbols)
+            with open(os.path.join(d, "config", "ger", "undefined_syms_auto.dat00.txt"), "w") as f:
+                f.write(auto)
+            for name, text in files.items():
+                path = os.path.join(d, "asm", "ger", "dat00", "data", name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as f:
+                    f.write(text)
+            repo = regionmap.REPO
+            regionmap.REPO = d
+            try:
+                return regionmap.split_labels("ger", "dat00")[0]
+            finally:
+                regionmap.REPO = repo
+
+    def test_a_name_an_earlier_run_moved_still_labels_its_own_address(self):
+        """The symbol file gives D_800BE574 another release's address for it
+        (0x800BE524); the split names 0x800BE574 D_800BE574 all the same."""
+        with_name = self.labels("D_800BE574 = 0x800BE524; // segment:dat00 fra's name\n"
+                                "land_zone = 0x800BE580;\n", {"commons.bss.s": self.BSS})
+        bss = self.BSS.replace("dlabel D_800BE574\n    /* 800BE524 */ .space 0x04\n\n", "")
+        without = self.labels("land_zone = 0x800BE580;\n", {"commons.bss.s": bss})
+        self.assertEqual(with_name, {"D_800BE574", "D_800BE578"})
+        self.assertEqual(with_name, without)
+
+    def test_a_name_the_symbol_file_places_elsewhere_alone_is_not_made_up(self):
+        bss = "dlabel D_800BE574\n    /* 800BE524 */ .space 0x04\n"
+        self.assertEqual(self.labels("D_800BE574 = 0x800BE524;\n", {"commons.bss.s": bss}), set())
+
+    def test_initialised_data_and_cleared_data_outside_the_split(self):
+        got = self.labels("", {"x.data.s": self.DATA},
+                          auto="D_800BE600 = 0x800BE600;\nD_8001BD32 = 0x8001D3CA;\n")
+        self.assertEqual(got, {"D_800B7930", "D_800BE600"})
+
+    def test_an_address_the_symbol_file_names_is_not_made_up(self):
+        self.assertEqual(self.labels("hud_pos = 0x800B7930;\n", {"x.data.s": self.DATA}), set())
+
+    def test_no_split_is_an_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = regionmap.REPO
+            regionmap.REPO = d
+            try:
+                with self.assertRaises(SystemExit):
+                    regionmap.split_labels("ger", "dat00")
+            finally:
+                regionmap.REPO = repo
+
+
 if __name__ == "__main__":
     unittest.main()
