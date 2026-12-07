@@ -36,6 +36,16 @@ files with their attributes, and the func_/D_ names the C reaches), at its
 address in the release, so the shared C links against the release's split
 under the same names. A name the own-symbols section gives (a USA function
 the release rewrote, at its own address) wins over the generated one. Reads build/usa/*.elf: run `make` first.
+
+--write also reads splits (asm/<release>/, undefined_syms_auto): this
+release's own (the names its assembly functions use; the names it made up,
+where a `names-from` name would collide) and the `names-from` release's.
+Its output is a function of the checked-out files only when those splits
+were made from them: tools/allregions.sh splits each release (and its
+`names-from` release) before mapping it; with `names-from` a missing split
+is an error.
+A made-up name counts at the address it labels, not by its spelling, so a
+name an earlier run wrote elsewhere does not hide it (bellissima#55).
 """
 import argparse
 import bisect
@@ -350,34 +360,69 @@ def subsegment_overrides(region, prog):
     return {off: b for (p, off), b in region_config(region)["subsegment"].items() if p == prog}
 
 
+# A data label of the split and the address on the line after it: the first
+# eight-digit number of its comment (`/* 800BE574 */ .space 0x04`,
+# `/* 9F930 800B7930 */ .short 0x0`, a word with its value after them).
+DLABEL = re.compile(r"^dlabel (D_[0-9A-F]{8})\b[^\n]*\n\s*/\*([^*]*)\*/", re.M)
+DLABEL_BARE = re.compile(r"^dlabel (D_[0-9A-F]{8})\b", re.M)
+
+
+def need_split(rel, prog):
+    """Exit unless release rel has a split of prog: what it labels is not
+    known without one, and a guess would make the output depend on the
+    checkout."""
+    if not os.path.isdir(os.path.join(REPO, "asm", rel, prog)):
+        sys.exit(f"no split of {rel}'s {prog} (asm/{rel}/{prog}): run make split REGION={rel} first")
+
+
+def split_labels(rel, prog):
+    """({the D_<address> names the release's last split made up}, {name:
+    address} of its symbol file).
+
+    A made-up name labels its own address. The symbol file can give the
+    same name another address (this tool writes a `names-from` release's
+    name there), and the split then has the name twice: the symbol file's at
+    that address, its own at the address in the name. Only the label at its
+    own address (or an undefined_syms_auto entry, which gives the address)
+    counts, so the result does not depend on what an earlier run wrote.
+    Exits when the release has no split (need_split)."""
+    need_split(rel, prog)
+    known = {}
+    path = os.path.join(REPO, "config", rel, SYMFILE[prog])
+    if os.path.exists(path):
+        for line in open(path):
+            m = SYMLINE.match(line)
+            if m:
+                known[m.group(1)] = int(m.group(2), 16)
+    labels = set()
+    for path in glob.glob(os.path.join(REPO, "asm", rel, prog, "**", "*.s"), recursive=True):
+        text = open(path).read()
+        placed = set()
+        for m in DLABEL.finditer(text):
+            placed.add(m.group(1))
+            at = next((t for t in m.group(2).split() if len(t) == 8), None)
+            if at is not None and int(at, 16) == int(m.group(1)[2:], 16):
+                labels.add(m.group(1))
+        # A label with no address after it: by its name alone.
+        labels.update(n for n in DLABEL_BARE.findall(text) if n not in placed and n not in known)
+    # Cleared data is outside the split: splat lists what the code reaches.
+    auto = os.path.join(REPO, "config", rel, f"undefined_syms_auto.{prog}.txt")
+    if os.path.exists(auto):
+        for name, value in re.findall(r"^(D_[0-9A-F]{8})\s*=\s*(0x[0-9A-Fa-f]+)", open(auto).read(), re.M):
+            if int(value, 16) == int(name[2:], 16):
+                labels.add(name)
+    addrs = set(known.values())
+    return {n for n in labels if int(n[2:], 16) not in addrs}, known
+
+
 def base_names(base, region, prog, problems, taken, named):
     """[(name, address here)] for the data labels the split of release base
     makes up (D_<its address>, not in its symbol file), mapped to this
     release through the two builds' code. taken: the addresses here that
     have a name already; named: the names given already."""
-    def split_labels(rel):
-        """The D_<address> names the release's last split made up, and the
-        addresses its symbol file names."""
-        known = {}
-        path = os.path.join(REPO, "config", rel, SYMFILE[prog])
-        if os.path.exists(path):
-            for line in open(path):
-                m = SYMLINE.match(line)
-                if m:
-                    known[m.group(1)] = int(m.group(2), 16)
-        labels = set()
-        for path in glob.glob(os.path.join(REPO, "asm", rel, prog, "**", "*.s"), recursive=True):
-            labels.update(re.findall(r"^dlabel (D_[0-9A-F]{8})\b", open(path).read(), re.M))
-        # Cleared data is outside the split: splat lists what the code reaches.
-        auto = os.path.join(REPO, "config", rel, f"undefined_syms_auto.{prog}.txt")
-        if os.path.exists(auto):
-            labels.update(re.findall(r"^(D_[0-9A-F]{8})\s*=", open(auto).read(), re.M))
-        addrs = set(known.values())
-        return {n for n in labels if n not in known and int(n[2:], 16) not in addrs}, known
-
-    labels, known = split_labels(base)
+    labels, known = split_labels(base, prog)
     # Addresses here that the split labels: the only ones a name can collide at.
-    own, own_known = split_labels(region)
+    own, own_known = split_labels(region, prog)
     labelled = {int(n[2:], 16) for n in own} | set(own_known.values())
     fwd = Mapping(region, prog, base=base)
     image_end = fwd.other.load + 4 * len(fwd.other.words)
@@ -847,6 +892,12 @@ def main():
     progs = [args.prog] if args.prog else regions.PROGRAMS
     out_dir = os.path.join(REPO, "config", args.region)
     problems = []
+    base = region_config(args.region)["names-from"]
+    if args.write and base:
+        # Checked before anything is written.
+        for prog in progs:
+            need_split(base, prog)
+            need_split(args.region, prog)
     for prog in progs:
         mp = Mapping(args.region, prog)
         if args.lookup:

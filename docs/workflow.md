@@ -809,8 +809,9 @@ git commit                                        # one unit per commit
    (`check: ... declared in <unit>.c`) gives the type; remove it after
    `--write`, not before, or the tool falls back to words.
 5. **`tools/allregions.sh`** runs `make split` and `make` for USA, then
-   `tools/regionmap.py <region> --write`, the split and the build for eur,
-   fra, ger, jpn1 and jpn in the order their names depend on. It must print
+   for eur, fra, ger, jpn1 and jpn, in the order their names depend on, a
+   split from the release's checked-in files, `tools/regionmap.py <region>
+   --write` (which reads that split), the split again and the build. It must print
    "rebuilds byte-identical" six times. Another release's split writes the
    unit's piece out as `asm/<region>/<program>/data/<unit>.data.s` (it
    disassembles everything); the Makefile leaves those files out of the link,
@@ -1065,9 +1066,13 @@ More that the units after it showed:
 - `--releases` prints one size for an array whose length differs between
   releases; correct the others by hand. Declare the caption arrays sized
   per release in the header first, or the next symbol cuts them.
-- `names-from` reads the base release's split for names, and splat leaves
-  old files in `asm/`: remove `asm/` and run `tools/allregions.sh` once
-  before the last commit, so that no name depends on a stale file.
+- `names-from` reads the base release's split for names, and the
+  release's own for the names that would collide; `tools/allregions.sh`
+  splits both from the checked-in files before it maps the release, so the
+  symbol file does not depend on the split a checkout last made. Splat
+  still leaves old files in `asm/`: remove `asm/` and run
+  `tools/allregions.sh` once before the last commit, so that no name
+  depends on a stale file.
 
 6991C was done this way first: its three objects turned out equal in all
 six releases once the captions after them went to menu_select.
