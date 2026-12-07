@@ -92,7 +92,11 @@ These are the game's own files; copy Bellissima's and change them.
   include root, the others' under `include/<program>/`). A program with its
   own directory may split its shared declarations into a header per
   subsystem beside `variables.h`: every header there but `structs.h` and
-  `functions.h` counts as one of its headers of globals (`decls.py`).
+  `functions.h` counts as one of its headers of globals (`decls.py`), and
+  a `variables.h` that only includes them gets no declaration from the
+  tools. A new shared declaration goes in the header named for its prefix;
+  `[programs.<name>.decl_headers]` in `stagecoach.toml` names the header
+  for other prefixes (workflow.md, "Where a global is declared").
 - `Makefile`: Bellissima's rules for cpp, cc1, maspsx, gas, the link per
   program, `mkexe.py` for the PS-X EXE headers, and `verify.py` (with
   `stale.py` run when a verifying goal is parsed, not in a dry run: [workflow.md](workflow.md),

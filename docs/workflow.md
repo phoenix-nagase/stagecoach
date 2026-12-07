@@ -559,6 +559,39 @@ The rules from the first dat00 batch (`$gp` and `lui` globals, pass-through
 arguments, `$v0` after a call) are in [matching/data.md](matching/data.md#gp) and
 [matching/frontend.md](matching/frontend.md#prototypes).
 
+## Where a global is declared
+
+A program's headers of globals are its `variables.h` and, when its shared
+declarations are split by subsystem, every other header in its own
+directory but `structs.h` and `functions.h` (`include/<program>/hud.h`;
+`project.variable_headers`). `variables.h` then declares nothing and only
+includes the others, for a tool's probe or a new unit; no tool adds to such
+an umbrella. A unit includes the headers whose declarations it uses and
+declares what it alone uses itself, after its `#include` lines under the
+heading "Used by this file alone". The tools that add a global's declaration
+(`integrate.py`, `twins.py --transplant`, `idioms.py`) follow that, by the
+name's users in the program's C files (`tools/decls.py`, `home`):
+
+- one file uses it: declared in that file;
+- more than one: in the header named for the part of the name before its
+  first `_` (`hud_x`: `hud.h`), or the one the project file's
+  `[programs.<name>.decl_headers]` gives the name or its longest prefix
+  (`wpn = "obj.h"`, `cam_view = "menu.h"`); else the header the users' file
+  names give the most of them (`menu_select.c`: `menu.h`), else the one more
+  than half of them include, else the program's only header that is not an
+  umbrella. When nothing decides (an address name used by unnamed units),
+  the tool refuses the candidate, or transplant declares it in the file, and
+  says to add a `decl_headers` entry.
+
+Another file that declared the name itself the same way (`extern` or
+common alike) gives up its line, with the comment directly above it when
+nothing else is under that comment, and includes the header; one that
+declared it otherwise keeps its line, and the tool says so. `datac.py`'s
+moves (`--write`, `--decls`, `--commons`, `--strings`) read every header of
+globals and edit the one a declaration is in, and `decls.py` counts a name
+once per program (the `#ifdef`/`#else` variants of one declaration are one
+row).
+
 ## Naming a function
 
 Names live in the program's symbol file (`config/<region>/symbol_addrs.txt`,
@@ -735,7 +768,7 @@ release" and "Building the Japanese releases".
 
 The writable data that splat still emits as a raw split moves into the C file
 that owns it, one unit at a time, and each object's declaration leaves the
-program's `variables.h` with it (the rules: `$gp` decides which file may
+program's header of globals with it (the rules: `$gp` decides which file may
 define a small object, `static` only where a build shows it changes nothing,
 shared declarations stay in a header). `tools/datac.py` writes the C; the
 build of every release is the proof. dat01 was done this way, and is the
@@ -746,7 +779,7 @@ example throughout.
 ```sh
 tools/datac.py -p dat01 --owners                  # every data symbol and the units that refer to it
 tools/datac.py -p dat01 libapi 0x8016F94C 0x8016F970            # look at the C first
-tools/datac.py -p dat01 libapi 0x8016F94C 0x8016F970 --write    # unit file, variables.h, yaml
+tools/datac.py -p dat01 libapi 0x8016F94C 0x8016F970 --write    # unit file, header, yaml
 tools/allregions.sh                               # split and build all six releases
 tools/datacheck.sh                                # tests, tag lint, stub rows, the two measures
 git commit                                        # one unit per commit
@@ -764,7 +797,7 @@ git commit                                        # one unit per commit
    that object starts (see "When a unit holds several library objects").
 2. **Small data of a `-G8` unit** is a separate range, at `$gp`
    (`--section .sdata`): the initialised small variables its code reaches
-   through `$gp`, which until then were commons in `variables.h`. The zeros
+   through `$gp`, which until then were commons in a header of globals. The zeros
    after them, from the address crt0 clears, are `.sbss` and `.bss` and stay
    a raw split (see "What stays" below).
 3. **Read what the tool prints before `--write`.** Every `check:` line is
@@ -781,7 +814,7 @@ git commit                                        # one unit per commit
      the image no longer rebuilds; as bytes it does.
    - *words of this byte or halfword array are addresses*: the declared type
      is not what the object holds (`char gpu_driver_tbl[]` was a `GpuDriver`,
-     a string and fifteen routines). Fix the declaration in `variables.h`
+     a string and fifteen routines). Fix the declaration in its header
      (and the uses, if the type changes them) and run again.
    - *an address inside an object defined here*: a symbol where no object
      can start (see the alignment rule below), or inside a typed object. Its
@@ -794,8 +827,8 @@ git commit                                        # one unit per commit
      moves with the release; check which object it really points into.
    - *no region macro fits*: see "Values that differ between releases".
 4. **`--write`** inserts the definitions above the unit's first function,
-   removes each object's line from `variables.h` unless another file uses the
-   name (then it stays, as `extern`), and cuts the raw split in
+   removes each object's line from the header of globals that declares it
+   unless another file uses the name (then it stays, as `extern`), and cuts the raw split in
    `config/usa/<program>.yaml`: `[start, .data, unit]`, with a raw `data`
    piece after it for what is left. A `.sdata` piece is written as
    `{start: ..., type: .sdata, name: unit, linker_section_order: .data}`: splat
@@ -818,8 +851,8 @@ git commit                                        # one unit per commit
    since the C supplies the bytes, so a wrong initialiser shows as a mismatch
    in that release.
 6. **One-unit commons**: `tools/datac.py -p <program> --commons --write`
-   moves every common (`int x;`) that a single unit uses from `variables.h`
-   into that unit, unchanged, for all units at once. Nothing in the build
+   moves every common (`int x;`) that a single unit uses from the program's
+   headers of globals into that unit, unchanged, for all units at once. Nothing in the build
    changes; `tools/allregions.sh --no-map` confirms it.
 7. **One-unit declarations**: `tools/datac.py -p <program> --decls --write`
    does the same for every declaration, `extern` or common, that a single
@@ -981,7 +1014,7 @@ unit's `REGION(data)` block with the merged one. Then, by hand:
    to these bytes" between named pointers, several one-word `FAKE(section)`
    objects in a row, or tables indexed with the same variable mean one
    array (`char *captions[3][2]`, an eleven-pointer caption table): declare
-   it as that in `variables.h`, write the uses as elements, run again. The
+   it as that in its header, write the uses as elements, run again. The
    literals prove it, see 3.
 2. **An object a later unit alone reads is that unit's.** France, Germany
    and Japan have menu captions after 6991C's data that only menu_select
@@ -1359,8 +1392,8 @@ Traps:
 - `tools/datac.py` reads `build/usa/<program>.elf` for symbols. After a
   failed attempt, restore the sources and rebuild before running it again,
   or it reads the shifted addresses of the failed link.
-- `git checkout` of a unit file alone leaves `variables.h` without the
-  lines `--write` removed; restore both (and the yaml).
+- `git checkout` of a unit file alone leaves the header of globals without
+  the lines `--write` removed; restore both (and the yaml).
 - Stale objects of old splits stay in `build/`; `tools/objdiff_report.py`
   counts only the splits the linker script names.
 - A register pointer's initialiser casts a constant to `volatile T *`; the
@@ -1379,8 +1412,8 @@ Traps:
 - The boot module is `-G0` but for `cd_loader` and `cd_queue` (`-G8`), as
   dat01: its own `.data` needs no `FAKE(section)`, and only those two units
   have `.sdata`, which only they use, whatever `--owners` lists (it counts
-  the commons every unit sees in `variables.h`).
-- A comment carried from `variables.h` can describe an old cut ("its data
+  the commons every unit sees in a header).
+- A comment carried from a header can describe an old cut ("its data
   block opens with the ... stamp at ..."); rewrite or drop it, and move a
   comment about another object (a stale heading over the next group) to
   that object.
@@ -1508,11 +1541,13 @@ re-runnable: it only touches stubs, so run it again as the source gains C.
 
 - The programs' units do not include the boot module's `variables.h`. Their
   address ranges overlap it, so its declarations could collide.
-- Where the target has `include/<program>/` headers (dat00 and dat01 do),
-  transplant writes no declaration into the C file. A global or prototype the
-  moved code needs and the headers lack is inserted into `variables.h` or
-  `functions.h` at its address's place; a missing typedef goes at the end of
-  `structs.h`. Where `functions.h` already has a prototype for a function
+- Where the target has `include/<program>/` headers (dat00 and dat01 do), a
+  prototype the moved code needs and `functions.h` lacks is inserted there at
+  its address's place, and a missing typedef at the end of `structs.h`. A
+  global the headers lack goes where "Where a global is declared" says: in
+  the C file when no other file of the program uses it, else in a header of
+  globals, at its address's place; the file includes each header of globals
+  whose declarations it uses. Where `functions.h` already has a prototype for a function
   being transplanted (often a guess made from its callers), the definition's
   own signature replaces it, keeping any `__attribute__`. For each prototype
   whose parameters or return type changed, transplant lists the uses (file:line)

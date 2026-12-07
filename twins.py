@@ -32,14 +32,17 @@ Examples from Bellissima (programs main, dat00, dat01):
     tools/twins.py dat00 --source dat01   # any pair of programs
 
 --transplant into a program with headers of its own (include/<program>/, as
-Bellissima's dat00 and dat01 have) writes no declaration into the C file. A global or prototype
-the new C needs and the headers lack goes into variables.h or functions.h at
-its address's place, a missing typedef at the end of structs.h, and where
-functions.h already has a prototype for a function being transplanted, the
-definition's own signature replaces it. For each such prototype that now
-accepts other arguments, the uses in the program's C files (file:line) are
-listed: those may need a cast. A target without headers gets the declarations
-written into its C file.
+Bellissima's dat00 and dat01 have): a prototype the new C needs and the
+headers lack goes into functions.h at its address's place, a missing typedef
+at the end of structs.h, a global into the C file when no other file of the
+program uses it, else into the header of globals tools/decls.py picks (by its
+prefix: docs/workflow.md, "Where a global is declared"), never a variables.h
+that only includes the others; the file includes each header of globals
+whose declarations it uses. Where functions.h already has a prototype for a
+function being transplanted, the definition's own signature replaces it. For
+each such prototype that now accepts other arguments, the uses in the
+program's C files (file:line) are listed: those may need a cast. A target
+without headers gets the declarations written into its C file.
 
 Reads the extracted images (disc/<region>/) and the linked ELFs for function
 boundaries, so run `make` first.
@@ -56,6 +59,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import project  # noqa: E402
+import decls  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CROSS = "mipsel-linux-gnu-"
@@ -815,16 +819,94 @@ class Header:
 
 
 def program_headers(prog):
-    """include/<program>/{structs,variables,functions}.h as Headers, or None
-    for a program that keeps its declarations in its C files."""
+    """include/<program>/structs.h and functions.h as Headers (keys
+    "structs" and "functions"), and each header of its globals
+    (project.variable_headers: variables.h and, where the declarations are
+    split by subsystem, a header per subsystem), keyed by its path from the
+    root; None for a program that keeps its declarations in its C files."""
     d = P.own_include(prog.name)
     if d is None:
         return None
-    d = os.path.join(REPO, d)
-    paths = {k: os.path.join(d, k + ".h") for k in ("structs", "variables", "functions")}
+    paths = {k: os.path.join(REPO, d, k + ".h") for k in ("structs", "functions")}
     if not all(os.path.exists(p) for p in paths.values()):
         return None
-    return {k: Header(p, prog) for k, p in paths.items()}
+    hs = decls.HEADERS[prog.name][0]
+    if not hs:
+        return None
+    out = {k: Header(p, prog) for k, p in paths.items()}
+    for h in hs:
+        out[h] = Header(os.path.join(REPO, h), prog)
+    return out
+
+
+def global_headers(hdrs):
+    """The headers of globals among program_headers(): {path from the root: Header}."""
+    return {k: h for k, h in (hdrs or {}).items() if k not in ("structs", "functions")}
+
+
+def find_global(hdrs, name):
+    """The header of globals that declares `name`, or None."""
+    return next((h for h in global_headers(hdrs).values() if h.find(name)), None)
+
+
+def place_global(hdrs, prog, name, decl, unit, read, write, comment=None, sort_name=None):
+    """Where a new declaration `decl` of global `name`, which C file `unit`
+    (an absolute path) now uses, goes: (None, decl, notes) when no other C
+    file of the program uses it (the caller declares it in the unit), else
+    (Header, the declaration put there, notes) for the header decls.home()
+    picks. Where another user declares the name itself, the first one's line
+    (and the comment directly above it) is what the header gets, noted when
+    it differs from `decl`; each user that declares it that same way
+    (`extern` or common alike) gives up its line and includes the header,
+    read and written through `read` and `write`, and one that declares it
+    otherwise keeps its line, noted. The header takes it at the address of `sort_name` (default `name`; an
+    alias's label). Raises ValueError when no header fits."""
+    rel = os.path.relpath(unit, REPO)
+    others = [u for u in decls.users(prog, name) if u != rel]
+    if not others:
+        return None, decl, []
+    where = decls.home(prog, name, [rel] + others)
+    if where is None:
+        raise ValueError(
+            f"{name} is used by {', '.join([os.path.basename(rel)] + [os.path.basename(u) for u in others])} "
+            f"and no header of globals is named for it: give its prefix (or the name) a "
+            f"header in [programs.{prog}.decl_headers] of the project file")
+    notes, theirs = [], []
+    for u in others:
+        text, lines = decls.drop_unit_decl(read(os.path.join(REPO, u)), name)
+        if lines:
+            theirs.append((u, text, lines))
+    def form(d):
+        # an extern and a common are different declarations to a -G8 unit
+        d = re.sub(r"\s*/\*.*?\*/\s*$", "", d.strip())
+        return d.startswith("extern"), canon(d)
+
+    use = decl
+    if theirs:
+        use = theirs[0][2][-1].strip()
+        if form(use) != form(decl):
+            notes.append(f"kept {theirs[0][0]}'s `{signature(re.sub(r'/[*].*', '', use))}` "
+                         f"(candidate: `{signature(decl)}`)")
+        comment = "\n".join(theirs[0][2][:-1]) or comment
+    for u, text, lines in theirs:
+        if form(lines[-1]) == form(use):
+            write(os.path.join(REPO, u), decls.add_include(text, where))
+        else:
+            notes.append(f"{u} keeps its own `{signature(re.sub(r'/[*].*', '', lines[-1]))}`")
+    h = hdrs[where]
+    h.insert((comment + "\n" if comment else "") + use, sort_name or name)
+    return h, use, notes
+
+
+def unit_includes(hdrs, text):
+    """The headers of globals (from the root) that declare a name the C text
+    uses outside comments and literals, and are not umbrellas."""
+    code = set(re.findall(r"\b[A-Za-z_]\w*\b", blank_noncode(text)))
+    out = []
+    for k, h in global_headers(hdrs).items():
+        if any(e["name"] in code for e in h.entries() if e["name"]):
+            out.append(k)
+    return out
 
 
 def callers(prog, name):
@@ -916,8 +998,9 @@ def transplant(src, tgt, rows, amap, path, region):
     macros = {}         # macro -> (source file, #define line)
     owns = {}           # target function transplanted -> its definition's prototype
     reconcile_later = set()   # callees whose arity disagrees with their definition
-    added = collections.defaultdict(list)   # header -> names added to it
-    decls, includes, types = {}, [], {}
+    added = collections.defaultdict(list)   # file (from the root) -> names added to it
+    unit_decls = {}     # global -> declaration this file gets (no other file uses it)
+    known, includes, types = {}, [], {}
     body = target.text
 
     def target_name(b, kind):
@@ -1104,12 +1187,12 @@ def transplant(src, tgt, rows, amap, path, region):
                     differs = (h is not None and canon(h["text"]) != canon(d)
                                and not (arity(h["text"], n) is None
                                         and return_type(h["text"], n) == return_type(d, n)))
-                    return ((n in decls and canon(decls[n]) != canon(d))
+                    return ((n in known and canon(known[n]) != canon(d))
                             or (n != own_name and is_function(d, n) and differs)
                             or canon(here or d) != canon(d))
             else:
                 def clashes(n, d):
-                    return ((n in decls and signature(decls[n]) != signature(d))
+                    return ((n in known and signature(known[n]) != signature(d))
                             or (signature(defined_in(body, n) or d) != signature(d)))
             clash = [n for n, d in list(mine.items()) + [(own_name, own)] if clashes(n, d)]
             if clash:
@@ -1121,7 +1204,7 @@ def transplant(src, tgt, rows, amap, path, region):
             progress = True
             pending.remove(name)
             for n, d in mine.items():
-                decls.setdefault(n, d)
+                known.setdefault(n, d)
                 # A callee this program already defines: the post-pass gives
                 # the header its definition's prototype.
                 if hdrs and is_function(d, n) and n in tgt.prog.c_defs:
@@ -1134,10 +1217,28 @@ def transplant(src, tgt, rows, amap, path, region):
                             is_function(d, n) or re.search(r"\[\s*\]", d) or "=" in d):
                         d = "extern " + d
                     kind = "functions" if is_function(d, n) else "variables"
-                    e = next((h.find(n) for h in hdrs.values() if h.find(n)), None)
-                    if not e:
-                        hdrs[kind].insert(d, n)
-                        added[kind].append(n)
+                    holder = hdrs["functions"] if kind == "functions" else find_global(hdrs, n)
+                    e = holder.find(n) if holder else None
+                    if not e and kind == "variables" and (
+                            n in unit_decls or decls.drop_unit_decl(body, n)[1]):
+                        continue        # the file declares it itself
+                    if not e and kind == "functions":
+                        holder.insert(d, n)
+                        added[os.path.relpath(holder.path, REPO)].append(n)
+                    elif not e:
+                        try:
+                            holder, d2, why = place_global(
+                                hdrs, tgt.prog.name, n, d, os.path.abspath(path),
+                                lambda f: open(f).read(), lambda f, t: open(f, "w").write(t))
+                        except ValueError as err:
+                            notes.append((name, str(err) + "; declared in this file"))
+                            holder, d2, why = None, d, []
+                        notes += [(name, w) for w in why]
+                        if holder is None:
+                            unit_decls[n] = d2
+                            added[os.path.relpath(path, REPO)].append(n)
+                        else:
+                            added[os.path.relpath(holder.path, REPO)].append(n)
                     elif kind == "variables" and canon(e["text"]) != canon(d):
                         # An existing declaration is the program's, but a
                         # qualifier the source has (volatile: the reloads)
@@ -1146,7 +1247,7 @@ def transplant(src, tgt, rows, amap, path, region):
                         # there for a function already matching with it.
                         if unqualified(e["text"]) == unqualified(d) and \
                                 len(re.findall(QUALIFIERS, d)) > len(re.findall(QUALIFIERS, e["text"])):
-                            hdrs["variables"].replace(n, d)
+                            holder.replace(n, d)
                             qualified[n] = (signature(e["text"]), signature(d))
                         elif (not callers(tgt.prog, n)
                               or re.fullmatch(r"(unsigned )?char \w+\[\]", signature(e["text"]))):
@@ -1154,7 +1255,7 @@ def transplant(src, tgt, rows, amap, path, region):
                             # has the placeholder for an object of unknown type:
                             # the header's type was a guess, the source's is the
                             # definition's.
-                            hdrs["variables"].replace(n, d)
+                            holder.replace(n, d)
                             qualified[n] = (signature(e["text"]), signature(d))
                         else:
                             notes.append((name, f"{n}: header declares "
@@ -1178,7 +1279,9 @@ def transplant(src, tgt, rows, amap, path, region):
             for inc in cs.includes:
                 if re.match(r"(%s)/" % "|".join(PROGRAMS), inc):
                     continue        # a program's own headers: the target has its own
-                for i2 in (["structs.h", "psyq/kernel.h"] if inc == "variables.h" else [inc]):
+                # the boot program's globals are not the target's
+                boot_vars = os.path.relpath(P.boot.variables, P.include_root)
+                for i2 in (["structs.h", "psyq/kernel.h"] if inc == boot_vars else [inc]):
                     if i2 not in includes:
                         includes.append(i2)
             if src_hdrs and not hdrs:
@@ -1237,11 +1340,20 @@ def transplant(src, tgt, rows, amap, path, region):
             if rt_old != rt_new:
                 returns[n] = (rt_old, rt_new, [w for w, _ in calls])
     # Includes after common.h, declarations before the first function.
+    # With headers of its own: structs.h and functions.h, each header of
+    # globals that declares something the file uses, and the globals only
+    # this file uses declared at its top.
     if hdrs:
-        includes += [f"{tgt.prog.name}/{k}.h" for k in ("structs", "variables", "functions")]
+        includes += [os.path.relpath(hdrs[k].path, os.path.join(REPO, P.include_root))
+                     for k in ("structs", "functions")]
     have = set(re.findall(r'^#include "([^"]+)"', body, re.M))
     add = "".join(f'#include "{i}"\n' for i in includes if i not in have)
     body = body.replace('#include "common.h"\n', '#include "common.h"\n' + add, 1)
+    if hdrs:
+        for h in unit_includes(hdrs, body):
+            body = decls.add_include(body, h)
+        if unit_decls:
+            body = decls.add_unit_decls(body, [d for _, d in sorted(unit_decls.items())])
     # Macros go after the includes, unless the file or a target header has them.
     hdr_text = "".join(open(h.path).read() for h in (hdrs or {}).values())
     new_macros = [(n, f, l) for n, (f, l) in sorted(macros.items())
@@ -1254,12 +1366,12 @@ def transplant(src, tgt, rows, amap, path, region):
     extra = dict(qualified=qualified, arities=arities, returns=returns,
                  macros=[n for n, _, _ in new_macros])
     if hdrs:
-        # Typedefs the file needs go to structs.h; nothing is declared in the C file.
+        # Typedefs the file needs go to structs.h.
         have_types = {e["name"] for e in hdrs["structs"].entries()}
         for _, text, t in sorted(types.values()):
             if t not in have_types:
                 hdrs["structs"].append_type(text)
-                added["structs"].append(t)
+                added[os.path.relpath(hdrs["structs"].path, REPO)].append(t)
         for h in hdrs.values():
             h.save()
         open(path, "w").write(body)
@@ -1269,7 +1381,7 @@ def transplant(src, tgt, rows, amap, path, region):
     existing.items = top_level(body)
     have_types = {it[1] for it in existing.items if it[0] == "decl"}
     new_types = [t for _, t, _ in sorted(types.values()) if t not in have_types]
-    new_decls = [d for n, d in sorted(decls.items(), key=lambda x: x[0])
+    new_decls = [d for n, d in sorted(known.items(), key=lambda x: x[0])
                  if not any(it[0] == "decl" and not it[1].startswith("INCLUDE_")
                             and re.search(rf"\b{n}\b", it[1])
                             for it in existing.items)]
@@ -1360,8 +1472,8 @@ def main():
             print(f"  {name:<22} kept: {why}")
         for name, why in dict.fromkeys(notes):
             print(f"  {name:<22} note: {why}")
-        for kind, names in added.items():
-            print(f"  include/{args.target}/{kind}.h: added {', '.join(names)}")
+        for where, names in added.items():
+            print(f"  {where}: added {', '.join(names)}")
         for n, (old, new, calls) in changed.items():
             print(f"  {n:<22} prototype changed:\n      was {old}\n      now {new}")
             print("      uses that may need a cast: "

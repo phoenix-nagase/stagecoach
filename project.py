@@ -68,6 +68,13 @@ def _range(v, where):
     return (v[0], v[1])
 
 
+def _decl_headers(v, where):
+    if not isinstance(v, dict) or not all(
+            isinstance(h, str) and h.endswith(".h") and "/" not in h for h in v.values()):
+        raise ProjectError(f"{where}: want {{prefix = \"<header>.h\", ...}}, got {v!r}")
+    return tuple(sorted(v.items()))
+
+
 @dataclasses.dataclass(frozen=True)
 class Program:
     """One linked program: the boot executable or one loaded at run time."""
@@ -84,6 +91,8 @@ class Program:
     description: str          # its row in README.md's Status table
     category: str             # its category in an objdiff report
     boot: bool                # the boot executable (built first, always present)
+    decl_headers: tuple = ()  # ((prefix or name, header), ...): where a shared
+                              # declaration goes when no header is named for its prefix
 
     @property
     def rodata(self):
@@ -171,7 +180,9 @@ class Project:
                                   else f"symbol_addrs.{name}.txt"),
                     sdata_g=p.get("sdata_g", 0), doc=p.get("doc", ""),
                     description=p.get("description", name),
-                    category=p.get("category", name), boot=i == 0)
+                    category=p.get("category", name), boot=i == 0,
+                    decl_headers=_decl_headers(p.get("decl_headers", {}),
+                                               where + ".decl_headers"))
             except KeyError as e:
                 raise ProjectError(f"{where}: no {e.args[0]}") from None
         if not self.programs:
@@ -388,6 +399,8 @@ def main(argv=None):
             print(f"  program {p.name:<6} load 0x{p.load:08X} gp 0x{p.gp:08X} "
                   f"text 0x{p.text[0]:08X}-0x{p.text[1]:08X} {p.sources}/ {p.include}/ "
                   f"{p.symbols} -G{p.sdata_g}")
+            if p.decl_headers:
+                print("    decl_headers " + " ".join(f"{k}={h}" for k, h in p.decl_headers))
         for t in P.release_tags():
             r = P.releases.get(t)
             if r:

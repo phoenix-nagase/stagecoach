@@ -15,8 +15,8 @@ stagecoach.toml) is USA: "USA" below means the reference release.
 
 The range START..END (USA addresses, or symbol names) is the part of the
 program's raw data split that the unit owns. For every symbol the USA ELF has
-in it, the tool takes the type the unit's C sees (the declaration in the
-program's variables.h or in the unit, read with clang), reads the object's
+in it, the tool takes the type the unit's C sees (the declaration in one of
+the program's headers of globals or in the unit, read with clang), reads the object's
 bytes from the USA image and writes `T name = initialiser;`:
 
   - integers by their type, pointers as the symbol they address (cast where
@@ -50,8 +50,10 @@ yaml and regionmap.txt are then edited by hand (docs/workflow.md, "One
 source for data the releases do not share").
 
 --write puts the definitions in src/<program>/<unit>.c above its first
-function, removes each object's line from the program's variables.h when no
-other file uses the name (it stays, as `extern`, when one does), and turns
+function, removes each object's line from the program's header of globals
+that declares it (variables.h, or a header per subsystem: project.py,
+variable_headers) when no other file uses the name (it stays, as `extern`,
+when one does), and turns
 the raw `data` subsegment at START in config/<reference>/<program>.yaml into
 `[START, <section>, <unit>]`, followed by a raw one at END. Then: `make split`,
 `make`, and `tools/regionmap.py <region> --write` with a split and a build for
@@ -77,11 +79,11 @@ the yaml joins to the unit's piece, and its definition placed by hand
 between the functions whose literals it falls between.
 
 --commons moves each common (`int x;`, no extern) that a single unit uses
-from the program's variables.h into that unit, unchanged: the same `.comm`,
+from the program's headers of globals into that unit, unchanged: the same `.comm`,
 placed by the linker as before, declared where it is used.
 
---decls moves each declaration of the program's variables.h, `extern` or
-common, that a single unit uses (tools/decls.py: a file that only defines
+--decls moves each declaration of the program's headers of globals, `extern`
+or common, that a single unit uses (tools/decls.py: a file that only defines
 the object, such as commons.c, is not a user) into that unit, as the same
 line, with the comment above it, after the unit's `#include` lines. The
 compiler sees the same declaration before the same code, so nothing in the
@@ -106,6 +108,7 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "analysis"))
 import project  # noqa: E402
+import decls  # noqa: E402
 
 P = project.load()
 
@@ -116,7 +119,9 @@ CLANG = ["clang", "--target=mipsel-unknown-none-elf", "-std=gnu89", "-fsyntax-on
          "-I" + P.include_root, f"-Ibuild/{REF}", "-D__GNUC__=2", "-D" + P.region_macro(REF),
          "-Wno-everything"]
 SRC = {p.name: p.sources for p in P.programs.values()}
-VARIABLES = {p.name: p.variables for p in P.programs.values()}
+# The headers of each program's globals: variables.h and, where the
+# declarations are split by subsystem, a header per subsystem beside it.
+HEADERS = {p.name: P.variable_headers(p.name) for p in P.programs.values()}
 REGIONS = list(P.release_tags())
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 
@@ -662,6 +667,27 @@ def header_decls(path):
     return lines, out
 
 
+def program_decls(prog):
+    """({header: lines}, {name: (header, line index, match)}) for the one-line
+    declarations of every header of the program's globals (paths from the
+    root); a name declared in two is the first's."""
+    lines, out = {}, {}
+    for h in HEADERS[prog]:
+        path = os.path.join(REPO, h)
+        if not os.path.exists(path):
+            continue
+        lines[h], found = header_decls(path)
+        for name, (i, m) in found.items():
+            out.setdefault(name, (h, i, m))
+    return lines, out
+
+
+def all_header_decls(prog):
+    """{name: (line index, match)} over every header of the program's
+    globals, as header_decls gives one header's (lay_out reads the match)."""
+    return {n: (i, m) for n, (_, i, m) in program_decls(prog)[1].items()}
+
+
 def definition(m, t, init, count):
     """The definition text from a declaration's match: `extern` dropped, an
     unsized array sized, the initialiser added, the trailing comment kept."""
@@ -742,7 +768,7 @@ def plan(prog, unit, start, end, section, regions=None):
     images = release_images(prog, usa, by_addr, regions)
     w = Writer(types, images, by_addr, by_name, variables, functions, (usa.load, usa.end))
     w.later = later
-    _, hdecls = header_decls(os.path.join(REPO, VARIABLES[prog]))
+    hdecls = all_header_decls(prog)
     small = 0
     if section == ".data":
         import batch
@@ -1110,32 +1136,38 @@ def with_comments(block, comments):
 
 def write_header(prog, unit, defined, comments=None):
     """Drop the header lines of the names only this unit uses; make the
-    others `extern`. Returns (removed, kept). Given a dict `comments`, a
-    whole-line comment directly above a dropped line goes with it, into
-    `comments` {name: lines}."""
-    path = os.path.join(REPO, VARIABLES[prog])
-    lines, decls = header_decls(path)
-    removed, kept, drop = [], [], set()
+    others `extern`, each in the header of globals that declares it.
+    Returns (removed, kept). Given a dict `comments`, a whole-line comment
+    directly above a dropped line goes with it, into `comments` {name:
+    lines}."""
+    all_lines, found = program_decls(prog)
+    removed, kept = [], []
+    drops = collections.defaultdict(set)
     for name in defined:
-        if name not in decls:
+        if name not in found:
             continue
-        i, m = decls[name]
+        h, i, m = found[name]
+        lines = all_lines[h]
         if other_users(prog, name, unit):
             kept.append(name)
             if not m.group("ext"):
                 indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
                 lines[i] = indent + "extern " + lines[i].lstrip()
+                drops.setdefault(h, set())      # written again
         else:
             removed.append(name)
-            drop.add(i)
+            drops[h].add(i)
     if comments is not None:
         for name in removed:
-            i = decls[name][0]
+            h, i, _ = found[name]
+            lines = all_lines[h]
             c = header_comment(lines, i)
-            if c < i and comment_goes(lines, i, drop):
-                drop.update(range(c, i))
+            if c < i and comment_goes(lines, i, drops[h]):
+                drops[h].update(range(c, i))
                 comments[name] = lines[c:i]
-    write_text(path, "\n".join(l for i, l in enumerate(lines) if i not in drop))
+    for h, drop in drops.items():
+        write_text(os.path.join(REPO, h),
+                   "\n".join(l for i, l in enumerate(all_lines[h]) if i not in drop))
     return removed, kept
 
 
@@ -1210,11 +1242,12 @@ def reference_only_block(prog, unit, block, defined):
     """The definitions for the reference release alone: the other releases see the objects as
     `extern` (the header lines that --write removes) and assemble the range
     from their own images (`raw` in config/<region>/regionmap.txt)."""
-    lines, decls = header_decls(os.path.join(REPO, VARIABLES[prog]))
+    lines, decls = program_decls(prog)
     externs = []
     for name in defined:
         if name in decls and not other_users(prog, name, unit):
-            text = lines[decls[name][0]].strip()
+            h, i, _ = decls[name]
+            text = lines[h][i].strip()
             externs.append(text if text.startswith("extern") else "extern " + text)
     return ([f"#ifdef {P.region_macro(REF)} /* REGION(data): defined for {REF.upper()} only; the other releases "
              "differ here and keep the range as assembly */"] + block +
@@ -1376,9 +1409,9 @@ def char_array_names(prog, unit):
     arrays (`char NAME[]`, `extern char NAME[8]`): the strings a range of
     mixed objects may hold."""
     text = read_text(os.path.join(REPO, SRC[prog], unit + ".c"), encoding="latin-1")
-    hdr = os.path.join(REPO, VARIABLES[prog])
-    if os.path.exists(hdr):
-        text += read_text(hdr, encoding="latin-1")
+    for h in HEADERS[prog]:
+        if os.path.exists(os.path.join(REPO, h)):
+            text += read_text(os.path.join(REPO, h), encoding="latin-1")
     return set(re.findall(r"\bchar\s+(\w+)\s*\[[^\]]*\]\s*;", text))
 
 
@@ -1427,7 +1460,7 @@ def strings_to_literals(prog, unit, start, end, write, section=".rodata", mixed=
         write_text(path, text, encoding="latin-1")
         removed, _ = write_header(prog, unit, [n for n, _ in strings])
         print(f"{SRC[prog]}/{unit}.c: {len(strings)} string(s) written as literals; "
-              f"{VARIABLES[prog]}: {len(removed)} line(s) removed", file=sys.stderr)
+              f"headers of globals: {len(removed)} line(s) removed", file=sys.stderr)
     return 0
 
 
@@ -1500,7 +1533,7 @@ def release_objects(prog, unit, region, section):
                variables, functions, (b.load, b.end))
     w.later = clang_unit(path, region=region)[2]
     w.literal_spans = spans
-    _, hdecls = header_decls(os.path.join(REPO, VARIABLES[prog]))
+    hdecls = all_header_decls(prog)
     small = 0
     if section == ".data":
         import batch
@@ -1667,50 +1700,55 @@ def all_releases(prog, unit, section, write):
     return 0
 
 
+def one_unit(prog, kind):
+    """{header: [(name, units)]}: the declarations of `kind` (extern or
+    common) in each header of the program's globals that one unit alone
+    uses (tools/decls.py)."""
+    out = collections.OrderedDict((h, []) for h in HEADERS[prog])
+    for h, name, k, cls, users in decls.rows(prog):
+        if k == kind and cls == "one unit":
+            out.setdefault(h, []).append((name, users))
+    return out
+
+
 def move_commons(prog, write):
     """Move each common (`int x;`, no extern) that one unit alone uses from
-    the program's variables.h into that unit, as the same line. Nothing in
-    the build changes: it is the same `.comm`, which the linker still places
-    at the address the split data or the linker script gives the name."""
-    import decls
-    path = os.path.join(REPO, VARIABLES[prog])
-    lines, hdecls = header_decls(path)
+    the program's headers of globals into that unit, as the same line.
+    Nothing in the build changes: it is the same `.comm`, which the linker
+    still places at the address the split data or the linker script gives
+    the name."""
     by_unit = collections.OrderedDict()
-    drop = set()
-    for name, users in decls.classify(prog, VARIABLES[prog]).get(("common", "one unit"), []):
-        if name not in hdecls:
+    kept = {}
+    for h, found in one_unit(prog, "common").items():
+        if not found:
             continue
-        i, _ = hdecls[name]
-        unit = os.path.basename(users[0])[:-2]
-        by_unit.setdefault(unit, []).append((i, lines[i].strip()))
-        drop.add(i)
+        lines, hdecls = header_decls(os.path.join(REPO, h))
+        drop = set()
+        for name, users in found:
+            if name not in hdecls:
+                continue
+            i, _ = hdecls[name]
+            unit = os.path.basename(users[0])[:-2]
+            by_unit.setdefault(unit, []).append((h, i, lines[i].strip()))
+            drop.add(i)
+        if drop:
+            kept[h] = [l for i, l in enumerate(lines) if i not in drop]
     for unit, items in by_unit.items():
         block = [f"/* {unit}'s uninitialised data: commons, which the linker places. */"] + \
-                [text for _, text in sorted(items)]
+                [text for _, _, text in sorted(items)]
         if write:
             write_unit(prog, unit, block)
         else:
             print("\n".join([f"// {SRC[prog]}/{unit}.c"] + block + [""]))
     if write:
-        write_text(path, "\n".join(l for i, l in enumerate(lines) if i not in drop))
-        print(f"{len(drop)} common(s) moved into {len(by_unit)} unit(s)", file=sys.stderr)
+        for h, lines in kept.items():
+            write_text(os.path.join(REPO, h), "\n".join(lines))
+        print(f"{sum(len(v) for v in by_unit.values())} common(s) moved into "
+              f"{len(by_unit)} unit(s)", file=sys.stderr)
     return 0
 
 
-HEADING = "/* Used by this file alone; defined in another (a common in commons.c). */"
-
-
-def include_end(lines):
-    """Index of the line after the unit's opening `#include` lines: where
-    declarations go so that everything below sees them."""
-    end = 0
-    for i, line in enumerate(lines):
-        s = line.strip()
-        if s.startswith("#include"):
-            end = i + 1
-        elif s and not s.startswith(("#", "/*", "*", "//")):
-            break
-    return end
+include_end = decls.include_end
 
 
 def guarded(lines):
@@ -1775,47 +1813,52 @@ def plan_decls(lines, moves):
 
 def add_decls(path, block):
     """Put block (declaration lines) after the unit's #include lines, under
-    HEADING (appended to the block already there)."""
+    decls.HEADING (appended to the block already there)."""
     block = [l.encode("utf-8").decode("latin-1") for l in block]
-    lines = read_text(path, encoding="latin-1").split("\n")
-    if HEADING in lines:
-        k = lines.index(HEADING) + 1
-        while k < len(lines) and lines[k].strip():
-            k += 1
-        new = lines[:k] + block + lines[k:]
-    else:
-        k = include_end(lines)
-        new = lines[:k] + ["", HEADING] + block + lines[k:]
-    write_text(path, "\n".join(new), encoding="latin-1")
+    write_text(path, decls.add_unit_decls(read_text(path, encoding="latin-1"), block),
+               encoding="latin-1")
 
 
 def move_decls(prog, write):
     """Move each declaration that one unit alone uses from the program's
-    variables.h into that unit (--decls)."""
-    import decls
-    path = os.path.join(REPO, VARIABLES[prog])
-    lines, hdecls = header_decls(path)
-    skip = guarded(lines)
-    moves = {}
+    headers of globals into that unit (--decls)."""
+    found = collections.OrderedDict((h, []) for h in HEADERS[prog])
     for kind in ("extern", "common"):
-        for name, users in decls.classify(prog, VARIABLES[prog]).get((kind, "one unit"), []):
+        for h, got in one_unit(prog, kind).items():
+            found[h] += got
+    blocks, moved, kept = collections.OrderedDict(), 0, {}
+    for h, items in found.items():
+        if not items:
+            continue
+        lines, hdecls = header_decls(os.path.join(REPO, h))
+        skip = guarded(lines)
+        moves = {}
+        for name, users in items:
             if name not in hdecls:
-                print(f"{name}: not a one-line declaration, left", file=sys.stderr)
+                print(f"{name}: not a one-line declaration in {h}, left", file=sys.stderr)
                 continue
             i, _ = hdecls[name]
             if i in skip:
-                print(f"{name}: under #if in the header, left", file=sys.stderr)
+                print(f"{name}: under #if in {h}, left", file=sys.stderr)
                 continue
             moves[i] = os.path.basename(users[0])[:-2]
-    kept, blocks = plan_decls(lines, moves)
+        if not moves:
+            continue
+        kept[h], got = plan_decls(lines, moves)
+        moved += len(moves)
+        for unit, block in got.items():
+            if unit in blocks:
+                blocks[unit].append("")
+            blocks.setdefault(unit, []).extend(block)
     for unit, block in blocks.items():
         if write:
             add_decls(os.path.join(REPO, SRC[prog], unit + ".c"), block)
         else:
             print("\n".join([f"// {SRC[prog]}/{unit}.c"] + block + [""]))
     if write:
-        write_text(path, "\n".join(kept))
-        print(f"{len(moves)} declaration(s) moved into {len(blocks)} unit(s)", file=sys.stderr)
+        for h, lines in kept.items():
+            write_text(os.path.join(REPO, h), "\n".join(lines))
+        print(f"{moved} declaration(s) moved into {len(blocks)} unit(s)", file=sys.stderr)
     return 0
 
 
@@ -1853,12 +1896,12 @@ def main(argv=None):
     ap.add_argument("--owners", action="store_true",
                     help="list the symbols of the range with the units that refer to each")
     ap.add_argument("--commons", action="store_true",
-                    help="move the commons that one unit alone uses from variables.h into "
-                         "that unit (with --write; without, print them)")
+                    help="move the commons that one unit alone uses from the headers of "
+                         "globals into that unit (with --write; without, print them)")
     ap.add_argument("--decls", action="store_true",
                     help="move every declaration that one unit alone uses (extern or common) "
-                         "from variables.h into that unit, after its #include lines (with "
-                         "--write; without, print them)")
+                         "from the headers of globals into that unit, after its #include "
+                         "lines (with --write; without, print them)")
     ap.add_argument("--strings", action="store_true",
                     help="read-only data: write the strings of the range as literals where "
                          "the unit's C names them, and make the range the unit's .rodata")
@@ -1931,7 +1974,7 @@ def main(argv=None):
             print(f"carried the header comment of {' '.join(comments)}; check that each "
                   f"is about that object alone", file=sys.stderr)
         print(f"{SRC[prog]}/{unit}.c: {len(defined)} object(s) defined, "
-              f"{end - start} bytes; {VARIABLES[prog]}: {len(removed)} line(s) removed, "
+              f"{end - start} bytes; headers of globals: {len(removed)} line(s) removed, "
               f"{len(kept)} kept as extern ({' '.join(kept) or 'none'})", file=sys.stderr)
     if args.reference_only:
         import regions as regs

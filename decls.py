@@ -24,14 +24,25 @@ declarations split by subsystem (project.py, variable_headers). Each
              objects does.
 
 A declaration only some releases build (under `#if`) is placed if any
-release's ELF places it. --list gives each declaration's header after its
-users; --headers puts the externs and commons of a header in one row. Only top-level declarations count: the members of a
-struct written in the header are not declarations of their own, and neither
-is a struct or union definition with no declarator.
+release's ELF places it, and a name counts once per program: its
+`#ifdef`/`#else` variants are one row, the first's header's. --list gives
+each declaration's header after its users; --headers puts the externs and
+commons of a header in one row. Only top-level declarations count: the
+members of a struct written in the header are not declarations of their own,
+and neither is a struct or union definition with no declarator.
 
 Comments are ignored when counting uses. Reads the linked ELFs of every
 release that is built (run make, or tools/allregions.sh).
 This measures the header half of moving the data into C (README roadmap).
+
+The tools that add a declaration (integrate.py, twins.py --transplant,
+idioms.py) place it with this module: in the unit when no other C file of
+the program uses the name, else in the header home() picks: the one named
+for the name's prefix (hud_x: hud.h) or that the project file's
+[programs.<name>.decl_headers] gives it, else the one the users' file names
+give, else the one more than half of them include. A variables.h that only
+includes the subsystem headers (umbrella()) gets none (docs/workflow.md,
+"Where a global is declared").
 """
 import argparse
 import collections
@@ -189,14 +200,20 @@ def uses(text):
 
 def rows(prog):
     """[(header, name, kind, class, units)] for one program's headers of
-    globals, header by header, each in its order."""
+    globals, header by header, each in its order; a name once, where it is
+    first declared."""
     headers, src = HEADERS[prog]
     defined = placed_symbols(prog)
     texts = {os.path.relpath(f, REPO): uses(COMMENT.sub(" ", open(f).read()))
              for f in sorted(glob.glob(os.path.join(REPO, src, "*.c")))}
-    out = []
+    out, seen = [], set()
     for header in headers:
         for name, kind, st in declarations(os.path.join(REPO, header)):
+            # once per program: a name declared once per #if branch
+            # (`#ifdef REGION_X` / `#else`), or in two headers, is one row
+            if name in seen:
+                continue
+            seen.add(name)
             pat = re.compile(r"\b%s\b" % re.escape(name))
             users = [f for f, t in texts.items() if pat.search(t)]
             symbol = (part(st) or (name, name))[1]
@@ -222,6 +239,231 @@ def per_header(found):
     for h, _, _, cls, _ in found:
         out.setdefault(h, collections.Counter())[cls] += 1
     return out
+
+
+
+# ------------------------------------------------------------------ placing
+#
+# Where a new declaration goes (integrate.py, twins.py, idioms.py): in the
+# unit when no other C file of the program uses the name, else in the header
+# of globals home() picks. The program's variables.h, where it only includes
+# the subsystem headers (umbrella()), never gets one.
+
+HEADING = "/* Used by this file alone; defined in another (a common in commons.c). */"
+
+
+def umbrella(header, headers=None):
+    """Whether a header of globals (a path from the root) declares nothing
+    and includes another of its program's (`headers`, default the
+    program's): a variables.h that only gathers the subsystem headers."""
+    path = os.path.join(REPO, header)
+    if not os.path.exists(path) or declarations(path):
+        return False
+    if headers is None:
+        headers = HEADERS[P.program_of_path(header)][0]
+    incs = re.findall(r'^\s*#\s*include\s*"([^"]+)"', COMMENT.sub(" ", open(path).read()), re.M)
+    return any(os.path.normpath(os.path.join(P.include_root, i)) in
+               {os.path.normpath(h) for h in headers if h != header} for i in incs)
+
+
+def targets(prog):
+    """The headers of globals a new declaration of the program can go in:
+    every one but an umbrella."""
+    hs = HEADERS[prog][0]
+    return [h for h in hs if not umbrella(h, hs)]
+
+
+def unit_texts(prog):
+    """{C file from the root: its uses()} for every C file of the program."""
+    return {os.path.relpath(f, REPO): uses(COMMENT.sub(" ", open(f, encoding="latin-1").read()))
+            for f in sorted(glob.glob(os.path.join(REPO, HEADERS[prog][1], "*.c")))}
+
+
+def users(prog, name, texts=None):
+    """The C files (from the root) of the program that use `name`."""
+    pat = re.compile(r"\b%s\b" % re.escape(name))
+    return [f for f, t in (texts if texts is not None else unit_texts(prog)).items()
+            if pat.search(t)]
+
+
+def keyed(prog, name):
+    """The header (from the root) a name's prefix gives: the project file's
+    [programs.<prog>] decl_headers entry for the longest key that is the name
+    or starts it before a `_`, else the header named for the part of the
+    name before its first `_` (hud_x: hud.h)."""
+    p = P.program(prog)
+    table = dict(p.decl_headers)
+    keys = [k for k in table if name == k or name.startswith(k + "_")]
+    if keys:
+        return os.path.join(p.include, table[max(keys, key=len)])
+    return os.path.join(p.include, name.split("_")[0] + ".h")
+
+
+def _one(counts):
+    top = counts.most_common(2)
+    if top and (len(top) == 1 or top[0][1] > top[1][1]):
+        return top[0][0]
+    return None
+
+
+def home(prog, name, units):
+    """The header of globals (from the root) for a declaration of `name`
+    that the C files `units` (from the root) share, or None when nothing
+    decides: the header its prefix gives (keyed()), else the one the users'
+    file names give the most of them (menu_select.c: menu.h), else the one
+    more than half of them include; a program with a single header that is not an
+    umbrella, that one."""
+    hs = targets(prog)
+    own = keyed(prog, name)
+    if own in hs:
+        return own
+    stems = collections.Counter(keyed(prog, os.path.splitext(os.path.basename(u))[0])
+                                for u in units)
+    got = _one(collections.Counter({h: n for h, n in stems.items() if h in hs}))
+    if got:
+        return got
+    inc = collections.Counter()
+    for u in units:
+        if not os.path.exists(os.path.join(REPO, u)):
+            continue
+        text = COMMENT.sub(" ", open(os.path.join(REPO, u), encoding="latin-1").read())
+        for i in set(re.findall(r'^\s*#\s*include\s*"([^"]+)"', text, re.M)):
+            h = os.path.join(P.include_root, i)
+            if h in hs:
+                inc[h] += 1
+    got = _one(inc)
+    if got and inc[got] * 2 > len(units):
+        return got
+    return hs[0] if len(hs) == 1 else None
+
+
+def include_end(lines):
+    """Index of the line after the unit's opening `#include` lines: where
+    declarations go so that everything below sees them."""
+    end = 0
+    for i, line in enumerate(lines):
+        s = line.strip()
+        if s.startswith("#include"):
+            end = i + 1
+        elif s and not s.startswith(("#", "/*", "*", "//")):
+            break
+    return end
+
+
+def add_unit_decls(text, block):
+    """A unit's text with block (declaration lines) after its #include
+    lines, under HEADING (appended to the block already there)."""
+    lines = text.split("\n")
+    if HEADING in lines:
+        k = lines.index(HEADING) + 1
+        while k < len(lines) and lines[k].strip():
+            k += 1
+        new = lines[:k] + block + lines[k:]
+    else:
+        k = include_end(lines)
+        new = lines[:k] + ["", HEADING] + block + lines[k:]
+    return "\n".join(new)
+
+
+INCLUDE = re.compile(r'^#include "([^"]+)"')
+
+
+def add_include(text, header):
+    """A unit's text with `#include "<header>"` (header from the root), if it
+    lacks it: in name order among the includes of its program's headers of
+    globals, else after its program's structs.h, else before its
+    functions.h, else after the last #include."""
+    inc = os.path.relpath(header, P.include_root)
+    lines = text.split("\n")
+    found = [(i, INCLUDE.match(l).group(1)) for i, l in enumerate(lines) if INCLUDE.match(l)]
+    if any(f == inc for _, f in found):
+        return text
+    d = os.path.dirname(inc)
+    mine = [(i, f) for i, f in found if os.path.dirname(f) == d]
+    peers = [(i, f) for i, f in mine
+             if os.path.basename(f) not in ("structs.h", "functions.h", "common.h")]
+    if peers:
+        later = [i for i, f in peers if f > inc]
+        at = later[0] if later else peers[-1][0] + 1
+    elif any(os.path.basename(f) == "structs.h" for _, f in mine):
+        at = [i for i, f in mine if os.path.basename(f) == "structs.h"][-1] + 1
+    elif any(os.path.basename(f) == "functions.h" for _, f in mine):
+        at = [i for i, f in mine if os.path.basename(f) == "functions.h"][0]
+    else:
+        at = found[-1][0] + 1 if found else 0
+    lines[at:at] = [f'#include "{inc}"']
+    return "\n".join(lines)
+
+
+def _code_lines(text):
+    """Each line of text with comments and literals blanked, and whether it
+    starts at brace depth 0."""
+    blank = re.sub(r'/\*.*?\*/|//[^\n]*|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'',
+                   lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    out, depth = [], 0
+    for line in blank.split("\n"):
+        out.append((line, depth == 0))
+        depth += line.count("{") - line.count("}")
+    return out
+
+
+# a one-line declaration: of a global, a prototype or a PART_NAME (no definition)
+ONE_LINE_DECL = re.compile(r"^(?!static\b|typedef\b)[A-Za-z_][^={};]*;\s*(/\*.*\*/)?$")
+# the heading of a unit's block of definitions or commons (datac.py)
+BLOCK_HEADING = re.compile(r"^/\*\s*\w+'s\s")
+
+
+def _empty_heading(lines, h):
+    """Whether nothing is left under HEADING (at lines[h]): the line after it
+    is blank and, past blank lines and comments, the next is no one-line
+    declaration, or comes under the heading of another block (`/* <unit>'s
+    uninitialised data ...`)."""
+    if h + 1 < len(lines) and lines[h + 1].strip():
+        return False
+    for line in lines[h + 1:]:
+        s = line.strip()
+        if BLOCK_HEADING.match(s):
+            return True
+        if not s or s.startswith(("/*", "*", "//")) or s.endswith("*/"):
+            continue
+        return not ONE_LINE_DECL.match(s)
+    return True
+
+
+def drop_unit_decl(text, name):
+    """(text without it, [its comment lines and line]) for a unit's own
+    one-line file-scope declaration of `name` (`extern T name;` or a common
+    `T name;`, not a definition), with the whole-line comment directly above
+    it when nothing else is under that comment; (text, None) when the unit
+    has none. HEADING goes when its block is left empty."""
+    lines = text.split("\n")
+    code = _code_lines(text)
+    pat = re.compile(r"^(?:extern\s+)?(?!static\b|typedef\b)[A-Za-z_][\w \t\*]*?"
+                     r"(?:\(\s*\*+\s*)?\b%s\b\s*(?:\[[^\]]*\])*\s*\)?\s*(?:\([^;]*\))?\s*;\s*$"
+                     % re.escape(name))
+    for i, (c, top) in enumerate(code):
+        if not top or not pat.match(c.rstrip()) or c[:1].isspace():
+            continue
+        if re.search(r"\b%s\s*\(" % re.escape(name), c):
+            continue        # a prototype: not a global's declaration
+        k = i
+        prev = lines[i - 1].strip() if i else ""
+        nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
+        alone_below = not nxt or nxt.startswith(("/*", "//", "#"))
+        if prev.endswith("*/") and alone_below and lines[i - 1] != HEADING:
+            j = i - 1
+            while j > 0 and "/*" not in lines[j]:
+                j -= 1
+            if lines[j].strip().startswith("/*") and HEADING not in lines[j:i]:
+                k = j
+        taken = lines[k:i + 1]
+        rest = lines[:k] + lines[i + 1:]
+        if HEADING in rest and _empty_heading(rest, rest.index(HEADING)):
+            h = rest.index(HEADING)
+            cut = h - 1 if h > 0 and not rest[h - 1].strip() else h
+            rest = rest[:cut] + rest[h + 1:]
+        return "\n".join(rest), taken
+    return text, None
 
 
 def main(argv=None):

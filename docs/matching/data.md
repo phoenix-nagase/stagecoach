@@ -21,8 +21,8 @@ at `sym+N` into a small common is `lui` anyway (`docs/toolchain.md`, "Small
 data and $gp").
 
 **Change it.**
-- A variable `-G8` code reaches through `$gp`: a common in the program's
-  `variables.h` (`int D_800B8104;`), which `tools/integrate.py` keeps as one and
+- A variable `-G8` code reaches through `$gp`: a common in a header of the
+  program's globals (`int D_800B8104;`), which `tools/integrate.py` keeps as one and
   turns a header's matching `extern` into.
 - A global defined with an initialiser in one unit and read from others:
   `extern`, as a plain scalar (`extern char *game_state;`), not an array (an
@@ -61,9 +61,9 @@ with `lui` (`D_800B83E8`, `D_800B8040`); or one function needs it sized and the
 others unsized.
 
 **Change it.** A pair whose first word is `$gp` and second `lui` is one
-two-word common (`int D_800B8040[2];` in `variables.h`): element 1 is
+two-word common (`int D_800B8040[2];` in its header): element 1 is
 `sym+4`, which is `lui`. A variable reached through `$gp` in one unit and with
-`lui` in another is `extern` in `variables.h` and a common in the unit that
+`lui` in another is `extern` in its header and a common in the unit that
 uses `$gp`, with a comment saying why (`D_800B8104` in `536B0.c`). Within one
 function, use an asm-label view ([asm-label](#asm-label)).
 
