@@ -455,8 +455,9 @@ were fooled so). `tools/stale.py [region ...]` removes the linked files of
 a release's build and every object not a whole second newer than its
 source (or, for C, than any header); `tools/allregions.sh` runs it before
 each release's make, and a game's Makefile can run it when it parses a
-goal that verifies (Bellissima's does, so `make` always relinks, a few
-seconds, and `make -n` removes the linked files too). When reverting a
+goal that verifies and the run is not a dry one (Bellissima's does, so
+`make` always relinks, a few seconds; `make -n` changes nothing, as its
+Makefile skips it when `$(findstring n,$(firstword -$(MAKEFLAGS)))`). When reverting a
 negative test by hand, the pause has to come between the last build and
 the revert, not after the revert. If a result looks wrong immediately
 after an edit, confirm with `make clean && make` before believing it.

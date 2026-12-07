@@ -16,7 +16,9 @@ directory (build/<region>/) this removes
     images, maps and the linker scripts the build writes there, so the link
     always runs again (a few seconds).
 
-tools/allregions.sh runs it before each release's make.
+tools/allregions.sh runs it before each release's make; a Makefile can run
+it as it parses a verifying goal, but not in a dry run (`make -n` must
+change nothing).
 """
 import argparse
 import glob
