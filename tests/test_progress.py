@@ -3,7 +3,9 @@
 python3 tools/tests/test_progress.py"""
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 os.environ["STAGECOACH_PROJECT"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "stagecoach.toml")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -33,6 +35,35 @@ class Measures(unittest.TestCase):
             self.assertTrue(progress.ADDRESS_TYPE.search(n), n)
         for n in ("CdldRequest", "SpriteIn", "Vec3S", "B4", "MdlFaceFT3", "Decade"):
             self.assertFalse(progress.ADDRESS_TYPE.search(n), n)
+
+
+class Stubs(unittest.TestCase):
+    def test_converted(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "a.c"), "w") as f:
+                f.write('INCLUDE_ASM("asm/x", stub);\n'
+                        "int plain(int a) {\n    return a;\n}\n"
+                        "void (*CdDataCallback(void (*func)())) {\n    DMACallback(3, (int)func);\n}\n"
+                        "static char *strs(a, b) int a; char *b; {\n    return b;\n}\n"
+                        "void (*tbl[])(void) = {\n    plain,\n};\n")
+            self.assertEqual(progress.converted(os.path.join(d, "*.c")),
+                             {"plain", "CdDataCallback", "strs"})
+
+    def test_region_asm_left_skips_hand_written(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "src"))
+            with open(os.path.join(d, "src", "a.c"), "w") as f:
+                f.write("#ifdef REGION_JAPAN\n"
+                        'INCLUDE_REGION_ASM("asm/jpn/x", _start); /* HASM: hand-written assembly */\n'
+                        'INCLUDE_REGION_ASM("asm/jpn/x", func_1);\n'
+                        "#endif\n"
+                        "#if defined(REGION_EUROPE)\n"
+                        'INCLUDE_REGION_ASM("asm/eur/x", func_2);\n'
+                        "#endif\n")
+            with mock.patch.object(progress, "REPO", d):
+                self.assertEqual(progress.region_asm_left("jpn"), 1)
+                self.assertEqual(progress.region_asm_left("eur"), 1)
+                self.assertEqual(progress.region_asm_left("usa"), 0)
 
 
 if __name__ == "__main__":
