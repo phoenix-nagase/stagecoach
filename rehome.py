@@ -699,6 +699,9 @@ def rehome(program):
 
 
 def main():
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(__doc__.strip())
+        return 0
     programs = sys.argv[1:] or list(PROGRAMS)
     for program in programs:
         if program not in PROGRAMS:

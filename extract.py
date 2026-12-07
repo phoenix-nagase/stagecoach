@@ -43,14 +43,7 @@ def region_of(boot, created):
     return P.release_of(boot, created)
 
 
-def boot_name(cnf):
-    """The boot file SYSTEM.CNF names (`BOOT = cdrom:\\<NAME>;1`), or None."""
-    for line in cnf.decode("ascii", "replace").splitlines():
-        key, _, value = line.partition("=")
-        if key.strip().upper() == "BOOT":
-            name = value.strip().split("\\")[-1].split(":")[-1]
-            return name.split(";")[0] or None
-    return None
+boot_name = psxdisc.boot_name
 
 
 def sha1(path):

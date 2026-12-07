@@ -67,10 +67,11 @@ NOT_TYPES = {"return", "goto", "typedef", "static", "struct", "union", "enum", "
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 
 
-def object_symbols(prog, region="usa"):
+def object_symbols(prog, region=None):
     """({name: largest common size}, {names the objects reach}) of the
-    program's C objects."""
+    program's C objects (in the reference release's build by default)."""
     size, reached = {}, set()
+    region = region or P.reference
     for o in sorted(glob.glob(os.path.join(REPO, "build", region, SRC[prog], "*.c.o"))):
         r = subprocess.run([CROSS + "readelf", "-sW", o], capture_output=True, text=True, env=env())
         for line in r.stdout.splitlines():
