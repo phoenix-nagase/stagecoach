@@ -18,8 +18,9 @@ variant ([regions.md](https://github.com/phoenix-nagase/bellissima/blob/main/doc
 
 ## The loop
 
-`make split` produces one C file per code segment in which every function is a
-stub pulling in its own assembly. Converting a function means replacing its
+`make split` writes a C file for each `c` piece of the split configuration
+that has none yet, in which every function is a stub pulling in its own
+assembly ([new-game.md](new-game.md), "The split and the build"). Converting a function means replacing its
 stub with C and rebuilding.
 
 ```
@@ -135,13 +136,10 @@ labels instead: the bodies stay where they are and exactly those two table
 words change.
 
 `tools/batch.py` reads the split configuration: a function with a jump table
-is listed, marked `jtbl`, when its unit owns the slice the table is in, and
+is listed, marked `switch`, when its unit owns the slice the table is in, and
 only under `--all`, marked `needs-jtbl`, when it does not. Splat also labels
 `jtbl_` any word a `jr` goes through; where that word is in writable memory
 the function is hand-written (the SDK's kernel patches) and is not listed.
-
-`tools/batch.py` lists a switch function, marked `switch`, once its unit has
-such a line; the rest are `needs-jtbl` under `--all`.
 
 How to read a switch's table and range check, and two shapes from dat00's
 switches, are in [matching/frontend.md](matching/frontend.md#switch) and

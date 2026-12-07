@@ -28,15 +28,19 @@ needs GNU binutils for `mipsel-linux-gnu`. The game repository provides a
 `.venv/` with splat, spimdisasm and rabbitizer, a splat-based `Makefile`,
 `config/<region>/` (splat configuration, symbol files, `gp.ld`), `src/` and
 `include/` per program, and `stagecoach.toml`. `asm/`, `build/` and `disc/`
-are generated locally. The tools need Python 3.11 or later (`tomllib`); run
-through their shebang, they start again under the repository's `.venv`.
+are generated locally. The tools need Python 3.11 or later (`tomllib`;
+make the `.venv` with one, `python3.12 -m venv .venv`); run through their
+shebang, they start again under the repository's `.venv`.
 
 ## Starting a new game
 
 [`docs/new-game.md`](docs/new-game.md) walks through what a new game
 writes itself (the project file, an extract hook, the splat configuration,
-the Makefile, the headers) and what to run first. This section is the
-reference for the project file.
+the Makefile, the headers) and what to run first, and ends with a stand-in
+game ([`examples/standin/`](examples/standin/), no commercial game's bytes)
+taken from a disc image to a matching function. Its `project/` is a
+complete one-program project to copy. This section is the reference for the
+project file.
 
 Every tool reads the game through `project.py`, from `stagecoach.toml` at
 the game repository's root (the directory above `tools/`; the environment
@@ -92,24 +96,63 @@ checkout.
 
 ## Tools
 
-Every tool prints its usage with `--help`; the docstring at the top of each
-file describes it in full.
+Every Python tool prints its usage with `--help` (`psxexe.py` and `_venv.py`
+are modules the others import), each shell script in its header comment; the
+docstring at the top of each file describes it in full.
 
-| Area | Tools |
-|---|---|
-| Build | `get_toolchain.sh` (compiler and assemblers), `extract.py` (programs from a disc image), `psxdisc.py`, `mkexe.py`, `psxexe.py`, `verify.py` (compare with retail), `stale.py` (what make 3.81's one-second timestamps could keep, removed before a verified build), `ungpopt.py`, `bininc.py` (a binary object's bytes as a generated initialiser list), `padimage.py` (zeros to a whole sector after the linked image), `ldalign.py` (the alignment of each C object's `.bss`, and of the cleared data's start and end, in a generated linker script) |
-| Comparing | `trycc.py` (compile one function and diff it against retail), `asmdiff.py`, `showfn.py`, `ccasm.sh` |
-| Compiler internals | `ccdump.py` (cc1's RTL dumps, read for a difference), `permute.py` (decomp-permuter with the unit's flags), `volsearch.py` |
-| Drafting | `autodraft.py` (m2c drafts that already match), `idioms.py`, `families.py`, `siblings.py`, `twins.py` (shared functions across programs), `funcsig.py` (signatures; `--header` writes the boot module's `functions.h` from the C), `ghidra.py` |
-| Integrating | `integrate.py` (place matches, building after each), `rehome.py`, `batch.py` (what to convert next) |
-| Names and types | `rename.py`, `renameunit.py`, `structs.py` (raw offsets to struct fields, field renames by type), `dataref.py`, `decls.py` (where each declaration belongs; `--headers` per header; where a new one goes, for `integrate.py` and `twins.py`) |
-| Data | `datac.py` (a unit's data as C definitions with initialisers, from the image; one-unit declarations into their unit), `commons.py` (the definitions that place a program's commons where retail has them, a pointer as `void *`), `datacheck.sh` (the checks after each unit) |
-| Releases | `regionmap.py` (another release's configuration from the reference one), `allregions.sh` (split and build every release, stale files removed first) |
-| Project | `project.py` (the game's `stagecoach.toml`, read once for every tool) |
-| Progress | `progress.py` (`make progress`), `objdiff_report.py` (objdiff report format, for progress trackers), `tags.py` (compiler-steering forms and their lint), `stubs.py` (assembly stubs against the parked list), `checkdrafts.py` (drafts that no longer compile) |
-| Language models | `llmloop.py` (a model converts functions, with compiler feedback each round), `llmname.py` (names and struct fields from a model, by batch), `llmcost.py` (prices, keys and an optional spending ledger) |
-| Publishing | `audit.py` (a repository's tracked files hold no disassembly, game data, keys or private names; run before every push and in CI) |
-| Analysis | `analysis/`: PsyQ signatures, BIOS call names, unit boundaries (some written for Ace Combat 2 only: `analysis/README.md`) |
+| Area | Tool | What it does |
+|---|---|---|
+| Build | `get_toolchain.sh` | builds GCC 2.7.2 from source and checks out maspsx and decomp-permuter at pinned commits |
+|  | `psxdisc.py` | reads a disc image: the volume id, date, files and boot header a new `stagecoach.toml` takes (`--mkiso` writes one) |
+|  | `extract.py` | the files the build needs from a disc image, into `disc/<release>/` |
+|  | `psxexe.py` | parses and rebuilds the PS-X EXE header |
+|  | `mkexe.py` | a linked image wrapped in a PS-X EXE header |
+|  | `padimage.py` | zeros to a whole sector after the linked image |
+|  | `verify.py` | compares each rebuilt image and executable with the extracted one |
+|  | `stale.py` | removes what make 3.81's one-second timestamps could keep, before a verified build |
+|  | `ungpopt.py` | puts back the function bodies cc1 defers to the end of its output under a non-zero `-G` |
+|  | `bininc.py` | a binary object's bytes as a generated initialiser list |
+|  | `ldalign.py` | the alignment of each C object's `.bss`, and of the cleared data's start and end, in a generated linker script |
+| Comparing | `trycc.py` | compiles one function and diffs it against retail, relocations resolved |
+|  | `asmdiff.py` | retail and a candidate side by side, aligned |
+|  | `showfn.py`, `showfn.sh` | a function's assembly, one instruction per line, from the split or the built ELF |
+|  | `ccasm.sh` | what a candidate compiles to |
+| Compiler internals | `ccdump.py` | cc1's RTL dumps, read for a register or scheduling difference |
+|  | `permute.py` | decomp-permuter on a close draft, with the unit's flags |
+|  | `volsearch.py` | which globals a function treats as volatile |
+| Drafting | `autodraft.py` | m2c drafts (context: `ctx.c`, the boot program's headers) that already match |
+|  | `idioms.py` | functions whose assembly is an unambiguous C idiom |
+|  | `families.py` | functions grouped by instruction shape, for batches |
+|  | `siblings.py` | the converted functions most like one still in assembly |
+|  | `twins.py` | the same function in another program, and the address map it implies |
+|  | `funcsig.py` | signatures from the calling convention; `--header` writes the boot program's `functions.h` |
+|  | `ghidra.py` | Ghidra's decompilation, a second opinion to m2c (`ghidra/`) |
+| Integrating | `integrate.py` | places matched candidates, building after each group |
+|  | `rehome.py` | moves each function into the C file of the unit that holds it |
+|  | `batch.py` | the next functions to convert, as a batch |
+| Names and types | `rename.py` | renames a symbol in one program and its twins |
+|  | `renameunit.py` | renames a unit everywhere the tree names it |
+|  | `structs.py` | raw offsets to struct fields, field renames by type |
+|  | `dataref.py` | how each data symbol is accessed, for its type |
+|  | `decls.py` | where each declaration belongs (`--headers` per header; where a new one goes, for `integrate.py` and `twins.py`) |
+| Data | `datac.py` | a unit's data as C definitions with initialisers, from the image; one-unit declarations into their unit |
+|  | `commons.py` | the definitions that place a program's commons where retail has them |
+|  | `datacheck.sh` | the checks after each unit's data move |
+| Releases | `regionmap.py` | another release's configuration from the reference one |
+|  | `allregions.sh` | splits and builds every release, stale files removed first |
+| Project | `project.py` | the game's `stagecoach.toml`, read once for every tool |
+|  | `_venv.py` | runs a tool again under the repository's `.venv` when started by another Python |
+| Progress | `progress.py` | `make progress`: functions, bytes and names in C, and the other measures |
+|  | `objdiff_report.py` | the same in objdiff's report format, for progress trackers |
+|  | `tags.py` | the compiler-steering forms' tags, and their lint |
+|  | `stubs.py` | the assembly stubs against the parked list |
+|  | `checkdrafts.py` | parked drafts that no longer compile |
+| Language models | `llmloop.py` | a model converts functions, with compiler feedback each round |
+|  | `llmname.py` | names and struct fields from a model, by batch |
+|  | `llmcost.py` | prices, keys and an optional spending ledger |
+| Publishing | `audit.py` | a repository's tracked files hold no disassembly, game data, keys or private names; run before every push and in CI |
+| Analysis | `analysis/` | PsyQ signatures, BIOS call names, unit boundaries (some written for Ace Combat 2 only: `analysis/README.md`) |
+| Example | `examples/standin/` | a stand-in game, built from its own C into a disc image, for a dry run of [`docs/new-game.md`](docs/new-game.md) |
 
 ## Documentation
 
