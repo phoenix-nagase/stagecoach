@@ -195,6 +195,45 @@ pointer (`*(Ent24 **)0x1F800014 = r->src`) decided the order.
 **Examples.** `font_put_kana_alt` (dat00/497F0, matched once the packet was an `SPRT`),
 `font_print_ascii` (dat00/497F0, parked at 5 words).
 
+## <a id="retype-member"></a>Retyping an access as a struct member moves loads
+
+**Seen.** Code that matched with raw accesses (`*(short *)0x1F800048`,
+`*(int *)(p + 0x1C)`) stops matching once they become members
+(`((T *)0x1F800000)->f`, `p->f`): a load is scheduled above a store it used
+to follow, or stays below one it used to pass, or the instructions are the
+same and only the registers differ.
+
+**Why.** The retype changes the access's `MEM_IN_STRUCT_P` (the rule at the
+top of this page): a pair of accesses is independent only when one is
+in-struct through a varying address and the other is a plain access at a
+fixed address. So a member load through a pointer passes a store to a plain
+object (`*(int *)0x1F800048 = x`, a scalar global) but not a store to
+another struct's member; and a plain load from a constant address passes
+member stores through pointers, while the same load written as a member of
+a struct at that address is in-struct and no longer does. sched1 decides
+this per block and per pair, so one function can need the member form in
+one group of statements and the plain form in the next. Where several
+releases share the C, the same statements can come out differently in each:
+check every release after a retype, not only the reference.
+
+A second, separate effect: `((T *)K)->a.b` and `((A *)(K + offsetof(T,
+a)))->b` reach the same address with the same instructions, but can be
+given different registers. Try both forms when only the registers differ.
+
+**Change it.** Keep the member form where it matches, and where it does
+not, name the same member through a typed pointer to its address (a macro
+such as `SCRATCHPAD_VAL(T, m)`, `*(type of m *)((char *)K + offsetof(T,
+m))`): the address is the member's, the access is plain. Tag it
+`FAKE(expr)`, saying the member form moves the load.
+
+**Examples (Bellissima).** `menu_print` and `caption_queue_text`
+(dat00/menu_widgets): text-state reads at the scratchpad between stores to
+an `SPRT` matched as members in the US build, but the French and German
+builds needed the plain form in some of those lines, which then matched
+every release. `sky_draw` (dat00/flt_main): the scratchpad work vector as
+`SCRATCH_PTR(sv)->vz` (a pointer to the member's own address) matched where
+`SCRATCH->sv.vz` gave other registers.
+
 ## <a id="bytes"></a>Byte accesses alias everything
 
 **Seen.** A global or pointer reloaded after a byte store; a read-back after a
