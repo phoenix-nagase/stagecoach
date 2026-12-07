@@ -46,3 +46,13 @@ void cases2(int n)
     r = (Rec *)alloc(n * 0x1C);                         /* BAD alloc */
     r = (Rec *)alloc(n * sizeof(Rec));                  /* OK */
 }
+
+typedef struct {
+    short m[3][3];
+    int t[3];
+} Mat;
+extern Mat *mats;
+void cases3(void)
+{
+    *(int *)&mats->m[1] = 0;                            /* OK: a row of shorts, not pointers */
+}

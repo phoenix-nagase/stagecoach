@@ -13,6 +13,11 @@ type's: `sizeof`, `OFFSET_OF`, members (see the game's port document).
                                      (CMake: -DCMAKE_EXPORT_COMPILE_COMMANDS=ON),
                                      the sources whose path contains FILTER
     hostlint.py --file F.c           one file, with the host's defaults
+    hostlint.py --baseline FILE BUILD_DIR [FILTER]
+                                     leaves out the findings FILE lists (this
+                                     tool's output, kept from an earlier run),
+                                     matched without line numbers or folders;
+                                     exits 1 if any other is left
 
 Runs clang twice per file: -fdump-record-layouts-complete for the host's
 layouts and -ast-dump=json for the code. A *view* is a pointer to a record
@@ -184,6 +189,9 @@ class FileLint:
         """'T *' / 'T[N]' (through typedefs) -> 'T' resolved, else None"""
         qt = self.strip_q(qt)
         for t in (qt, self.resolve(qt)):
+            m = re.match(r'^(.*?)\s*\(\*\)\s*(\[\d*\])$', t)
+            if m:                        # T (*)[N]: its elements are T[N]
+                return f'{self.resolve(m.group(1))} {m.group(2)}'
             m = re.match(r'^(.*?)\s*(\*|\[\d*\])$', t)
             if m:
                 return self.resolve(m.group(1))
@@ -457,10 +465,30 @@ def lint(entry):
     return entry['file'], fl.findings
 
 
+def shown(path):
+    """path relative to the current folder when it is inside it"""
+    rel = os.path.relpath(path)
+    return path if rel.startswith('..') else rel
+
+
+def baseline_key(line):
+    """a finding's line without its line number and its files' folders"""
+    m = re.match(r'^(\S+?):\d+: (.*)$', line.strip())
+    if not m:
+        return None
+    rest = re.sub(r'(?:[^\s:@]*/)+([^/\s:]+)', r'\1', m.group(2))
+    return os.path.basename(m.group(1)) + ': ' + rest
+
+
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in ('-h', '--help'):
         print(__doc__)
         return
+    known = None
+    if sys.argv[1] == '--baseline':
+        with open(sys.argv[2]) as f:
+            known = {baseline_key(l) for l in f} - {None}
+        del sys.argv[1:3]
     if sys.argv[1] == '--file':
         f = os.path.abspath(sys.argv[2])
         _, finds = lint({'command': f'clang -c {f}', 'file': f, 'directory': os.path.dirname(f)})
@@ -475,8 +503,7 @@ def main():
         if filt in e['file'] and e['file'] not in seen_files:
             seen_files.add(e['file'])
             entries.append(e)
-    total = 0
-    root = os.path.commonpath([e['file'] for e in entries]) if entries else ''
+    total = left = 0
     with ProcessPoolExecutor() as ex:
         for f, finds in sorted(ex.map(lint, entries)):
             seen = set()
@@ -485,8 +512,17 @@ def main():
                     continue
                 seen.add((k, line, msg))
                 total += 1
-                print(f'{os.path.relpath(f, root)}:{line}: {k}: {fn}: {msg}')
-    print(f'{total} finding(s) in {len(entries)} file(s)', file=sys.stderr)
+                msg = re.sub(r'unnamed@(\S+?)(:\d+:\d+)', lambda m: 'unnamed@' + shown(m.group(1)) + m.group(2), msg)
+                out = f'{shown(f)}:{line}: {k}: {fn}: {msg}'
+                if known is not None and baseline_key(out) in known:
+                    continue
+                left += 1
+                print(out)
+    if known is None:
+        print(f'{total} finding(s) in {len(entries)} file(s)', file=sys.stderr)
+    else:
+        print(f'{left} finding(s) not in the baseline, of {total}, in {len(entries)} file(s)', file=sys.stderr)
+        sys.exit(1 if left else 0)
 
 
 if __name__ == '__main__':
