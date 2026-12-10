@@ -166,6 +166,16 @@ class Project:
         # Makefile passes them: the tools compile a candidate the same way.
         self.cc1_flags = tuple(build.get("cc1_flags", ["-O2"]))
         self.maspsx_flags = tuple(build.get("maspsx_flags", []))
+        # The logic's step counts (variables read as a time) and the random
+        # number functions: what tags.py --perframe --candidates looks for
+        # (docs/delta-time.md).
+        perframe = data.get("perframe", {})
+        for key in ("counts", "random"):
+            v = perframe.get(key, [] if key == "counts" else ["rand"])
+            if not (isinstance(v, list) and all(isinstance(x, str) and x.isidentifier() for x in v)):
+                raise ProjectError(f"{path}: perframe.{key}: want a list of names, got {v!r}")
+        self.step_counts = tuple(perframe.get("counts", []))
+        self.random_functions = tuple(perframe.get("random", ["rand"]))
         self.programs = {}
         for i, (name, p) in enumerate((data.get("programs") or {}).items()):
             where = f"{path}: programs.{name}"
@@ -395,6 +405,8 @@ def main(argv=None):
     else:
         print(f"{P.name}  ({os.path.relpath(P.path, os.getcwd())})")
         print(f"  cc1 {' '.join(P.cc1_flags)}  maspsx {' '.join(P.maspsx_flags)}")
+        if P.step_counts:
+            print(f"  perframe counts {' '.join(P.step_counts)}  random {' '.join(P.random_functions)}")
         for p in P.programs.values():
             print(f"  program {p.name:<6} load 0x{p.load:08X} gp 0x{p.gp:08X} "
                   f"text 0x{p.text[0]:08X}-0x{p.text[1]:08X} {p.sources}/ {p.include}/ "

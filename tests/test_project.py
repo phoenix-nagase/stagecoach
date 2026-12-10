@@ -144,8 +144,22 @@ class Defaults(unittest.TestCase):
             "x.toml")
         self.assertEqual(dict(P.program("ov1").decl_headers), {"wpn": "obj.h", "cam_view": "menu.h"})
 
+    def test_perframe(self):
+        P = small()
+        self.assertEqual((P.step_counts, P.random_functions), ((), ("rand",)))
+        P = project.Project(tomllib.loads(SMALL.replace(
+            "[programs.boot]", '[perframe]\ncounts = ["frame_count"]\nrandom = ["rand", "my_rand"]\n\n[programs.boot]')),
+            "x.toml")
+        self.assertEqual((P.step_counts, P.random_functions), (("frame_count",), ("rand", "my_rand")))
+
 
 class Errors(unittest.TestCase):
+    def test_bad_perframe(self):
+        for v in ('counts = "frame_count"', 'random = ["rand()"]'):
+            bad = SMALL.replace("[programs.boot]", f"[perframe]\n{v}\n\n[programs.boot]")
+            with self.assertRaisesRegex(project.ProjectError, "perframe"):
+                project.Project(tomllib.loads(bad), "x.toml")
+
     def test_bad_decl_headers(self):
         for v in ('wpn = "obj"', 'wpn = "ov1/obj.h"', "wpn = 3"):
             bad = SMALL.replace("sdata_g = 8\n", f"sdata_g = 8\n\n[programs.ov1.decl_headers]\n{v}\n")

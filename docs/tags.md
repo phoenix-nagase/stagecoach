@@ -125,9 +125,17 @@ what the amount is in the code's own numbers:
 | `emit` | one thing made per step | a rate, its fraction kept |
 | `pulse` | a flag that lasts exactly one step | once per event, whatever the step |
 
-It changes nothing in the build and is not a steering tag; `grep -rn
-'PERFRAME(' src` lists them. The project's own docs say what a step is in
-that game (Bellissima: `docs/port.md`).
+It changes nothing in the build and is not a steering tag (it covers no
+steering form). `tools/tags.py --perframe` lists them, `--count` by kind
+and by file; `--perframe --candidates` lists the lines no tag covers that
+look like an amount per step (a read of one of the step counts the project
+file names, `[perframe] counts`; a call of a random number function; `x +=
+(y - x) >> n`; a timer's name stepped by one), a list to read when tagging
+a file, not a rule. A tag covers the rest of the block it is written in,
+and one above a function the whole function. `--lint` fails on a kind not
+in the table. The project's own docs say what a step is in that game
+(Bellissima: `docs/port.md`); [`delta-time.md`](delta-time.md) is how a
+port uses the tags.
 
 ## Listing
 
@@ -137,6 +145,8 @@ tools/tags.py --kind goto        # one kind: pad dead block goto expr var asm se
 tools/tags.py --program dat00    # one program (main, dat00, dat01)
 tools/tags.py --count            # totals per tag and kind
 tools/tags.py --data             # HASM(data) and REGION(data)
+tools/tags.py --perframe         # PERFRAME tags (--kind step, --count per kind and file)
+tools/tags.py --perframe --candidates   # untagged lines that look like an amount per step
 ```
 
 ## The rule

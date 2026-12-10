@@ -12,6 +12,10 @@
     tools/tags.py --parked --kind asm:handwritten
     tools/tags.py --stubs [--list]      # INCLUDE_ASM stubs against parked.txt rows; exit 1 if a stub has no row
     tools/tags.py --data                # HASM(data) and REGION(data): data that is not C, or not in every release
+    tools/tags.py --perframe            # PERFRAME tags: file:line PERFRAME(kind) function reason
+    tools/tags.py --perframe --count    # totals per kind, then per file
+    tools/tags.py --perframe --candidates [--kind count|random|ease|countdown]
+                                        # untagged lines that look like an amount per step; never fails
 
 --parked and --stubs need the parked list, drafts/parked.txt, which a checkout
 need not have; without it they say so and exit 0.
@@ -36,7 +40,23 @@ rest: `path-glob:regex  # reason`, matched against the line's text.
 --lint also fails on a struct name defined in more than one place with
 different bodies (tools/structs.py dups lists every duplicate; only this
 case is always a mistake, since which body a file sees depends on its
-includes).
+includes), and on a PERFRAME tag whose kind is not one of step ease timer
+every chance emit pulse.
+
+PERFRAME tags (docs/tags.md) are not steering tags: they mark the amounts per
+step of the game's logic, for a port that steps it at another rate
+(docs/delta-time.md).  --perframe lists them; a tag above a function,
+outside it, is listed with that function.  --perframe --candidates lists the
+lines of function bodies that look like such an amount and that no tag
+covers.  A tag covers the rest of the block it is written in (the rest of
+the function for one at its top level; the whole function for one above
+it).  The patterns: count, a read of one of the step counts the project
+file names ([perframe] counts); random, a call of one of its random number
+functions ([perframe] random, default rand); ease, `x += (y - x) >> n` or
+`/ n`; countdown, a name with timer, time, age, life, tick, delay, wait,
+hold or frame in it stepped by one (++, --, += 1, -= 1), outside a for
+loop's header (not "count": most counts are of things, a list's length).
+It is a list to read, not a rule: a menu's timer is a countdown too.
 """
 import argparse
 import fnmatch
@@ -55,6 +75,10 @@ P = project.load()
 KINDS = ("pad", "dead", "block", "goto", "expr", "var", "asm", "section", "link")
 TAG_RE = re.compile(r"^\s*\*?\s*(?:FAKE\((%s)\)|(ALIAS)|(PROTO)):\s*(.*)$" % "|".join(KINDS), re.S)
 ROWTAG_RE = re.compile(r"\[((?:pass|asm):[\w-]+)\]")
+# The amounts per step of the game's logic, for a port that steps it at
+# another rate (docs/tags.md, docs/delta-time.md): not steering tags.
+PERFRAME_KINDS = ("step", "ease", "timer", "every", "chance", "emit", "pulse")
+PERFRAME_RE = re.compile(r"^\s*\*?\s*PERFRAME\((\w*)\):\s*(.*)$", re.S)
 
 
 # ------------------------------------------------------------------ scanning
@@ -72,6 +96,7 @@ class Source:
                 self.code[i] = ""
         self.funcs = self._functions()
         self.tags = self._tags()
+        self.perframe, self.perframe_bad = self._perframe()
 
     @staticmethod
     def _scan(text):
@@ -131,13 +156,16 @@ class Source:
         return flags
 
     def _functions(self):
-        """[(name, first line, last line)], 1-based, from the brace structure."""
+        """[(name, first line, last line)], 1-based, from the brace structure;
+        self.depth[i] is the brace depth at the start of line i + 1."""
         funcs = []
+        self.depth = []
         depth = 0
         header = ""
         start = 0
         conds = []     # [depth at the #if, depth at the end of the first branch]
         for i, l in enumerate(self.code, 1):
+            self.depth.append(depth)
             # The branches of a conditional are alternatives: each starts at
             # the depth its #if had, and after #endif the depth is the first
             # branch's, so a function written once per release with its
@@ -193,6 +221,36 @@ class Source:
                 lines = [re.sub(r"^\s*\*\s?", "", l) for l in m.group(4).split("\n")]
                 out.append((s, e, kind, " ".join(" ".join(lines).split())))
         return out
+
+    def _perframe(self):
+        """[(start, end, kind, reason)] of the PERFRAME tags, and [(line,
+        kind)] of those whose kind is not one of PERFRAME_KINDS."""
+        out, bad = [], []
+        for s, e, body in self.comments:
+            m = PERFRAME_RE.match(body)
+            if not m:
+                continue
+            if m.group(1) not in PERFRAME_KINDS:
+                bad.append((s, m.group(1)))
+                continue
+            lines = [re.sub(r"^\s*\*\s?", "", l) for l in m.group(2).split("\n")]
+            out.append((s, e, m.group(1), " ".join(" ".join(lines).split())))
+        return out, bad
+
+    def perframe_scope(self, start, end):
+        """(first, last) lines a PERFRAME tag at start..end covers: the rest
+        of the block it is written in; at file scope, the function that
+        follows it."""
+        d = self.depth[end] if end < len(self.depth) else 0
+        if d == 0:
+            for name, s, e in self.funcs:
+                if s > end:
+                    return start, e
+            return start, end
+        for i in range(end + 1, len(self.code) + 1):
+            if i < len(self.depth) and self.depth[i] < d:
+                return start, i
+        return start, len(self.code)
 
     def func_at(self, line):
         for name, s, e in self.funcs:
@@ -325,6 +383,119 @@ def list_data(args):
                     print("%s:%d %s(data) %s" % (rel, i, m.group(1), m.group(2).rstrip(" */")))
     if args.count:
         print("%5d  total" % n)
+    return 0
+
+
+# ------------------------------------------------------------------ perframe
+
+def all_perframe(files):
+    """[(rel, line, kind, function, reason)] of the PERFRAME tags; a tag
+    above a function, outside it, is that function's."""
+    out = []
+    for path in files:
+        rel = os.path.relpath(path, REPO)
+        src = load(path)
+        for s, e, kind, reason in src.perframe:
+            func = src.func_at(s)
+            if func == "-":
+                func = src.func_at(src.perframe_scope(s, e)[1])
+            out.append((rel, s, kind, func, reason))
+    return out
+
+
+# What a timer of the game's logic is likely to be: a name with one of
+# these words, stepped by one (++, --, += 1, -= 1). Not "count": most counts
+# so named are of things (a list's length), not of steps.
+COUNTDOWN_NAME = re.compile(r"(?i)(?:timer|time|age|life|tick|delay|wait|hold|frame)")
+STEP_BY_ONE = re.compile(r"(?:\+\+|--)\s*([A-Za-z_][\w.>\[\]-]*)|([A-Za-z_][\w.>\[\]-]*?)\s*(?:\+\+|--|[+-]=\s*1\b)")
+# x += (target - x) >> n, or / n: a share of what is left, each step.
+EASE_RE = re.compile(r"([A-Za-z_][\w.>\[\]-]*)\s*\+=\s*\(\s*[^;]*?-\s*\1\s*\)\s*(?:>>|/)")
+
+
+def perframe_candidates(src, counts, random):
+    """[(line, pattern, text)]: lines of the function bodies that look like
+    an amount per step and that no PERFRAME tag's scope covers. The
+    patterns: `count` (a read of one of the project's step counts),
+    `random` (a call of one of its random number functions), `ease`
+    (x += (y - x) >> n), `countdown` (a name like a timer's stepped by one,
+    outside a for loop's header)."""
+    covered = set()
+    for s, e, _, _ in src.perframe:
+        a, b = src.perframe_scope(s, e)
+        covered.update(range(a, b + 1))
+    count_re = re.compile(r"\b(?:%s)\b" % "|".join(map(re.escape, counts))) if counts else None
+    random_re = re.compile(r"\b(?:%s)\s*\(" % "|".join(map(re.escape, random))) if random else None
+    out = []
+    for name, first, last in src.funcs:
+        for i in range(first, last + 1):
+            l = src.code[i - 1]
+            if i in covered or not l.strip():
+                continue
+            found = []
+            if count_re and count_re.search(l):
+                found.append("count")
+            if random_re and random_re.search(l):
+                found.append("random")
+            if EASE_RE.search(l):
+                found.append("ease")
+            if not re.search(r"\bfor\s*\(", l):
+                for m in STEP_BY_ONE.finditer(l):
+                    target = m.group(1) or m.group(2)
+                    field = [f for f in re.split(r"->|\.|\[", target) if re.match(r"[A-Za-z_]", f)]
+                    if field and COUNTDOWN_NAME.search(field[-1]):
+                        found.append("countdown")
+                        break
+            for pattern in found:
+                out.append((i, pattern, src.raw[i - 1].strip()))
+    return out
+
+
+CANDIDATE_PATTERNS = ("count", "random", "ease", "countdown")
+
+
+def list_perframe(args):
+    files = source_files()
+    if args.candidates:
+        n = 0
+        counts = {}
+        for path in files:
+            rel = os.path.relpath(path, REPO)
+            if args.program and program_of(rel) != args.program:
+                continue
+            src = load(path)
+            for line, pattern, text in perframe_candidates(src, P.step_counts, P.random_functions):
+                if args.kind and args.kind != pattern:
+                    continue
+                n += 1
+                counts[pattern] = counts.get(pattern, 0) + 1
+                if not args.count:
+                    print("%s:%d candidate(%s) %s %s" % (rel, line, pattern, src.func_at(line), text))
+        if args.count:
+            for pattern in CANDIDATE_PATTERNS:
+                if pattern in counts:
+                    print("%5d  candidate(%s)" % (counts[pattern], pattern))
+            print("%5d  total" % n)
+        return 0
+    rows = [r for r in all_perframe(files)
+            if (not args.program or program_of(r[0]) == args.program)
+            and (not args.kind or r[2] == args.kind)]
+    if args.count:
+        kinds = {}
+        by_file = {}
+        for rel, _, kind, _, _ in rows:
+            kinds[kind] = kinds.get(kind, 0) + 1
+            by_file.setdefault(rel, {})
+            by_file[rel][kind] = by_file[rel].get(kind, 0) + 1
+        for kind in PERFRAME_KINDS:
+            if kind in kinds:
+                print("%5d  PERFRAME(%s)" % (kinds[kind], kind))
+        print("%5d  total, in %d files" % (len(rows), len(by_file)))
+        for rel, by in sorted(by_file.items(), key=lambda kv: (-sum(kv[1].values()), kv[0])):
+            print("%5d  %s (%s)" % (sum(by.values()), rel,
+                                    ", ".join("%s %d" % (k, by[k]) for k in PERFRAME_KINDS if k in by)))
+        return 0
+    for rel, line, kind, func, reason in rows:
+        print("%s:%d PERFRAME(%s) %s %s" % (rel, line, kind, func, reason))
     return 0
 
 
@@ -515,6 +686,10 @@ def lint(args):
         if args.program and program_of(rel) != args.program:
             continue
         src = load(path)
+        for line, kind in src.perframe_bad:
+            print("%s:%d: perframe-kind: PERFRAME(%s) is not one of %s  [%s]"
+                  % (rel, line, kind, " ".join(PERFRAME_KINDS), src.func_at(line)))
+            bad += 1
         for line, kind, text in lint_source(src, rel, allow):
             row = "%s:%d: %s: %s  [%s]" % (rel, line, kind, text, src.func_at(line))
             if kind in WARN_KINDS:
@@ -560,7 +735,16 @@ def main():
     ap.add_argument("--list", action="store_true", help="--stubs: the names in each class")
     ap.add_argument("--data", action="store_true",
                     help="list HASM(data) (splat configs) and REGION(data) (C) tags")
+    ap.add_argument("--perframe", action="store_true",
+                    help="list the PERFRAME tags (--kind step, timer, ...; --count: per kind and file)")
+    ap.add_argument("--candidates", action="store_true",
+                    help="with --perframe: lines that look like an amount per step with no tag over "
+                    "them (--kind count, random, ease, countdown); never fails")
     args = ap.parse_args()
+    if args.candidates and not args.perframe:
+        ap.error("--candidates goes with --perframe")
+    if args.perframe:
+        return list_perframe(args)
     if args.lint:
         return lint(args)
     if args.drafts:
