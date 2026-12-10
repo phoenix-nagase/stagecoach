@@ -333,3 +333,17 @@ has already decompiled the same SDK (the PsyQ libraries are in
 the game need not have been built with the same one. Ghidra's decompilation
 (`tools/ghidra.py`) is a cheap second reading of a large function, and its
 inferred signatures catch wrong prototypes.
+
+## For a port
+
+- Tag what the logic counts in steps while decompiling it (`PERFRAME`,
+  `docs/tags.md`): a port that steps the logic at the display's rate starts
+  from that list, and reading the code once more for it costs more later.
+- Keep the game's own step whole and run it at the whole times; convert one
+  system at a time beside it, each checked against the console's game,
+  which a port with steps of exactly one game step must still be, state for
+  state ([`delta-time.md`](delta-time.md)).
+- Draw frames between the game's steps before stepping the logic finer:
+  it finds what the drawing writes that the logic reads (a camera's
+  smoothing, a HUD's timers, the random seed), which every later step needs
+  put back.

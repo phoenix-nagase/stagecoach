@@ -18,6 +18,8 @@ prints what the tools read. Addresses are the reference release's; a range is
 | `[disc] extract_hook` | the game's hook for programs packed inside its files (below) |
 | `[build] cc1_flags` | cc1's options besides `-quiet` and `-G`, as the Makefile's (default `["-O2"]`) |
 | `[build] maspsx_flags` | maspsx's options besides `-G`, as the Makefile's (`--aspsx-version=...`, `--dont-expand-li`, ...; default none) |
+| `[perframe] counts` | the logic's step counts, variables read as a time (`tags.py --perframe --candidates` lists their untagged reads; [delta time](delta-time.md)) |
+| `[perframe] random` | the random number functions the logic draws from (default `["rand"]`) |
 | `[programs.<name>]` | one per linked program, the boot executable first |
 | `load`, `gp`, `end` | where its image loads, its `$gp`, the end of its address space with bss |
 | `text` | `[start, end]` of its code; what precedes it is read-only data |

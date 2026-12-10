@@ -217,6 +217,99 @@ class Lint(unittest.TestCase):
                          [(3, "while0")])
 
 
+class PerFrame(unittest.TestCase):
+    TEXT = ("/* PERFRAME(step): position += velocity, once a step. */\n"   # 1
+            "void move(int *p)\n{\n    p[0] += p[3];\n}\n"                # 2-5
+            "void tick(Thing *t)\n{\n"                                     # 6-7
+            "    if (t->live) {\n"                                          # 8
+            "        /* PERFRAME(timer): its age, one a step;\n"            # 9
+            "           it ends at 30. */\n"                                # 10
+            "        t->age++;\n"                                           # 11
+            "        if (t->age == 30) t->live = 0;\n"                      # 12
+            "    }\n"                                                       # 13
+            "    t->hold_timer--;\n"                                        # 14
+            "    if ((frame_count & 7) == 0) t->x = rand();\n"              # 15
+            "    t->y += (t->goal - t->y) >> 3;\n"                          # 16
+            "    for (i = 0; i < n; i++) list_frame[i] = 0;\n"              # 17
+            "    things_count++;\n"                                         # 18
+            "    /* PERFRAME(often): not a kind */\n"                       # 19
+            "}\n")
+
+    def test_tags_kinds_and_scope(self):
+        src = tags.Source(self.TEXT)
+        self.assertEqual([(s, e, k) for s, e, k, _ in src.perframe], [(1, 1, "step"), (9, 10, "timer")])
+        self.assertEqual(src.perframe[1][3], "its age, one a step; it ends at 30.")
+        self.assertEqual(src.perframe_bad, [(19, "often")])
+        # above a function: that function; in a block: the rest of the block
+        self.assertEqual(src.perframe_scope(1, 1), (1, 5))
+        self.assertEqual(src.perframe_scope(9, 10), (9, 13))
+        # steering tags do not see them
+        self.assertEqual(src.tags, [])
+
+    def test_candidates(self):
+        src = tags.Source(self.TEXT)
+        got = [(l, p) for l, p, _ in tags.perframe_candidates(src, ["frame_count"], ["rand"])]
+        self.assertEqual(got, [(14, "countdown"), (15, "count"), (15, "random"), (16, "ease")])
+        # without the project's step counts, only the patterns
+        got = [(l, p) for l, p, _ in tags.perframe_candidates(src, [], [])]
+        self.assertEqual(got, [(14, "countdown"), (16, "ease")])
+
+    def test_steps_by_one(self):
+        def hits(line):
+            src = tags.Source("void f(T *p)\n{\n    %s\n}\n" % line)
+            return [p for _, p, _ in tags.perframe_candidates(src, [], [])]
+        for line in ("--p->step_timer;", "p->m.life -= 1;", "wait_frames += 1;", "if (--t->delay < 0) g();"):
+            self.assertEqual(hits(line), ["countdown"], line)
+        for line in ("p->count++;", "t->hold_timer -= 10;", "x = a->time + 1;", "p->speed++;"):
+            self.assertEqual(hits(line), [], line)
+
+    def run_main(self, argv, files):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as d:
+            for rel, text in files.items():
+                os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+                with open(os.path.join(d, rel), "w") as f:
+                    f.write(text)
+            old, old_argv = tags.REPO, sys.argv
+            tags.REPO, sys.argv = d, ["tags.py"] + argv
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out):
+                    rc = tags.main()
+            finally:
+                tags.REPO, sys.argv = old, old_argv
+        return rc, out.getvalue()
+
+    def test_listing_and_counts(self):
+        files = {"src/dat00/a.c": self.TEXT.replace("    /* PERFRAME(often): not a kind */\n", ""),
+                 "src/dat00/b.c": "void f(void)\n{\n    /* PERFRAME(every): every 8th step */\n    g();\n}\n"}
+        rc, out = self.run_main(["--perframe"], files)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.splitlines(), [
+            "src/dat00/a.c:1 PERFRAME(step) move position += velocity, once a step.",
+            "src/dat00/a.c:9 PERFRAME(timer) tick its age, one a step; it ends at 30.",
+            "src/dat00/b.c:3 PERFRAME(every) f every 8th step"])
+        rc, out = self.run_main(["--perframe", "--kind", "timer"], files)
+        self.assertEqual(len(out.splitlines()), 1)
+        rc, out = self.run_main(["--perframe", "--count"], files)
+        self.assertEqual(out.splitlines(), [
+            "    1  PERFRAME(step)", "    1  PERFRAME(timer)", "    1  PERFRAME(every)",
+            "    3  total, in 2 files",
+            "    2  src/dat00/a.c (step 1, timer 1)", "    1  src/dat00/b.c (every 1)"])
+        rc, out = self.run_main(["--perframe", "--candidates"], files)
+        self.assertEqual(rc, 0)
+        self.assertIn("src/dat00/a.c:14 candidate(countdown) tick t->hold_timer--;", out)
+        self.assertIn("candidate(random)", out)   # rand, the default
+
+    def test_lint_fails_on_an_unknown_kind(self):
+        rc, out = self.run_main(["--lint"], {"src/a.c": "void f(void)\n{\n    /* PERFRAME(often): x */\n}\n"})
+        self.assertEqual(rc, 1)
+        self.assertIn("src/a.c:3: perframe-kind: PERFRAME(often)", out)
+        rc, _ = self.run_main(["--lint"], {"src/a.c": "void f(void)\n{\n    /* PERFRAME(timer): x */\n}\n"})
+        self.assertEqual(rc, 0)
+
+
 class Parked(unittest.TestCase):
     ROWS = ("# header\n"
             "dat00  3F24  func_80027C68  611 words, nearly there [pass:opus-structure] [pass:fable]\n"
