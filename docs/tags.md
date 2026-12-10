@@ -102,6 +102,33 @@ A `(volatile T *)` cast of a constant address, as in a register pointer's
 initialiser (`volatile u32 *gp0 = (volatile u32 *)0x1F801810;`), is the
 register's type and needs no tag.
 
+## Logic per step, for a port: `PERFRAME`
+
+A console game's logic usually has no time in it: each frame runs one step,
+and a speed is the distance of a step, a turn rate the angle of a step, a
+timer a count of steps. A port that runs the logic at another rate (delta
+time) has to make each of those a function of the step's length. The tag
+marks them, first thing in a comment above the place, with its kind and
+what the amount is in the code's own numbers:
+
+```c
+/* PERFRAME(step): it gains 0xB2A of speed a step, up to max_speed. */
+```
+
+| Kind | Marks | With a step of `dt` (in the game's own steps) |
+| --- | --- | --- |
+| `step` | an amount added once a step (a place by its velocity, a rate by its acceleration) | times `dt` (an acceleration's effect on the place, `dt` squared); whole-number amounts need finer units first |
+| `ease` | a share of what is left taken each step | `1 - (1 - k)^dt` |
+| `timer` | a count of steps, or a step count read as a time | advances by `dt` with its fraction; an equality test becomes "passed since the last step" |
+| `every` | something done on the steps a count picks (`count & 7`) | done when the time crosses a multiple of the period |
+| `chance` | a draw per step, or a step count used as a random number | `1 - (1 - p)^dt`; a shared generator's later draws change with the count of steps |
+| `emit` | one thing made per step | a rate, its fraction kept |
+| `pulse` | a flag that lasts exactly one step | once per event, whatever the step |
+
+It changes nothing in the build and is not a steering tag; `grep -rn
+'PERFRAME(' src` lists them. The project's own docs say what a step is in
+that game (Bellissima: `docs/port.md`).
+
 ## Listing
 
 ```sh
