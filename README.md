@@ -94,13 +94,14 @@ docstring at the top of each file describes it in full.
 |  | `_venv.py` | runs a tool again under the repository's `.venv` when started by another Python |
 | Progress | `progress.py` | `make progress`: functions, bytes and names in C, and the other measures |
 |  | `objdiff_report.py` | the same in objdiff's report format, for progress trackers |
-|  | `tags.py` | the compiler-steering forms' tags, and their lint |
+|  | `tags.py` | the compiler-steering forms' tags, and their lint; `--perframe` the amounts per step a port with delta time converts, and the lines that look like one untagged |
 |  | `stubs.py` | the assembly stubs against the parked list |
 |  | `checkdrafts.py` | parked drafts that no longer compile |
 | Language models | `llmloop.py` | a model converts functions, with compiler feedback each round |
 |  | `llmname.py` | names and struct fields from a model, by batch |
 |  | `llmcost.py` | prices, keys and an optional spending ledger |
 | Porting | `hostlint.py` | in a native port's 64-bit build, C that reaches into records by the console's offsets, strides or sizes |
+|  | `dtcheck.py` | a port with delta time against the console's logic, from the two runs' logs: the same at every game step, or within bounds; frame-to-frame moves against the step's share; the display's frame times as logic steps ([`docs/delta-time.md`](docs/delta-time.md)) |
 | Publishing | `audit.py` | a repository's tracked files hold no disassembly, game data, keys or private names; run before every push and in CI |
 | Analysis | `analysis/` | PsyQ signatures, BIOS call names, unit boundaries (some written for Ace Combat 2 only: `analysis/README.md`) |
 | Example | `examples/standin/` | a stand-in game, built from its own C into a disc image, for a dry run of [`docs/new-game.md`](docs/new-game.md) |
@@ -121,6 +122,8 @@ docstring at the top of each file describes it in full.
   key, and the hooks a game provides.
 - [`docs/lessons.md`](docs/lessons.md): what a new PlayStation decompilation
   can start from.
+- [`docs/delta-time.md`](docs/delta-time.md): a native port that steps the
+  game's logic at the display's rate, from the decomp's tags to the tests.
 
 ## Tests
 
