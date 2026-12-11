@@ -734,6 +734,8 @@ open, since a rename touches every caller.
 
 What neither the signatures nor the stubs name keeps its address name.
 `tools/analysis/psyqsig.py <program> --raw` shows every hit at an address.
+The small hand-written pieces with no signature at all (kernel patches,
+padding, the libraries' "Ps" stamps) are named from what they do (below).
 main has 12 such functions in its SDK range (`0x801D0E20`-`0x801DCB38`),
 dat00 15 (`0x8009D5DC`-`0x800AA874`), dat01 7 (`0x8016421C`-`0x8016F938`):
 
@@ -744,7 +746,6 @@ dat00 15 (`0x8009D5DC`-`0x800AA874`), dat01 7 (`0x8016421C`-`0x8016F938`):
 | main, dat00, dat01 | `0x801DA304`, `0x800A73DC`, `0x8016C290` | `memcpy` (libcd's ISO9660 object's own copy) | a second `memcpy`, besides libc's |
 | dat00 | `0x800A2FF0` | `memcpy` (libc) | the game code uses the built-in `memcpy` (see above) |
 | dat00 | `0x800A3DD4` | `SetGeomScreen` | libgte `REG13.OBJ`, one fixed word that is not generic |
-| all | `0x801D2244`, `0x8009F178` and the other small functions after BIOS stubs and around the card and pad objects (`0x801D2324`, `0x801D23C0`, `0x801D78BC`, `0x801D78C4`, `0x801D79DC`, `0x801DB7A4`; `0x8009DD90`, `0x8009F258`, `0x8009F2F4`, `0x800A3264`, `0x800A326C`, `0x800A3480`, `0x800A4AB4`, `0x800A83EC`; `0x80164900`, `0x80165944`, `0x8016E2BC`) | hand-written kernel patches, padding and library statics | no signature hit at all |
 
 Where a signature is ambiguous, the code's use can settle it: `SetVideoMode`
 and `GetVideoMode` write and read the same mode word; `SpuInit` calls
@@ -1647,16 +1648,16 @@ from a table, data words inside the code, and nop padding after the return.
 | main, dat00 | `_patch_card`, `_patch_card2`, `_ExitCard` | the same kind of kernel patch installer for libcard |
 | main, dat00 | `_patch_gte` | copies the GTE exception patch into the kernel |
 | dat00, dat01 | `_SendPAD`, `_send_pad` | pad-patch entry and installer: `jalr $t1`, `$ra` at 0x14 of a hand-made frame, inline BIOS call |
-| main, dat00 | `func_801D2244`, `func_8009F178` | trampoline: `jr` to the code after it, which ends `jr` through `jtbl_801DEC8C` |
-| main, dat00 | `func_801D2324`, `func_8009F258` | `jalr` to its own address, then a `$t0` delay loop |
-| main, dat00 | `func_801D23C0`, `func_8009F2F4` | `$t6` busy-wait, nop padding |
-| main, dat00 | `func_801D78BC`, `func_800A3264`; `func_801DB7A4`, `func_800A83EC`, `func_8016E2BC` | two data words (a `jal` encoding and a constant), not code |
+| main, dat00 | `patch_card_hook` | trampoline: `jr` to the code after it, which ends `jr` through `jtbl_801DEC8C` |
+| main, dat00 | `patch_card2_hook` | `jalr` to its own address, then a `$t0` delay loop |
+| main, dat00 | `card_delay` | `$t6` busy-wait, nop padding |
+| main, dat00, dat01 | `gte_ps_stamp`, `api_ps_stamp` | not code: a library's "Ps" stamp (`50 73`, the library's number, `0C`, then a word with the version), libgte's and libapi's |
 | main, dat00 | `InitGeom`, `InitGeom` | GTE exception patch body: `cop2` moves, nop padding |
-| main, dat00 | `func_801D79DC`, `func_800A4AB4` | exception handler: `$k0` with `mfc0 $13` |
-| dat00, dat01 | `func_8009DD90`, `func_80164900` | pad patch body copied into the kernel by `_send_pad`, with nop padding and an interior label |
+| main, dat00 | `patch_gte_handler` | exception handler: `$k0` with `mfc0 $13` |
+| dat00, dat01 | `send_pad_patch` | pad patch body copied into the kernel by `_send_pad`, with nop padding and an interior label |
 | main, dat00 | `SetGeomOffset` | libgte: `ctc2`, nop padding |
 | dat00 | `SquareRoot0`, `InvSquareRoot` | libgte: `mtc2`/`mfc2` to the leading-zero counter, `$t` registers, table walk |
-| dat00 | `VectorNormalS`, `VectorNormal`, `VectorNormalSS`, `func_800A3480` | libgte: the three share the core at `0x800A3480` (`sqr`, trapping `add`), entered by `b`/`jal` with `$ra` in `$a3` |
+| dat00 | `VectorNormalS`, `VectorNormal`, `VectorNormalSS`, `vector_normal_core` | libgte: the three share the core `vector_normal_core` (`sqr`, trapping `add`), entered by `b`/`jal` with `$ra` in `$a3` |
 | dat00 | `MatrixNormal`, `MulMatrix0`, `MulMatrix`, `MulMatrix2`, `SetMulRotMatrix`, `ApplyMatrixLV`, `ApplyRotMatrix` | libgte: `ctc2`/`mvmva` sequences on `$t` registers, nop padding |
 | dat00 | `SetRotMatrix`, `SetLightMatrix`, `SetColorMatrix`, `SetTransMatrix`, `SetGeomScreen` (`SetGeomScreen`) | libgte: loads and `ctc2` only |
 | dat00 | `RotTransPers`, `RotTrans`, `NormalClip` | libgte: `lwc2`/`rtps`/`nclip`/`swc2` |
