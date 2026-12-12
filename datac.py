@@ -1813,9 +1813,9 @@ def plan_decls(lines, moves):
 
 def add_decls(path, block):
     """Put block (declaration lines) after the unit's #include lines, under
-    decls.HEADING (appended to the block already there)."""
+    its heading (decls.heading; appended to the block already there)."""
     block = [l.encode("utf-8").decode("latin-1") for l in block]
-    write_text(path, decls.add_unit_decls(read_text(path, encoding="latin-1"), block),
+    write_text(path, decls.add_unit_decls(read_text(path, encoding="latin-1"), block, path),
                encoding="latin-1")
 
 

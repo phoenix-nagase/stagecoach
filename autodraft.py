@@ -12,6 +12,10 @@ A draft is kept only if the function's bytes are reproduced. Where the only
 differences are relocations, which a standalone object cannot resolve, it is
 treated as a candidate and proved by the real build instead: `--apply` runs the
 build at the end and tells you to check it.
+
+Drafts are compiled by tools/trycc.py at their unit's -G, with the project
+file's compiler (`[build] compiler`), whose cpp also preprocesses m2c's
+context.
 """
 import argparse
 import glob
@@ -31,7 +35,7 @@ BOOT = P.boot
 PYTHON = sys.executable
 M2C = os.path.join(REPO, "tools", "m2c", "m2c.py")
 CTX_SRC = os.path.join(REPO, "tools", "ctx.c")
-TOOLCHAIN = os.path.join(REPO, "tools", "toolchain", "gcc-2.7.2-psx")
+TOOLCHAIN = P.toolchain()     # the project file's [build] compiler
 
 BOLD, DIM, GREEN, YELLOW, RED, RESET = (
     "\033[1m", "\033[2m", "\033[32m", "\033[33m", "\033[31m", "\033[0m")
@@ -48,7 +52,7 @@ BAD = ("Decompilation failure", "unable to decompile", "GLOBAL_ASM")
 def build_context():
     out = os.path.join(tempfile.gettempdir(), "autodraft_ctx.i")
     r = subprocess.run(
-        [os.path.join(TOOLCHAIN, "cpp"), "-lang-c", "-undef", "-D__GNUC__=2",
+        [os.path.join(TOOLCHAIN, "cpp"), "-lang-c", "-undef"] + list(P.cpp_defines) + [
          "-DM2CTX", "-I" + os.path.join(REPO, P.include_root), CTX_SRC, out],
         capture_output=True, text=True)
     if r.returncode != 0:

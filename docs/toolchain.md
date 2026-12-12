@@ -77,6 +77,14 @@ the time (`setIntr`, `StGetNext`, `timeout`, `dma_execute`) the two compilers
 emit the same code, so the version is not what separates those from retail
 either. Game and libraries were built with 2.7.2.
 
+A game names its compiler in the project file, `[build] compiler`
+(`gcc-2.7.2-psx` when it names none; `gcc-2.8.1-psx` for Ace Combat 3), and
+every tool that compiles a candidate runs that build, its cpp given the
+defines the game's Makefile passes for it: `-D__GNUC__=2`, plus
+`-D__GNUC_MINOR__=8` for 2.8.1. `tools/get_toolchain.sh` with no argument
+builds it. `--gcc` on `trycc.py` still tries another build against the same
+candidate, with that build's defines.
+
 old-gcc has a native macOS build script for 2.7.2 and 2.8.1 only;
 `tools/patches/gcc-2.6.3-psx-macos.sh` is the one for 2.6.3, which
 `tools/get_toolchain.sh` copies into place.
@@ -111,6 +119,24 @@ assembler will add after an unfilled branch.
 
 The unfilled-delay-slot statistic above is therefore a fact about the
 compiler's version, not about the assembler.
+
+**Later assemblers.** ASPSX 2.80 and later form the address of small data
+with `addiu r,$gp,%gp_rel(sym)` where 2.34 and the versions up to 2.79 gave
+`lui` and `addiu`; maspsx models it from `--aspsx-version=2.80`. Proven in C
+on Ace Combat 3: its game program's `func_8004291C` takes such an address and
+matches only at 2.80 or later (2.86 stands in, as maspsx models nothing
+between). So an `addiu` from `$gp` in the target dates the assembler before
+any function is written.
+
+**Division checks.** ASPSX expanded the compiler's `div` macro with a
+divide-by-zero check (`break 7`) and, when signed, an overflow check
+(`break 6`); maspsx does with `--expand-div`. Whether a game's build did so
+for every unit or only some is read from the image, not assumed: count the
+`break` instructions against the `div` and `divu` ones. In Ace Combat 2 the
+checks are per unit (the Makefile's `EXPAND_DIV` names them); in Ace Combat 3
+every compiled division in the image, game and SDK, carries them, so
+`--expand-div` goes in the project file's `maspsx_flags` for every unit, and
+the only bare `div`s are in two hand-written GTE routines.
 
 ## Flags
 
@@ -176,6 +202,16 @@ not pair up by count and name. Run only for units built with a non-zero
 threshold.
 GCC 2.8.1 writes the bodies in place under a non-zero `-G`, so a game built
 with it leaves `ungpopt.py` out of its C rule.
+
+**Measure it per release and per program.** One unit's threshold can differ
+between releases: Ace Combat 3's boot program reaches its small data through
+`$gp` in Japan's Rev 1 game unit (`-G8`) where USA's was measured `-G0`. And
+a program that shares the game's `$gp` value need not use it: Ace Combat 3's
+overlays carry the game program's `$gp` and small data of their own, yet no
+instruction of the four reads `$gp`, and they are `-G0`. Look for `$gp`
+instructions in a program's code before choosing its `-G`, and set the
+Makefile's per-unit lines from that; `tools/trycc.py` then compiles at the
+`-G` of the unit holding the address (`tools/batch.py` reads those lines).
 
 With the reordering replaced by a plain copy, 8,511 bytes of the image go wrong;
 with it, the unit builds byte-identical as one file with a converted function

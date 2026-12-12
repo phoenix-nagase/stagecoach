@@ -57,5 +57,35 @@ class GpUnits(unittest.TestCase):
                 self.assertEqual(batch.gp_units(), {"boot/a": 4, "ov1/c": 8})
 
 
+class UnitAt(unittest.TestCase):
+    """The unit that holds an address, from the split config, and its -G."""
+
+    def test_unit_at_and_g(self):
+        from unittest import mock
+        P = batch.P
+        prog = P.programs["dat00"]
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "config", "usa"))
+            t0 = prog.text[0] - prog.load
+            with open(os.path.join(root, "config", "usa", prog.yaml), "w") as f:
+                f.write("    subsegments:\n"
+                        "      - [0x0, rodata]\n"
+                        f"      - [0x{t0:X}, c, first]\n"
+                        f"      - [0x{t0 + 0x100:X}, asm, lib]       # a library object\n"
+                        f"      - [0x{t0 + 0x200:X}, c, second]\n"
+                        f"      - [0x{t0 + 0x300:X}, .rodata, second]\n")
+            with open(os.path.join(root, "Makefile"), "w") as f:
+                f.write("$(BUILD)/src/dat00/second.c.o: SDATA_G := 8\n")
+            with mock.patch.multiple(batch, REPO=root):
+                self.assertEqual(batch.unit_at("dat00", prog.text[0]), "first")
+                self.assertEqual(batch.unit_at("dat00", prog.text[0] + 0x104), "lib")
+                self.assertEqual(batch.unit_at("dat00", prog.text[0] + 0x2FC), "second")
+                self.assertIsNone(batch.unit_at("dat00", prog.load))
+                self.assertIsNone(batch.unit_at("dat00", prog.text[1]))
+                self.assertIsNone(batch.unit_at("dat00", prog.text[0], "jpn"))
+                self.assertEqual(batch.unit_g("dat00", "second"), 8)
+                self.assertEqual(batch.unit_g("dat00", "first"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

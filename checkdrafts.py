@@ -9,7 +9,8 @@ a prototype or a variable's type, and the draft's own declaration then
 conflicts with the header's, or a name it used is gone. Such a draft cannot
 be retried, permuted (tools/permute.py) or integrated until it is brought up
 to date, so do that first: this runs the build's two checks (the host
-compiler's, then the period cpp and cc1) on each draft and prints the ones
+compiler's, then the period cpp and cc1: the project file's `[build]
+compiler`, with the cpp defines it implies) on each draft and prints the ones
 that fail with their first error. It also fails if a config/*/symbol_addrs*.txt
 defines a name on more than one line (`make split` stops on that). Exit
 status 1 if either check fails.
@@ -21,7 +22,8 @@ import project  # noqa: E402
 import rename  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GCC = os.path.join(REPO, "tools", "toolchain", "gcc-2.7.2-psx")
+P = project.load()
+GCC = P.toolchain()           # the project file's [build] compiler
 # The same check as the build and tools/trycc.py.
 CLANG = ["clang", "--target=mipsel-unknown-none-elf", "-std=gnu89", "-fsyntax-only",
          "-I" + os.path.join(REPO, "include"), "-D__GNUC__=2", "-Wno-everything",
@@ -37,12 +39,12 @@ def errors(draft):
         return errs
     with tempfile.TemporaryDirectory() as tmp:
         i = os.path.join(tmp, "t.i")
-        r = subprocess.run([os.path.join(GCC, "cpp"), "-lang-c", "-undef", "-D__GNUC__=2",
-                            "-I" + os.path.join(REPO, "include"), draft, i],
+        r = subprocess.run([os.path.join(GCC, "cpp"), "-lang-c", "-undef"] + list(P.cpp_defines)
+                           + ["-I" + os.path.join(REPO, "include"), draft, i],
                            capture_output=True, text=True)
         if r.returncode:
             return r.stderr.strip().splitlines()[-1:] or ["cpp failed"]
-        r = subprocess.run([os.path.join(GCC, "cc1"), "-quiet"] + list(project.load().cc1_flags)
+        r = subprocess.run([os.path.join(GCC, "cc1"), "-quiet"] + list(P.cc1_flags)
                            + [i, "-o", os.devnull],
                            capture_output=True, text=True)
         errs = [l.split(": ", 1)[-1] for l in r.stderr.splitlines()

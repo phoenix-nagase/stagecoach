@@ -25,6 +25,8 @@ A word relocated to the wrong address shows on the built side with the operand
 the linker would have written (its real offset from $gp, say), not the object's
 unrelocated `0($gp)`.
 Set EXPAND_DIV=1 for a unit assembled with the divide-by-zero check.
+The compiler, its cpp defines and the cc1 and maspsx flags are trycc's: the
+project file's (`[build] compiler`, cc1_flags, maspsx_flags).
 """
 import sys, os, struct, subprocess, tempfile, difflib, re
 REPO=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -71,7 +73,7 @@ def shape(ins):
 trycc.host_check(src, region)
 with tempfile.TemporaryDirectory() as tmp:
     j=lambda n: os.path.join(tmp,n)
-    trycc.run([os.path.join(trycc.TOOLCHAIN,"cpp"),"-lang-c","-undef","-D__GNUC__=2",trycc.region_def(region),"-I"+REPO+"/include",src,j("t.i")])
+    trycc.run([os.path.join(trycc.TOOLCHAIN,"cpp"),"-lang-c","-undef"]+trycc.CPP_DEFINES+[trycc.region_def(region),"-I"+REPO+"/include",src,j("t.i")])
     trycc.run(trycc.cc1_cmd(os.path.join(trycc.TOOLCHAIN,"cc1"),G)+[j("t.i"),"-o",j("t.s")])
     subprocess.run(trycc.maspsx_cmd(G, bool(os.environ.get("EXPAND_DIV"))),stdin=open(j("t.s")),stdout=open(j("t.masm"),"w"),check=True)
     trycc.run(trycc.AS_CMD+["-o",j("t.o"),j("t.masm")])

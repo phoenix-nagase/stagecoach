@@ -42,7 +42,11 @@ for the name's prefix (hud_x: hud.h) or that the project file's
 [programs.<name>.decl_headers] gives it, else the one the users' file names
 give, else the one more than half of them include. A variables.h that only
 includes the subsystem headers (umbrella()) gets none (docs/workflow.md,
-"Where a global is declared").
+"Where a global is declared"). A unit's own block of them is under the
+heading "Used by this file alone; defined in another." (heading()), which
+adds "(a common in commons.c)" where a commons.c is beside the unit; either
+wording is recognised. add_include() puts a program's structs.h before its
+other headers and its functions.h after them.
 """
 import argparse
 import collections
@@ -249,7 +253,26 @@ def per_header(found):
 # of globals home() picks. The program's variables.h, where it only includes
 # the subsystem headers (umbrella()), never gets one.
 
-HEADING = "/* Used by this file alone; defined in another (a common in commons.c). */"
+# The heading of a unit's own declarations of globals defined elsewhere. A
+# program with a commons.c (where the commons are defined: docs/workflow.md,
+# "Cleared data") says so; any line that starts like HEADING is taken for one.
+HEADING = "/* Used by this file alone; defined in another. */"
+COMMONS_HEADING = "/* Used by this file alone; defined in another (a common in commons.c). */"
+_HEADING_RE = re.compile(r"/\* Used by this file alone; defined in another\b.*\*/$")
+
+
+def heading(unit=None):
+    """The heading a unit's new block of declarations gets: COMMONS_HEADING
+    when a commons.c is beside the unit (its program defines its commons
+    there), else HEADING."""
+    if unit and os.path.exists(os.path.join(os.path.dirname(unit), "commons.c")):
+        return COMMONS_HEADING
+    return HEADING
+
+
+def heading_at(lines):
+    """Index of the unit's heading line (either wording), or None."""
+    return next((i for i, l in enumerate(lines) if _HEADING_RE.match(l)), None)
 
 
 def umbrella(header, headers=None):
@@ -350,18 +373,20 @@ def include_end(lines):
     return end
 
 
-def add_unit_decls(text, block):
+def add_unit_decls(text, block, unit=None):
     """A unit's text with block (declaration lines) after its #include
-    lines, under HEADING (appended to the block already there)."""
+    lines, under its heading (appended to the block already there; a new one
+    is heading(unit), unit being the file's path)."""
     lines = text.split("\n")
-    if HEADING in lines:
-        k = lines.index(HEADING) + 1
+    h = heading_at(lines)
+    if h is not None:
+        k = h + 1
         while k < len(lines) and lines[k].strip():
             k += 1
         new = lines[:k] + block + lines[k:]
     else:
         k = include_end(lines)
-        new = lines[:k] + ["", HEADING] + block + lines[k:]
+        new = lines[:k] + ["", heading(unit)] + block + lines[k:]
     return "\n".join(new)
 
 
@@ -370,9 +395,11 @@ INCLUDE = re.compile(r'^#include "([^"]+)"')
 
 def add_include(text, header):
     """A unit's text with `#include "<header>"` (header from the root), if it
-    lacks it: in name order among the includes of its program's headers of
-    globals, else after its program's structs.h, else before its
-    functions.h, else after the last #include."""
+    lacks it. Its program's structs.h goes before the program's other
+    headers, its functions.h after them, else after the last #include; a
+    header of globals in name order among the program's others, else after
+    its structs.h, else before its functions.h, else after the last
+    #include."""
     inc = os.path.relpath(header, P.include_root)
     lines = text.split("\n")
     found = [(i, INCLUDE.match(l).group(1)) for i, l in enumerate(lines) if INCLUDE.match(l)]
@@ -382,7 +409,12 @@ def add_include(text, header):
     mine = [(i, f) for i, f in found if os.path.dirname(f) == d]
     peers = [(i, f) for i, f in mine
              if os.path.basename(f) not in ("structs.h", "functions.h", "common.h")]
-    if peers:
+    if os.path.basename(inc) == "structs.h" and d:
+        others = [i for i, f in mine if os.path.basename(f) != "common.h"]
+        at = others[0] if others else (found[-1][0] + 1 if found else 0)
+    elif os.path.basename(inc) == "functions.h" and d:
+        at = (mine[-1][0] + 1) if mine else (found[-1][0] + 1 if found else 0)
+    elif peers:
         later = [i for i, f in peers if f > inc]
         at = later[0] if later else peers[-1][0] + 1
     elif any(os.path.basename(f) == "structs.h" for _, f in mine):
@@ -414,7 +446,7 @@ BLOCK_HEADING = re.compile(r"^/\*\s*\w+'s\s")
 
 
 def _empty_heading(lines, h):
-    """Whether nothing is left under HEADING (at lines[h]): the line after it
+    """Whether nothing is left under the heading (at lines[h]): the line after it
     is blank and, past blank lines and comments, the next is no one-line
     declaration, or comes under the heading of another block (`/* <unit>'s
     uninitialised data ...`)."""
@@ -435,7 +467,7 @@ def drop_unit_decl(text, name):
     one-line file-scope declaration of `name` (`extern T name;` or a common
     `T name;`, not a definition), with the whole-line comment directly above
     it when nothing else is under that comment; (text, None) when the unit
-    has none. HEADING goes when its block is left empty."""
+    has none. The heading goes when its block is left empty."""
     lines = text.split("\n")
     code = _code_lines(text)
     pat = re.compile(r"^(?:extern\s+)?(?!static\b|typedef\b)[A-Za-z_][\w \t\*]*?"
@@ -450,16 +482,16 @@ def drop_unit_decl(text, name):
         prev = lines[i - 1].strip() if i else ""
         nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
         alone_below = not nxt or nxt.startswith(("/*", "//", "#"))
-        if prev.endswith("*/") and alone_below and lines[i - 1] != HEADING:
+        if prev.endswith("*/") and alone_below and not _HEADING_RE.match(lines[i - 1]):
             j = i - 1
             while j > 0 and "/*" not in lines[j]:
                 j -= 1
-            if lines[j].strip().startswith("/*") and HEADING not in lines[j:i]:
+            if lines[j].strip().startswith("/*") and heading_at(lines[j:i]) is None:
                 k = j
         taken = lines[k:i + 1]
         rest = lines[:k] + lines[i + 1:]
-        if HEADING in rest and _empty_heading(rest, rest.index(HEADING)):
-            h = rest.index(HEADING)
+        h = heading_at(rest)
+        if h is not None and _empty_heading(rest, h):
             cut = h - 1 if h > 0 and not rest[h - 1].strip() else h
             rest = rest[:cut] + rest[h + 1:]
         return "\n".join(rest), taken

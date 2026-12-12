@@ -19,6 +19,14 @@ A symbol with no known address (a reference to the candidate's own .rodata,
 such as a jump table or a string, or to a static) stays masked: only the
 opcode and registers of that word are compared, and the verdict says how many
 were left unchecked.
+
+The candidate is compiled as the Makefile compiles a unit: with the project
+file's compiler (`[build] compiler`, default gcc-2.7.2-psx; --gcc picks
+another build under tools/toolchain/) and the cpp defines it implies
+(`-D__GNUC_MINOR__=8` for 2.8.1), its cc1_flags and maspsx_flags, and the
+`-G` of the unit that holds the address (the unit the split config places
+there, at the -G the Makefile builds it with; tools/batch.py reads those
+lines), unless -G is given.
 """
 import argparse
 import os
@@ -33,7 +41,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import project  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TOOLCHAIN = os.path.join(REPO, "tools", "toolchain", "gcc-2.7.2-psx")
 CROSS = "mipsel-linux-gnu-"
 # The maspsx checkout: the Makefile's MASPSX_DIR, which an environment variable
 # of the same name overrides for both (a path relative to the repository).
@@ -67,6 +74,10 @@ def cc1_cmd(cc1, g, opt=None):
 
 P = project.load()
 REF = P.reference
+# The compiler the Makefile runs ([build] compiler) and the -D options its cpp
+# gets; asmdiff.py and the tools built on trycc use them too.
+TOOLCHAIN = P.toolchain()
+CPP_DEFINES = list(P.cpp_defines)
 LOAD_ADDR = P.boot.load
 # Where each program's extracted image loads.
 PROGRAMS = {p.name: p.load for p in P.programs.values()}
@@ -161,6 +172,17 @@ HOST_CHECK = ["clang", "--target=mipsel-unknown-none-elf", "-std=gnu89", "-fsynt
               "-D__GNUC__=2", "-Wno-everything", "-Wimplicit-function-declaration",
               "-Werror=implicit-int", "-Werror=incompatible-pointer-types",
               "-Werror=int-conversion"]
+
+
+def default_g(program, addr, region=REF):
+    """The -G of the unit that holds addr (tools/batch.py: the split
+    config's unit, at the -G the Makefile gives it), or the program's
+    sdata_g where no unit holds it."""
+    import batch
+    unit = batch.unit_at(program, addr, region)
+    if unit is None and region != REF:
+        unit = batch.unit_at(program, addr, REF)
+    return batch.unit_g(program, unit) if unit else P.program(program).sdata_g
 
 
 def region_def(region):
@@ -468,10 +490,12 @@ def main():
     ap.add_argument("-p", "--program", default=P.boot.name, choices=list(PROGRAMS),
                     help=f"which program the function is in (default {P.boot.name})")
     ap.add_argument("-O", help="optimisation level (default: the project's cc1_flags)")
-    ap.add_argument("-G", default="0", help="small-data threshold (default 0)")
+    ap.add_argument("-G", help="small-data threshold (default: the -G the Makefile "
+                    "builds the address's unit with)")
     ap.add_argument("--aspsx-version", help="default: the project's maspsx_flags")
-    ap.add_argument("--gcc", default="2.7.2-psx", metavar="VERSION",
-                    help="compiler build under tools/toolchain (default 2.7.2-psx); "
+    ap.add_argument("--gcc", default=P.compiler[len("gcc-"):], metavar="VERSION",
+                    help=f"compiler build under tools/toolchain (default the project "
+                         f"file's, {P.compiler[len('gcc-'):]}); "
                          "tools/get_toolchain.sh <version> builds another")
     ap.add_argument("--expand-div", action="store_true",
                     help="assemble div/rem with the divide-by-zero check, as the "
@@ -484,14 +508,22 @@ def main():
     global SHOW_WARNINGS
     SHOW_WARNINGS = args.warnings
 
-    toolchain = os.path.join(REPO, "tools", "toolchain", "gcc-" + args.gcc)
+    compiler = "gcc-" + args.gcc.removeprefix("gcc-")
+    try:
+        defines = project.implied_defines(compiler)
+    except project.ProjectError as e:
+        sys.exit(f"--gcc: {e}")
+    toolchain = P.toolchain(compiler)
     if not os.path.exists(os.path.join(toolchain, "cc1")):
-        sys.exit(f"no {os.path.relpath(toolchain, REPO)}/cc1; run tools/get_toolchain.sh {args.gcc}")
+        sys.exit(f"no {os.path.relpath(toolchain, REPO)}/cc1; run tools/get_toolchain.sh "
+                 f"{compiler[len('gcc-'):]}")
     target = os.path.join(REPO, "disc", args.region, args.program + ".text")
     if not os.path.exists(target):
         sys.exit("no extracted image; run `make setup DISC=...` first")
 
     addr = int(args.addr, 0)
+    if args.G is None:
+        args.G = str(default_g(args.program, addr, args.region))
     off = addr - PROGRAMS[args.program]
     want = open(target, "rb").read()[off:off + args.size]
     if len(want) != args.size:
@@ -503,7 +535,7 @@ def main():
         j = lambda n: os.path.join(tmp, n)
         # The release's macro, as the Makefile's REGION_DEF: a candidate for
         # France reads USA_FRG(...) and MENU_CAPTION as France's build does.
-        run([os.path.join(toolchain, "cpp"), "-lang-c", "-undef", "-D__GNUC__=2",
+        run([os.path.join(toolchain, "cpp"), "-lang-c", "-undef"] + list(defines) + [
              region_def(args.region), "-I" + os.path.join(REPO, "include"), args.source, j("t.i")])
         run(cc1_cmd(os.path.join(toolchain, "cc1"), args.G, args.O) + [j("t.i"), "-o", j("t.s")])
         with open(j("t.masm"), "w") as out:

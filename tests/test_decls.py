@@ -283,6 +283,34 @@ class UnitText(Game):
         self.assertEqual(decls.add_include('#include "common.h"\nint x;\n', "include/ov1/menu.h"),
                          '#include "common.h"\n#include "ov1/menu.h"\nint x;\n')
 
+    def test_program_structs_and_functions_include_order(self):
+        only = '#include "common.h"\n\nvoid f(void) {}\n'
+        got = decls.add_include(decls.add_include(only, "include/ov1/functions.h"),
+                                "include/ov1/structs.h")
+        self.assertTrue(got.startswith('#include "common.h"\n#include "ov1/structs.h"\n'
+                                       '#include "ov1/functions.h"\n'))
+        mine = '#include "common.h"\n#include "ov1/structs.h"\n#include "ov1/variables.h"\n'
+        self.assertIn('variables.h"\n#include "ov1/functions.h"\n',
+                      decls.add_include(mine, "include/ov1/functions.h"))
+        globs = '#include "common.h"\n#include "ov1/cam.h"\n'
+        self.assertIn('common.h"\n#include "ov1/structs.h"\n#include "ov1/cam.h"',
+                      decls.add_include(globs, "include/ov1/structs.h"))
+
+    def test_heading_names_commons_c_only_beside_one(self):
+        unit = os.path.join(self.dir.name, "src", "ov1", "menu_main.c")
+        got = decls.add_unit_decls(self.UNIT, ["extern int a;"], unit)
+        self.assertIn(decls.HEADING + "\nextern int a;", got)
+        self.assertNotIn("commons.c", decls.HEADING)
+        open(os.path.join(self.dir.name, "src", "ov1", "commons.c"), "w").close()
+        got = decls.add_unit_decls(self.UNIT, ["extern int a;"], unit)
+        self.assertIn(decls.COMMONS_HEADING + "\nextern int a;", got)
+        # either wording is the unit's heading: appended to, and dropped when empty
+        got = decls.add_unit_decls(got, ["extern int b;"])
+        self.assertIn(decls.COMMONS_HEADING + "\nextern int a;\nextern int b;\n", got)
+        self.assertNotIn(decls.HEADING, got)
+        got, _ = decls.drop_unit_decl(decls.drop_unit_decl(got, "a")[0], "b")
+        self.assertEqual(got, self.UNIT)
+
     def test_unit_declarations(self):
         got = decls.add_unit_decls(self.UNIT, ["extern int a;"])
         self.assertIn('functions.h"\n\n' + decls.HEADING + "\nextern int a;\n\nvoid f", got)

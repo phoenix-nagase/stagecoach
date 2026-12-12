@@ -797,16 +797,33 @@ class Header:
         elif es:
             at = es[-1]["end"] + 1
         else:
-            at = next(i for i, l in enumerate(self.lines) if l.startswith("#endif"))
+            # The first entry: above the closing #endif, keeping the blank
+            # line before it.
+            at = self._endif()
+            if at and not self.lines[at - 1].strip():
+                new = new + [""]
         self.lines[at:at] = new
         self.changed = True
 
     def append_type(self, text):
         es = self.entries()
-        at = es[-1]["end"] + 1 if es else next(
-            i for i, l in enumerate(self.lines) if l.startswith("#endif")) - 1
+        if es:
+            at = es[-1]["end"] + 1
+        else:
+            at = self._endif()
+            if at and not self.lines[at - 1].strip():
+                at -= 1
         self.lines[at:at] = [""] + text.split("\n")
         self.changed = True
+
+    def _endif(self):
+        """Index of the header's closing #endif (its include guard's), or of
+        its end when it has none."""
+        ends = [i for i, l in enumerate(self.lines) if l.startswith("#endif")]
+        if ends:
+            return ends[-1]
+        n = len(self.lines)
+        return n - 1 if n and not self.lines[-1] else n
 
     def replace(self, name, text):
         e = self.find(name)
@@ -1353,7 +1370,7 @@ def transplant(src, tgt, rows, amap, path, region):
         for h in unit_includes(hdrs, body):
             body = decls.add_include(body, h)
         if unit_decls:
-            body = decls.add_unit_decls(body, [d for _, d in sorted(unit_decls.items())])
+            body = decls.add_unit_decls(body, [d for _, d in sorted(unit_decls.items())], path)
     # Macros go after the includes, unless the file or a target header has them.
     hdr_text = "".join(open(h.path).read() for h in (hdrs or {}).values())
     new_macros = [(n, f, l) for n, (f, l) in sorted(macros.items())

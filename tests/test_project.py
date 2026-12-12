@@ -107,6 +107,23 @@ class Defaults(unittest.TestCase):
         self.assertEqual(P.release("jp").version, "SLPS_000.01_jp")
         self.assertEqual(P.macros("us"), {"REGION_US"})
 
+    def test_compiler_default(self):
+        P = small()
+        self.assertEqual(P.compiler, "gcc-2.7.2-psx")
+        self.assertEqual(P.cpp_defines, ("-D__GNUC__=2",))
+        self.assertEqual(P.toolchain(), os.path.join(project.TOOLS, "toolchain", "gcc-2.7.2-psx"))
+        self.assertEqual(P.toolchain("gcc-2.6.3-psx"),
+                         os.path.join(project.TOOLS, "toolchain", "gcc-2.6.3-psx"))
+
+    def test_compiler_from_the_file(self):
+        text = SMALL.replace("[programs.boot]", '[build]\ncompiler = "gcc-2.8.1-psx"\n\n[programs.boot]')
+        P = project.Project(tomllib.loads(text), "x.toml")
+        self.assertEqual(P.compiler, "gcc-2.8.1-psx")
+        self.assertEqual(P.cpp_defines, ("-D__GNUC__=2", "-D__GNUC_MINOR__=8"))
+        self.assertTrue(P.toolchain().endswith(os.path.join("toolchain", "gcc-2.8.1-psx")))
+        self.assertEqual(project.implied_defines("gcc-2.6.3"),
+                         ("-D__GNUC__=2", "-D__GNUC_MINOR__=6"))
+
     def test_program_of_path(self):
         P = small()
         self.assertEqual(P.program_of_path("src/ov1/x.c"), "ov1")
@@ -164,6 +181,12 @@ class Errors(unittest.TestCase):
         for v in ('wpn = "obj"', 'wpn = "ov1/obj.h"', "wpn = 3"):
             bad = SMALL.replace("sdata_g = 8\n", f"sdata_g = 8\n\n[programs.ov1.decl_headers]\n{v}\n")
             with self.assertRaisesRegex(project.ProjectError, "decl_headers"):
+                project.Project(tomllib.loads(bad), "x.toml")
+
+    def test_bad_compiler(self):
+        for v in ('"2.8.1-psx"', '"gcc-2.8"', "281"):
+            bad = SMALL.replace("[programs.boot]", f"[build]\ncompiler = {v}\n\n[programs.boot]")
+            with self.assertRaisesRegex(project.ProjectError, "build.compiler"):
                 project.Project(tomllib.loads(bad), "x.toml")
 
     def test_bad_range(self):

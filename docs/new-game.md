@@ -72,9 +72,10 @@ tag = "usa"
 boot = "SLUS_000.00"          # the name SYSTEM.CNF gives
 ```
 
-Add `[build]` when the compiler options are not `-O2` or maspsx needs
-options (the ASPSX version, `--dont-expand-li`, ...): the tools compile a
-candidate with them, so they must be the Makefile's. Add a
+Add `[build]` when the compiler is not GCC 2.7.2 (`compiler =
+"gcc-2.8.1-psx"`), its options are not `-O2` or maspsx needs options (the
+ASPSX version, `--dont-expand-li`, ...): the tools compile a candidate with
+them, so they must be the Makefile's. Add a
 `[programs.<name>]` for each program loaded at run time (an overlay), and a
 `[[releases]]` for each other release, once the first builds.
 
@@ -152,7 +153,9 @@ Bellissima's (three) and change them.
   headers, and `verify.py` (with `stale.py` run when a verifying goal is
   parsed, not in a dry run: [workflow.md](workflow.md), "Rebuild after a
   fast edit"). The tools read these lines from it, so keep their form:
-  - `CC1FLAGS` and `MASPSXFLAGS`: the same as `[build]` in the project file;
+  - `TOOLCHAIN`, `CC1FLAGS`, `MASPSXFLAGS` and cpp's `-D__GNUC__` defines:
+    the same as `[build]` in the project file (`project.py compiler` prints
+    the compiler and the defines the tools pass);
   - a unit built with another `-G`: `$(BUILD)/src/<unit>.c.o: SDATA_G := 8`,
     or for a program where most units use it, `<PROGRAM>_G0 := <units>` and
     a `filter-out $(<PROGRAM>_G0...)` line that sets the rest

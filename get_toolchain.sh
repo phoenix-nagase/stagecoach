@@ -10,7 +10,8 @@
 # The sources are patched to build under a modern host compiler and configured
 # for the mips-sony-psx target, producing a native cc1 for the host.
 #
-#   tools/get_toolchain.sh              # build 2.7.2-psx
+#   tools/get_toolchain.sh              # build the project file's compiler
+#                                       # ([build] compiler; 2.7.2-psx if none)
 #   tools/get_toolchain.sh 2.8.1-psx    # build another version
 set -euo pipefail
 
@@ -23,8 +24,17 @@ MASPSX_REF="4ffa8b5106f9780d5d4aa7609f184949433ddbbc"
 PERMUTER_URL="https://github.com/simonlindholm/decomp-permuter.git"
 PERMUTER_REF="860b6d95b5350c2677c89b0c195c7bf3bb6bad0b"
 
-VERSION="${1:-2.7.2-psx}"
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+# The game's compiler, when its project file can be read yet (it needs the
+# repository's .venv or a Python with tomllib).
+COMPILER="$(python3 "$ROOT/project.py" compiler 2>/dev/null || true)"
+COMPILER="${COMPILER%% *}"
+if [ -z "${1:-}" ] && [ -z "$COMPILER" ] && [ -f "$ROOT/../stagecoach.toml" ]; then
+    echo "note: could not read [build] compiler from stagecoach.toml (it needs Python" \
+         "3.11 or the .venv); building 2.7.2-psx, or name the version" >&2
+fi
+VERSION="${1:-${COMPILER#gcc-}}"
+VERSION="${VERSION:-2.7.2-psx}"
 SRC="$ROOT/src-old-gcc"
 DEST="$ROOT/toolchain/gcc-$VERSION"
 

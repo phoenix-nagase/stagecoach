@@ -79,6 +79,37 @@ def gp_units():
     return units
 
 
+def subsegments(program, region=REF):
+    """[(address, kind, name or None)] of the program's split config
+    (config/<region>/<program>.yaml), in its order: each `- [offset, kind,
+    name]` line, the offset as an address."""
+    path = os.path.join(REPO, "config", region, P.program(program).yaml)
+    if not os.path.exists(path):
+        return []
+    lo = RODATA[program][0]
+    return [(lo + int(o, 16), kind, name or None) for o, kind, name in re.findall(
+        r"^\s*- \[0x([0-9A-Fa-f]+),\s*([.\w]+)(?:,\s*(\w+))?\]", open(path).read(), re.M)]
+
+
+def unit_at(program, addr, region=REF):
+    """The unit (C or assembly) whose code holds addr, by the split config;
+    None outside the program's code or where the config names none."""
+    text = P.program(program).text
+    if not text[0] <= addr < text[1]:
+        return None
+    unit = None
+    for a, kind, name in subsegments(program, region):
+        if a > addr:
+            break
+        unit = name if kind in ("c", "asm", "hasm") else None
+    return unit
+
+
+def unit_g(program, unit):
+    """The -G the Makefile builds a unit with (gp_units; 0 if it names none)."""
+    return gp_units().get(f"{program}/{unit}", 0)
+
+
 def owned_slices(program):
     """unit -> [(lo, hi)]: the read-only data the split config marks as each
     C file's own (`[offset, .rodata, <unit>]`), as addresses. A slice runs to
