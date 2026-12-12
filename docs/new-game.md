@@ -32,6 +32,11 @@ emulates. Check that first, from the binary
   `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
   A tool started through its shebang by an older Python runs itself again
   under `.venv`.
+- A no-reply commit identity (GitHub's `users.noreply.github.com` address),
+  and the names that must never be published but cannot be listed in a
+  public file (a real name, a host name, private folders) in
+  `~/.config/stagecoach/private-terms.txt`, one per line: `audit.py`
+  checks tracked files and unpushed commits against both before a push.
 - `.gitignore` for `asm/`, `build/`, `disc/`, `.venv/` and what splat
   regenerates in `config/` (`<program>.ld`, `undefined_*_auto*.txt`): they
   are generated, and `disc/` holds the game's own files.

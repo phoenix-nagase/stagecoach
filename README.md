@@ -102,7 +102,7 @@ docstring at the top of each file describes it in full.
 |  | `llmcost.py` | prices, keys and an optional spending ledger |
 | Porting | `hostlint.py` | in a native port's 64-bit build, C that reaches into records by the console's offsets, strides or sizes |
 |  | `dtcheck.py` | a port with delta time against the console's logic, from the two runs' logs: the same at every game step, or within bounds; frame-to-frame moves against the step's share; the display's frame times as logic steps ([`docs/delta-time.md`](docs/delta-time.md)) |
-| Publishing | `audit.py` | a repository's tracked files hold no disassembly, game data, keys or private names; run before every push and in CI |
+| Publishing | `audit.py` | a repository's tracked files hold no disassembly, game data, keys or private names, and its unpushed commits only no-reply identities (with a local list of private terms, `~/.config/stagecoach/private-terms.txt`); run before every push and in CI |
 | Analysis | `analysis/` | PsyQ signatures, BIOS call names, unit boundaries (some written for Ace Combat 2 only: `analysis/README.md`) |
 | Example | `examples/standin/` | a stand-in game, built from its own C into a disc image, for a dry run of [`docs/new-game.md`](docs/new-game.md) |
 
