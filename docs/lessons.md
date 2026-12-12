@@ -10,7 +10,16 @@ the series can start from it. Details and evidence are in the documents named.
   was GCC 2.7.2 with Sony's assembler, which maspsx emulates
   (`docs/toolchain.md`).
 - Build the period compiler from source rather than trusting a prebuilt one;
-  it is a few minutes and removes a variable.
+  it is a few minutes and removes a variable. Name it in the project file
+  (`[build] compiler`) so every tool compiles with it: Ace Combat 3 is GCC
+  2.8.1, and its first functions were matched with the tools' 2.7.2 default
+  overridden by hand until they read it.
+- Date the assembler from the image too: an address of small data formed
+  with `addiu r,$gp` means ASPSX 2.80 or later (maspsx's `--aspsx-version`
+  2.80 and up), proven in C on Ace Combat 3.
+- Count the `break`s against the `div`s before choosing where division is
+  expanded with its checks: per unit in Ace Combat 2, every unit (game and
+  SDK) in Ace Combat 3 (`docs/toolchain.md`, "Division checks").
 - Get a byte-identical build from pure assembly first, then convert. Every
   commit stays green and progress is measured, not asserted.
 - Check C with a modern compiler before the period one. GCC 2.7.2 segfaults on
@@ -42,6 +51,12 @@ the series can start from it. Details and evidence are in the documents named.
   GCC 2.8.1 does not defer them: its output under `-G8` keeps each body in
   place, and `ungpopt.py` must stay out of its build (it refuses, finding
   text after the last body). Seen on Ace Combat 3.
+- Measure `-G` per release and per program, not once for the game. Ace
+  Combat 3's boot program is `-G8` in Japan's Rev 1 game unit where USA's was
+  measured `-G0`; its overlays share the game program's `$gp` value but no
+  instruction of theirs uses it, so they are `-G0`. Look for `$gp`
+  instructions in a program before choosing (`docs/toolchain.md`, "The
+  small-data threshold").
 - An object's edges cannot come from padding when the linker left none:
   splat's `find_file_boundaries` finds no edge in Ace Combat 3's code. Cut
   the first units where the code starts using a new slice of read-only
@@ -212,6 +227,11 @@ the series can start from it. Details and evidence are in the documents named.
   parents' versions and rebuild the file, not the merged text.
 - Before giving a failure a name ("relocation addend?"), check its real
   cause: that guess was wrong for all eight functions it was applied to.
+- GCC 2.8.1 did not common up `&sym` used three times: Ace Combat 3's
+  `func_8004291C` stores to a struct global's fields at three offsets, and
+  matched only once the C took the address into a pointer local
+  (`p = &D_800BCFD8; p->f1 = ...`). Where 2.8.1 rematerialises an address
+  per use and retail keeps it in a register, write the pointer.
 - ASPSX 2.34 reached small data through `$gp` only as a bare symbol: `sym+N`
   of a common or extern used `lui`, while `.sbss` statics were reached through
   `$gp` at offsets too. A field access at `lui` next to a `$gp` access is one
