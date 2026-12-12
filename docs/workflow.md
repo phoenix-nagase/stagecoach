@@ -35,15 +35,19 @@ tools/trycc.py candidate.c 0x801D2A74 20
 ```
 
 It takes the function's address and size (`tools/showfn.sh --size <func>`
-prints them, with the unit) and reports a per-word diff.
+prints them, with the unit) and reports a per-word diff. It compiles with the
+project file's compiler (`[build] compiler`; `--gcc` tries another) and, unless
+`-G` is given, at the threshold of the unit the split configuration places at
+that address, as the Makefile's per-unit lines give it (`tools/batch.py`).
 
-For the two `ACE2.DAT` programs add `-p dat00` or `-p dat01`, and the unit's
-threshold (`-G 8` for every game unit of dat00). `tools/showfn.sh func_8005A394`
+For the two `ACE2.DAT` programs add `-p dat00` or `-p dat01`.
+`tools/showfn.sh func_8005A394`
 (`-p dat00` when the name is in more than one program) prints a function
 compactly, from the split assembly or, for one already in C, from the built
 program; its first line is `# 0x<addr> 0x<size> <program>/<unit>` (the function's own
 text, also when it has a jump table).
-`tools/ccasm.sh candidate.c 8` prints what a candidate compiles to, and
+`tools/ccasm.sh candidate.c 8` prints what a candidate compiles to (the
+threshold is given here, and to `asmdiff.py`), and
 `tools/asmdiff.py candidate.c <addr> <size> 8 dat00` an aligned diff against
 retail whose last line carries the same word count as `trycc.py` (`--diff`
 keeps only the differing lines and two around each). Both
@@ -1825,7 +1829,11 @@ or every tie is saved as a copy of the whole source.
 
 Always give it `--time` and run it in the foreground: its worker processes
 survive a parent that stalls, and leftover ones have exhausted this machine's
-memory. Check `ps` after a run. Try the compiler dumps first
+memory. `--time` is a hard limit: `permute.py` runs the permuter in a process
+group of its own and kills the whole group when the time is up, on Ctrl-C, or
+when it is itself sent SIGTERM or SIGALRM. macOS has no `timeout`; where a
+caller wants an outer limit anyway, `perl -e 'alarm N; exec @ARGV'
+tools/permute.py ...` stands in for it. Check `ps` after a run. Try the compiler dumps first
 (`tools/ccdump.py`, [matching/README.md](matching/README.md)): they name the
 number that decides a register, where the permuter only searches.
 

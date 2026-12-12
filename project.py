@@ -13,11 +13,15 @@ another file (the tests use `tests/fixtures/stagecoach.toml`).
     P.program("<name>").load    # load address
     P.release("<tag>").version  # the version name a progress tracker shows
     P.reference                 # the release the C is written for
+    P.compiler, P.toolchain()   # the compiler ([build] compiler) and its directory
+    P.cpp_defines               # the -D options its cpp gets, as the Makefile's
 
-Usage:  tools/project.py [programs|releases|regions|show]
+Usage:  tools/project.py [programs|releases|regions|compiler|show]
     programs   the program names, one per line
     releases   the release tags, the reference first, in build order
     regions    the same, without the reference (what tools/allregions.sh maps)
+    compiler   the compiler's directory under tools/toolchain, then the cpp
+               defines it implies, on one line (what tools/ccasm.sh reads)
     show       everything, as the tools read it
 
 The file's keys are in tools/README.md ("Starting a new game").
@@ -25,6 +29,7 @@ The file's keys are in tools/README.md ("Starting a new game").
 import dataclasses
 import importlib.util
 import os
+import re
 import sys
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
@@ -34,8 +39,28 @@ FILENAME = "stagecoach.toml"
 ENV = "STAGECOACH_PROJECT"
 
 
+# The compiler a game is built with when its project file names none: the
+# build under tools/toolchain/ that tools/get_toolchain.sh makes by default.
+DEFAULT_COMPILER = "gcc-2.7.2-psx"
+
+
 class ProjectError(Exception):
     pass
+
+
+def implied_defines(compiler):
+    """The -D options cpp gets for a compiler (`gcc-<major>.<minor>...`), as
+    the game's Makefile passes them: `-D__GNUC__=<major>` and
+    `-D__GNUC_MINOR__=<minor>`, but for the default compiler only
+    `-D__GNUC__=2` (the Makefile of a GCC 2.7.2 game passes no minor, and the
+    tools never have)."""
+    m = isinstance(compiler, str) and re.fullmatch(r"gcc-(\d+)\.(\d+)\.\d+(?:-[\w.-]+)?", compiler)
+    if not m:
+        raise ProjectError(f"compiler {compiler!r}: want gcc-<major>.<minor>.<patch>[-<suffix>], "
+                           "a directory under tools/toolchain/")
+    if compiler == DEFAULT_COMPILER:
+        return ("-D__GNUC__=2",)
+    return (f"-D__GNUC__={m.group(1)}", f"-D__GNUC_MINOR__={m.group(2)}")
 
 
 def _toml():
@@ -166,6 +191,13 @@ class Project:
         # Makefile passes them: the tools compile a candidate the same way.
         self.cc1_flags = tuple(build.get("cc1_flags", ["-O2"]))
         self.maspsx_flags = tuple(build.get("maspsx_flags", []))
+        # The compiler build under tools/toolchain/ the Makefile runs, and the
+        # -D options its cpp gets (implied_defines).
+        self.compiler = build.get("compiler", DEFAULT_COMPILER)
+        try:
+            self.cpp_defines = implied_defines(self.compiler)
+        except ProjectError as e:
+            raise ProjectError(f"{path}: build.{e}") from None
         # The logic's step counts (variables read as a time) and the random
         # number functions: what tags.py --perframe --candidates looks for
         # (docs/delta-time.md).
@@ -229,6 +261,11 @@ class Project:
         if self.default_program not in self.programs:
             raise ProjectError(f"{path}: default_program {self.default_program!r} is not "
                                "one of the programs")
+
+    def toolchain(self, compiler=None):
+        """The directory of a compiler build (default the project's):
+        tools/toolchain/<compiler> beside the tools."""
+        return os.path.join(TOOLS, "toolchain", compiler or self.compiler)
 
     # -- programs
     def program(self, name):
@@ -393,7 +430,7 @@ def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("what", nargs="?", default="show",
-                    choices=("programs", "releases", "regions", "show"))
+                    choices=("programs", "releases", "regions", "compiler", "show"))
     args = ap.parse_args(argv)
     P = load()
     if args.what == "programs":
@@ -402,8 +439,11 @@ def main(argv=None):
         print("\n".join(P.release_tags()))
     elif args.what == "regions":
         print("\n".join(P.release_tags()[1:]))
+    elif args.what == "compiler":
+        print(" ".join((P.compiler,) + P.cpp_defines))
     else:
         print(f"{P.name}  ({os.path.relpath(P.path, os.getcwd())})")
+        print(f"  {P.compiler}  cpp {' '.join(P.cpp_defines)}")
         print(f"  cc1 {' '.join(P.cc1_flags)}  maspsx {' '.join(P.maspsx_flags)}")
         if P.step_counts:
             print(f"  perframe counts {' '.join(P.step_counts)}  random {' '.join(P.random_functions)}")

@@ -18,7 +18,8 @@ Examples from Bellissima (programs main, dat00, dat01):
 
 It builds build/permute/<program>/<func>/ with what the permuter reads:
 base.c (the draft after the preprocessor), target.o (the function's split
-assembly, assembled), compile.sh (cc1, maspsx and as with the unit's flags)
+assembly, assembled), compile.sh (cc1, maspsx and as with the unit's flags;
+the compiler and its cpp defines are the project file's `[build] compiler`)
 and settings.toml, then runs tools/decomp-permuter/permuter.py on it for
 --time seconds. Each improvement lands in an output-<score>-<n>/ directory
 there, with the changed source and a diff.txt; score 0 is a match. The best
@@ -27,6 +28,12 @@ to the draft by hand and confirm it with tools/trycc.py. A lower score that is
 not 0 is a lead, not a result: the permuter's rewrites are often artificial
 (a `new_var` pointer), and what they show is which value's lifetime or order
 the compiler is sensitive to.
+
+--time (default 900 seconds) is a hard limit: the permuter and every worker
+it started are killed when it runs out, on Ctrl-C, or when this script is
+stopped by SIGTERM or SIGALRM, so nothing is left searching. No outer
+`timeout` is needed (macOS has none); where a caller wants one anyway,
+`perl -e 'alarm N; exec @ARGV' tools/permute.py ...` stands in for it.
 
 For a long run, --best-only keeps only new best scores (and ties with them);
 otherwise every improvement on the base is saved, each a copy of the whole
@@ -59,7 +66,7 @@ import project  # noqa: E402
 
 P = project.load()
 REF = P.reference
-TOOLCHAIN = os.path.join(REPO, "tools", "toolchain", "gcc-2.7.2-psx")
+TOOLCHAIN = P.toolchain()     # the project file's [build] compiler
 PERMUTER = os.path.join(REPO, "tools", "decomp-permuter")
 CROSS = "mipsel-linux-gnu-"
 
@@ -162,7 +169,7 @@ def prepare(program, func, draft, region=REF):
         src = os.path.join(d, "draft_in_unit.c")
         with open(src, "w") as f:
             f.write(open(unit_source(program, unit)).read() + "\n" + open(draft).read())
-    cpp = [os.path.join(TOOLCHAIN, "cpp"), "-lang-c", "-undef", "-P", "-D__GNUC__=2",
+    cpp = [os.path.join(TOOLCHAIN, "cpp"), "-lang-c", "-undef", "-P"] + list(P.cpp_defines) + [
            "-DPERMUTER", trycc.region_def(region), "-I" + os.path.join(REPO, "include")]
     base = os.path.join(d, "base.c")
     run(cpp + [src, base])
@@ -237,19 +244,34 @@ def main():
     cmd = [sys.executable, os.path.join(PERMUTER, "permuter.py"), d,
            "-j", str(args.j), "--stop-on-zero"] + (["--best-only"] if args.best_only else [])
     log = open(os.path.join(d, "permuter.log"), "w")
-    # The permuter runs until stopped. If this script is itself killed (a
-    # caller's own timeout sends SIGTERM), take the permuter down with it
-    # rather than leave it searching with no parent.
-    proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
-    signal.signal(signal.SIGTERM, lambda *_: (proc.kill(), sys.exit(143)))
+    # The permuter runs until stopped: --time is the hard limit, so no
+    # `timeout` around this is needed (macOS has none). It and its workers
+    # run in a process group of their own, and the whole group is killed at
+    # the limit, on Ctrl-C, or when this script is itself stopped (SIGTERM,
+    # or SIGALRM from `perl -e 'alarm N; exec @ARGV'`, a caller's own limit),
+    # rather than left searching with no parent.
+    proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+
+    stopped = []
+
+    def stop():
+        if stopped:
+            return
+        stopped.append(1)
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass            # the group is gone already
+        proc.wait()
+
+    for sig in (signal.SIGTERM, signal.SIGALRM, signal.SIGHUP):
+        signal.signal(sig, lambda n, _: (stop(), sys.exit(128 + n)))
     try:
         proc.wait(timeout=args.time)
     except subprocess.TimeoutExpired:
         pass
     finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
+        stop()
     log.close()
     text = open(os.path.join(d, "permuter.log")).read()
     m = re.search(r"base score = (\d+)", text)

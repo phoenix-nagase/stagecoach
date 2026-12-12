@@ -77,6 +77,14 @@ the time (`setIntr`, `StGetNext`, `timeout`, `dma_execute`) the two compilers
 emit the same code, so the version is not what separates those from retail
 either. Game and libraries were built with 2.7.2.
 
+A game names its compiler in the project file, `[build] compiler`
+(`gcc-2.7.2-psx` when it names none; `gcc-2.8.1-psx` for Ace Combat 3), and
+every tool that compiles a candidate runs that build, its cpp given the
+defines the game's Makefile passes for it: `-D__GNUC__=2`, plus
+`-D__GNUC_MINOR__=8` for 2.8.1. `tools/get_toolchain.sh` with no argument
+builds it. `--gcc` on `trycc.py` still tries another build against the same
+candidate, with that build's defines.
+
 old-gcc has a native macOS build script for 2.7.2 and 2.8.1 only;
 `tools/patches/gcc-2.6.3-psx-macos.sh` is the one for 2.6.3, which
 `tools/get_toolchain.sh` copies into place.

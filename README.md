@@ -1,7 +1,8 @@
 # Stagecoach
 
 Tools and a reference for matching decompilation of PlayStation games built
-with GCC 2.7.2 and Sony's ASPSX assembler.
+with GCC 2.7.2 (or another period GCC: the project file names it) and Sony's
+ASPSX assembler.
 
 Stagecoach is developed alongside the
 [Ace Combat 2 decompilation](https://github.com/phoenix-nagase/bellissima),
@@ -20,7 +21,7 @@ repository's root:
 
 ```sh
 git submodule add https://github.com/phoenix-nagase/stagecoach.git tools
-bash tools/get_toolchain.sh   # GCC 2.7.2 from source, maspsx, decomp-permuter
+bash tools/get_toolchain.sh   # the game's GCC (2.7.2 unless stagecoach.toml names another) from source, maspsx, decomp-permuter
 ```
 
 Building the compiler needs `clang` on macOS or Docker on Linux; the build
@@ -52,7 +53,7 @@ docstring at the top of each file describes it in full.
 
 | Area | Tool | What it does |
 |---|---|---|
-| Build | `get_toolchain.sh` | builds GCC 2.7.2 from source and checks out maspsx and decomp-permuter at pinned commits |
+| Build | `get_toolchain.sh` | builds the project file's compiler (`[build] compiler`, GCC 2.7.2 by default) from source and checks out maspsx and decomp-permuter at pinned commits |
 |  | `psxdisc.py` | reads a disc image: the volume id, date, files and boot header a new `stagecoach.toml` takes (`--mkiso` writes one) |
 |  | `extract.py` | the files the build needs from a disc image, into `disc/<release>/` |
 |  | `psxexe.py` | parses and rebuilds the PS-X EXE header |
@@ -63,14 +64,14 @@ docstring at the top of each file describes it in full.
 |  | `ungpopt.py` | puts back the function bodies cc1 defers to the end of its output under a non-zero `-G` |
 |  | `bininc.py` | a binary object's bytes as a generated initialiser list |
 |  | `ldalign.py` | the alignment of each C object's `.bss`, and of the cleared data's start and end, in a generated linker script |
-| Comparing | `trycc.py` | compiles one function and diffs it against retail, relocations resolved |
-|  | `asmdiff.py` | retail and a candidate side by side, aligned |
+| Comparing | `trycc.py` | compiles one function with the project file's compiler and its unit's `-G` and diffs it against retail, relocations resolved |
+|  | `asmdiff.py` | retail and a candidate side by side, aligned (trycc's compiler and flags) |
 |  | `showfn.py`, `showfn.sh` | a function's assembly, one instruction per line, from the split or the built ELF |
-|  | `ccasm.sh` | what a candidate compiles to |
-| Compiler internals | `ccdump.py` | cc1's RTL dumps, read for a register or scheduling difference |
-|  | `permute.py` | decomp-permuter on a close draft, with the unit's flags |
+|  | `ccasm.sh` | what a candidate compiles to, with the project file's compiler |
+| Compiler internals | `ccdump.py` | cc1's RTL dumps (the project file's compiler), read for a register or scheduling difference |
+|  | `permute.py` | decomp-permuter on a close draft, with the unit's flags and the project file's compiler; `--time` is a hard limit on it and its workers |
 |  | `volsearch.py` | which globals a function treats as volatile |
-| Drafting | `autodraft.py` | m2c drafts (context: `ctx.c`, the boot program's headers) that already match |
+| Drafting | `autodraft.py` | m2c drafts (context: `ctx.c`, the boot program's headers) that already match, compiled as trycc does |
 |  | `idioms.py` | functions whose assembly is an unambiguous C idiom |
 |  | `families.py` | functions grouped by instruction shape, for batches |
 |  | `siblings.py` | the converted functions most like one still in assembly |
@@ -79,7 +80,7 @@ docstring at the top of each file describes it in full.
 |  | `ghidra.py` | Ghidra's decompilation, a second opinion to m2c (`ghidra/`) |
 | Integrating | `integrate.py` | places matched candidates, building after each group |
 |  | `rehome.py` | moves each function into the C file of the unit that holds it |
-|  | `batch.py` | the next functions to convert, as a batch |
+|  | `batch.py` | the next functions to convert, as a batch; each unit's `-G` and the unit at an address, for the other tools |
 | Names and types | `rename.py` | renames a symbol in one program and its twins |
 |  | `renameunit.py` | renames a unit everywhere the tree names it |
 |  | `structs.py` | raw offsets to struct fields, field renames by type |
@@ -90,13 +91,13 @@ docstring at the top of each file describes it in full.
 |  | `datacheck.sh` | the checks after each unit's data move |
 | Releases | `regionmap.py` | another release's configuration from the reference one |
 |  | `allregions.sh` | splits and builds every release, stale files removed first |
-| Project | `project.py` | the game's `stagecoach.toml`, read once for every tool |
+| Project | `project.py` | the game's `stagecoach.toml`, read once for every tool; the compiler and the cpp defines it implies |
 |  | `_venv.py` | runs a tool again under the repository's `.venv` when started by another Python |
 | Progress | `progress.py` | `make progress`: functions, bytes and names in C, and the other measures |
 |  | `objdiff_report.py` | the same in objdiff's report format, for progress trackers |
 |  | `tags.py` | the compiler-steering forms' tags, and their lint; `--perframe` the amounts per step a port with delta time converts, and the lines that look like one untagged |
 |  | `stubs.py` | the assembly stubs against the parked list |
-|  | `checkdrafts.py` | parked drafts that no longer compile |
+|  | `checkdrafts.py` | parked drafts that no longer compile (with the project file's compiler) |
 | Language models | `llmloop.py` | a model converts functions, with compiler feedback each round |
 |  | `llmname.py` | names and struct fields from a model, by batch |
 |  | `llmcost.py` | prices, keys and an optional spending ledger |

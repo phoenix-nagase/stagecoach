@@ -49,5 +49,26 @@ class Helpers(unittest.TestCase):
                 trycc.host_check(bad)
 
 
+class DefaultG(unittest.TestCase):
+    """-G when not given: the -G of the unit that holds the address."""
+
+    def test_unit_g_else_sdata_g(self):
+        from unittest import mock
+        import batch
+        units = {("dat00", 0x80020000): "hud", ("dat00", 0x80030000): "libgpu"}
+        at = lambda prog, addr, region=None: units.get((prog, addr))
+        with mock.patch.object(batch, "unit_at", side_effect=at), \
+                mock.patch.object(batch, "gp_units", return_value={"dat00/hud": 8}):
+            self.assertEqual(trycc.default_g("dat00", 0x80020000), 8)
+            self.assertEqual(trycc.default_g("dat00", 0x80030000), 0)
+            # no unit holds it: the program's sdata_g
+            self.assertEqual(trycc.default_g("dat00", 0x80040000),
+                             trycc.P.program("dat00").sdata_g)
+
+    def test_compiler_is_the_project_files(self):
+        self.assertEqual(trycc.TOOLCHAIN, trycc.P.toolchain())
+        self.assertEqual(trycc.CPP_DEFINES, ["-D__GNUC__=2"])
+
+
 if __name__ == "__main__":
     unittest.main()
