@@ -39,6 +39,18 @@ the series can start from it. Details and evidence are in the documents named.
 - Only one unit was built with a small-data threshold. Applying `-G` globally
   breaks the data; set it per file, and undo GCC 2.7.2's deferral of function
   bodies under `-G` (`tools/ungpopt.py`).
+  GCC 2.8.1 does not defer them: its output under `-G8` keeps each body in
+  place, and `ungpopt.py` must stay out of its build (it refuses, finding
+  text after the last body). Seen on Ace Combat 3.
+- An object's edges cannot come from padding when the linker left none:
+  splat's `find_file_boundaries` finds no edge in Ace Combat 3's code. Cut
+  the first units where the code starts using a new slice of read-only
+  data, and refine them as functions are matched.
+- Overlays that share one slot (Ace Combat 3's four archive entries, all
+  loaded at the end of the game's cleared data) are separate programs to
+  the split, each linked at the same address, calling into the game by
+  address. Their load address comes from their own `jal` targets when no
+  header gives it.
 - Take an archive's units from the code that reads it, not from what looks
   plausible. Here sizes are in words and offsets in 2048-byte sectors; read as
   bytes and 512-byte units the table still looked consistent, covered a
