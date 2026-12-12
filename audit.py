@@ -23,7 +23,21 @@ file:line, on:
   private archive's name (the account name phoenix-nagase is fine), or a
   file of the private workflow (its notes, ledger and landing scripts),
   which does not exist in a public checkout;
-- a relative markdown link whose target does not exist in the checkout.
+- a relative markdown link whose target does not exist in the checkout;
+- a term of the maintainer's own private list (below), in a file or in a
+  commit;
+- a commit not yet on any remote (`git log HEAD --not --remotes`) whose
+  author or committer email is not a no-reply address
+  (`...@users.noreply.github.com`, `noreply@...`), or whose message holds
+  an email that is not one, a home directory path or a private term.
+
+**Private terms.** Names that must never be published but cannot be
+listed in a public file (a real name, a host name, private repositories
+and folders) are read, one per line, from `$AUDIT_PRIVATE_TERMS`, by default
+`~/.config/stagecoach/private-terms.txt`; `#` starts a comment, and a term
+matches case-insensitively as a whole word. The file stays local: a
+finding names the term by its line in the file, not by its text. Without
+the file (in CI) only the built-in terms are checked.
 
 `.audit.toml` at the repository's root can allow a term in named files:
 
@@ -58,6 +72,23 @@ TERMS = [
                             r"|decomp\.?me\b|decompme", re.I)),
 ]
 PHOENIX_IN_NAME = re.compile(r"\w*phoenix\w*", re.I)
+EMAIL = TERMS[1][1]
+NOREPLY = re.compile(r"(?:@users\.noreply\.github\.com|^noreply@[\w.-]+)$", re.I)
+PRIVATE_TERMS = os.path.join("~", ".config", "stagecoach", "private-terms.txt")
+
+
+def private_terms(path=None):
+    """[(line number, compiled regex)] of the maintainer's private list."""
+    path = os.path.expanduser(path or os.environ.get("AUDIT_PRIVATE_TERMS") or PRIVATE_TERMS)
+    if not os.path.isfile(path):
+        return []
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            term = line.split("#", 1)[0].strip()
+            if term:
+                out.append((n, re.compile(r"(?<!\w)%s(?!\w)" % re.escape(term), re.I)))
+    return out
 
 ASM_EXT = (".s", ".S", ".asm")
 GLABEL = re.compile(r"^\s*glabel\s+\S")
@@ -190,6 +221,9 @@ def audit_file(config, repo, rel, data, errors, warnings, where=None):
             m = rx.search(l)
             if m and not allowed(config, rel, name):
                 errors.append(Finding(where, i, "private term %r (%s): %s" % (m.group(0), name, l.strip()[:120])))
+        for n, rx in config.get("_private", []):
+            if rx.search(l):
+                errors.append(Finding(where, i, "private term (line %d of the private list)" % n))
         for m in PHOENIX_IN_NAME.finditer(l):
             w = m.group(0)
             if w.lower() != "phoenix" and not w.lower().startswith("phoenix_nagase") \
@@ -225,9 +259,47 @@ def tracked(repo):
     return sorted(out)
 
 
-def audit_repo(repo, files=None):
-    """-> (errors, warnings) for the tracked files of `repo` (or `files`)."""
+def unpushed_commits(repo):
+    """[(sha, author email, committer email, message)] of the commits on
+    HEAD that no remote-tracking branch has."""
+    r = subprocess.run(["git", "-C", repo, "log", "HEAD", "--not", "--remotes",
+                        "--format=%H%x1f%ae%x1f%ce%x1f%B%x1e"], capture_output=True, text=True)
+    if r.returncode:
+        return []  # no commits yet
+    out = []
+    for rec in r.stdout.split("\x1e"):
+        rec = rec.strip("\n")
+        if rec:
+            sha, ae, ce, msg = rec.split("\x1f", 3)
+            out.append((sha, ae, ce, msg))
+    return out
+
+
+def audit_commits(repo, private, where):
+    """Findings for the commits `git push` would publish."""
+    errors = []
+    for sha, ae, ce, msg in unpushed_commits(repo):
+        at = "%scommit %s" % (where, sha[:10])
+        for role, email in (("author", ae), ("committer", ce)):
+            if not NOREPLY.search(email):
+                errors.append(Finding(at, 0, "%s email %r is not a no-reply address" % (role, email)))
+        for i, l in enumerate(msg.split("\n"), 1):
+            for m in EMAIL.finditer(l):
+                if not NOREPLY.search(m.group(0)):
+                    errors.append(Finding(at, i, "email in the message: %s" % m.group(0)))
+            if TERMS[0][1].search(l):
+                errors.append(Finding(at, i, "home directory path in the message"))
+            for n, rx in private:
+                if rx.search(l):
+                    errors.append(Finding(at, i, "private term in the message (line %d of the private list)" % n))
+    return errors
+
+
+def audit_repo(repo, files=None, private=None):
+    """-> (errors, warnings) for the tracked files of `repo` (or `files`)
+    and its unpushed commits."""
     config = load_config(repo)
+    config["_private"] = private_terms() if private is None else private
     errors, warnings = [], []
     prefix = "" if os.path.abspath(repo) == os.getcwd() else os.path.relpath(repo) + "/"
     for rel in (files if files is not None else tracked(repo)):
@@ -236,6 +308,8 @@ def audit_repo(repo, files=None):
             continue
         with open(p, "rb") as f:
             audit_file(config, repo, rel, f.read(), errors, warnings, prefix + rel)
+    if files is None:
+        errors += audit_commits(repo, config["_private"], prefix)
     return errors, warnings
 
 

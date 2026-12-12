@@ -11,6 +11,10 @@ os.environ["STAGECOACH_PROJECT"] = os.path.join(os.path.dirname(os.path.abspath(
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import audit  # noqa: E402
 
+# The maintainer's own list must not change what these tests see.
+os.environ["AUDIT_PRIVATE_TERMS"] = os.path.join(tempfile.gettempdir(), "no-such-private-terms.txt")
+NOREPLY = "1+someone@users.noreply.github.com"
+
 
 def write(root, rel, data):
     p = os.path.join(root, rel)
@@ -127,7 +131,7 @@ class Audit(unittest.TestCase):
             subprocess.run(["git", "init", "-q", sub], check=True)
             write(sub, "x.s", "nop\n")
             subprocess.run(["git", "-C", sub, "add", "-A"], check=True)
-            subprocess.run(["git", "-C", sub, "-c", "user.name=t", "-c", "user.email=t@t",
+            subprocess.run(["git", "-C", sub, "-c", "user.name=t", "-c", "user.email=" + NOREPLY,
                             "commit", "-qm", "x"], check=True)
             subprocess.run(["git", "init", "-q", os.path.join(d, "top")], check=True)
             top = os.path.join(d, "top")
@@ -140,6 +144,71 @@ class Audit(unittest.TestCase):
         errors, warnings = self.run_audit({"ghidra/PhoenixX.java": "class PhoenixX {}\n"})
         self.assertEqual(errors, [])
         self.assertEqual(len(warnings), 2)
+
+
+class Commits(unittest.TestCase):
+    def repo_with_commit(self, d, email, message="Add a file", terms=None):
+        subprocess.run(["git", "init", "-q", d], check=True)
+        write(d, "README.md", "A game.\n")
+        subprocess.run(["git", "-C", d, "add", "-A"], check=True)
+        subprocess.run(["git", "-C", d, "-c", "user.name=someone", "-c", "user.email=" + email,
+                        "commit", "-q", "-m", message], check=True)
+        private = []
+        if terms:
+            p = os.path.join(d, "..", os.path.basename(d) + "-terms.txt")
+            with open(p, "w") as f:
+                f.write(terms)
+            private = audit.private_terms(p)
+        errors, _ = audit.audit_repo(d, private=private)
+        return [str(e) for e in errors]
+
+    def test_noreply_commit_passes(self):
+        with tempfile.TemporaryDirectory() as d:
+            msg = "Add a file\n\nCo-Authored-By: A Model <noreply@example.com>"
+            self.assertEqual(self.repo_with_commit(d, NOREPLY, msg), [])
+
+    def test_personal_email_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            errors = self.repo_with_commit(d, "someone@example.com")
+            self.assertEqual(len(errors), 2, errors)  # author and committer
+            self.assertIn("is not a no-reply address", errors[0])
+
+    def test_message_with_email_or_home_path_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            errors = self.repo_with_commit(d, NOREPLY, "Fix\n\nseen in /Users/me/x, ask me@example.com")
+            self.assertEqual(len(errors), 2, errors)
+
+    def test_private_term_in_message_fails_without_naming_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            errors = self.repo_with_commit(d, NOREPLY, "Built on MyHost", terms="# hosts\nmyhost\n")
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("line 2 of the private list", errors[0])
+            self.assertNotIn("myhost", errors[0].lower())
+
+    def test_pushed_commits_are_not_checked(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.repo_with_commit(d, "someone@example.com")
+            subprocess.run(["git", "-C", d, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+            errors, _ = audit.audit_repo(d, private=[])
+            self.assertEqual(errors, [])
+
+
+class PrivateTerms(unittest.TestCase):
+    def test_term_in_a_file_fails_as_a_whole_word(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.NamedTemporaryFile("w", suffix=".txt") as t:
+            t.write("Jane Example\n")
+            t.flush()
+            subprocess.run(["git", "init", "-q", d], check=True)
+            write(d, "a.md", "Thanks, jane example.\n")
+            write(d, "b.md", "JaneExampleware is fine.\n")
+            subprocess.run(["git", "-C", d, "add", "-A"], check=True)
+            errors, _ = audit.audit_repo(d, private=audit.private_terms(t.name))
+            errors = [str(e) for e in errors]
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("a.md:1:", errors[0])
+
+    def test_no_file_means_no_terms(self):
+        self.assertEqual(audit.private_terms("/nonexistent/terms.txt"), [])
 
 
 if __name__ == "__main__":
