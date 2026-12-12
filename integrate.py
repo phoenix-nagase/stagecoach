@@ -17,7 +17,10 @@ zero-extension at the call), so a match can still break the image.
 
 Where declarations go, for a program with headers of its own
 (include/<program>/; stagecoach.toml lists the programs): a prototype in
-functions.h and a typedef in structs.h; a global in the unit, after its
+functions.h and a typedef in structs.h, and the unit includes that header
+if it did not (one that had only common.h, say: structs.h before the
+program's other headers, functions.h after them; the first entry of an
+empty header keeps the blank line above its #endif); a global in the unit, after its
 #include lines, when no other C file of the program uses it, else in the
 header of globals tools/decls.py picks (home: the one named for its prefix,
 or the project file's decl_headers entry for it), never in a variables.h that
@@ -732,6 +735,8 @@ def apply(func, cand, files, notes, prog=None):
             h = twins.find_global(hdrs, name)
             if h and where_ == h.path:
                 need.add(os.path.relpath(h.path, REPO))
+            elif hdrs and where_ in (hdrs["structs"].path, hdrs["functions"].path):
+                need.add(os.path.relpath(where_, REPO))
             if canon(have) != canon(d) and not d.startswith("typedef"):
                 notes.append(f"{func}: kept {os.path.relpath(where_, REPO)}'s "
                              f"`{twins.signature(have)}` (candidate: `{twins.signature(d)}`)")
@@ -750,10 +755,12 @@ def apply(func, cand, files, notes, prog=None):
             if d.startswith("typedef"):
                 files.touch_header(hdrs["structs"])
                 hdrs["structs"].append_type(with_comment(d, comments))
+                need.add(os.path.relpath(hdrs["structs"].path, REPO))
                 pend.append(("typedef", name, hdrs["structs"]))
             elif is_function(d, name):
                 h = hdrs["functions"]
                 files.touch_header(h); h.insert(with_comment(d, {d: dcom[name]} if name in dcom else {}), alias_sort_name(d, name, P))
+                need.add(os.path.relpath(h.path, REPO))
                 pend.append(("declaration", name, h))
             else:
                 # A global: in the unit when no other C file uses it, else in
@@ -838,7 +845,7 @@ def apply(func, cand, files, notes, prog=None):
         if top_defs:
             text = unit_decl_insert(text, [with_comment(d, comments) for d in top_defs])
         if unit_new:
-            text = add_unit_decls(text, unit_new)
+            text = add_unit_decls(text, unit_new, cpath)
     elif unit_new or top_defs:
         text = unit_decl_insert(text, [with_comment(d, comments) for d in top_defs] + unit_new)
     files.write(cpath, text)

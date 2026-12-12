@@ -78,14 +78,14 @@ docstring at the top of each file describes it in full.
 |  | `twins.py` | the same function in another program, and the address map it implies |
 |  | `funcsig.py` | signatures from the calling convention; `--header` writes the boot program's `functions.h` |
 |  | `ghidra.py` | Ghidra's decompilation, a second opinion to m2c (`ghidra/`) |
-| Integrating | `integrate.py` | places matched candidates, building after each group |
+| Integrating | `integrate.py` | places matched candidates (and the `#include` of each header it adds to), building after each group |
 |  | `rehome.py` | moves each function into the C file of the unit that holds it |
 |  | `batch.py` | the next functions to convert, as a batch; each unit's `-G` and the unit at an address, for the other tools |
 | Names and types | `rename.py` | renames a symbol in one program and its twins |
 |  | `renameunit.py` | renames a unit everywhere the tree names it |
 |  | `structs.py` | raw offsets to struct fields, field renames by type |
 |  | `dataref.py` | how each data symbol is accessed, for its type |
-|  | `decls.py` | where each declaration belongs (`--headers` per header; where a new one goes, for `integrate.py` and `twins.py`) |
+|  | `decls.py` | where each declaration belongs (`--headers` per header; where a new one goes, and the unit's heading and `#include`s, for `integrate.py` and `twins.py`) |
 | Data | `datac.py` | a unit's data as C definitions with initialisers, from the image; one-unit declarations into their unit |
 |  | `commons.py` | the definitions that place a program's commons where retail has them |
 |  | `datacheck.sh` | the checks after each unit's data move |

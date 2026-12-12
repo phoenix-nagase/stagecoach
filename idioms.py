@@ -183,7 +183,7 @@ def main():
         for h in sorted(need.get(rel[unit], ())):
             text = decls.add_include(text, h)
         if unit_new.get(rel[unit]):
-            text = decls.add_unit_decls(text, unit_new[rel[unit]])
+            text = decls.add_unit_decls(text, unit_new[rel[unit]], src)
         for name, body, ret, params in items:
             stub = f'INCLUDE_ASM("asm/{args.region}/main/nonmatchings/{unit}", {name});'
             if stub not in text:

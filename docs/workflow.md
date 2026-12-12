@@ -570,7 +570,8 @@ directory but `structs.h` and `functions.h` (`include/<program>/hud.h`;
 includes the others, for a tool's probe or a new unit; no tool adds to such
 an umbrella. A unit includes the headers whose declarations it uses and
 declares what it alone uses itself, after its `#include` lines under the
-heading "Used by this file alone". The tools that add a global's declaration
+heading "Used by this file alone; defined in another." (with "(a common in
+commons.c)" where a `commons.c` is beside the unit). The tools that add a global's declaration
 (`integrate.py`, `twins.py --transplant`, `idioms.py`) follow that, by the
 name's users in the program's C files (`tools/decls.py`, `home`):
 
@@ -593,6 +594,13 @@ moves (`--write`, `--decls`, `--commons`, `--strings`) read every header of
 globals and edit the one a declaration is in, and `decls.py` counts a name
 once per program (the `#ifdef`/`#else` variants of one declaration are one
 row).
+
+A typedef `integrate.py` adds goes to the program's `structs.h` and a
+callee's prototype to its `functions.h`, and the unit then includes that
+header if it did not: a unit split with only `common.h` gains `structs.h`
+before the program's other headers and `functions.h` after them. The first
+entry added to an empty header goes above its `#endif`, keeping the blank
+line before it.
 
 ## Naming a function
 

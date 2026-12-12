@@ -404,6 +404,26 @@ class Globals(unittest.TestCase):
         self.assertEqual(self.read("include/dat00/variables.h"), self.FILES["include/dat00/variables.h"])
         self.assertEqual(self.read("include/dat00/sys.h"), self.FILES["include/dat00/sys.h"])
 
+    def test_unit_with_only_common_h_includes_what_it_now_uses(self):
+        # a typedef goes to structs.h and a callee's prototype to functions.h:
+        # a unit that included neither includes them, in that order
+        only = '#include "common.h"\n\n' + self.STUB
+        open(os.path.join(self.dir.name, "src/dat00/a.c"), "w").write(only)
+        hdr = "#ifndef F_H\n#define F_H\n\n#endif\n"
+        open(os.path.join(self.dir.name, "include/dat00/functions.h"), "w").write(hdr)
+        open(self.cand, "w").write("typedef struct { int n; } Pair;\nextern int pair_sum(Pair *p);\n\n"
+                                   "int func_80020000(Pair *p) { return pair_sum(p); }\n")
+        integrate.apply("func_80020000", self.cand, integrate.Files(), [], "dat00")
+        a = self.read("src/dat00/a.c")
+        self.assertTrue(a.startswith('#include "common.h"\n#include "dat00/structs.h"\n'
+                                     '#include "dat00/functions.h"\n\nint func_80020000'), a)
+        # the first typedef goes below the guard's #define, not above it
+        self.assertEqual(self.read("include/dat00/structs.h"),
+                         "#ifndef S_H\n#define S_H\n\ntypedef struct { int n; } Pair;\n#endif\n")
+        # the first prototype keeps the blank line before #endif
+        self.assertEqual(self.read("include/dat00/functions.h"),
+                         "#ifndef F_H\n#define F_H\n\nextern int pair_sum(Pair *p);\n\n#endif\n")
+
     def test_no_header_fits(self):
         open(self.cand, "w").write(self.CAND.replace("hud_shared", "D_80030000"))
         b = self.FILES["src/dat00/b.c"].replace("hud_shared", "D_80030000")
