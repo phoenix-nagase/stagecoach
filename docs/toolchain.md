@@ -174,6 +174,8 @@ function belonged — the `.align 2` it writes before switching streams, then
 back after its marker. It refuses rather than guesses if markers and bodies do
 not pair up by count and name. Run only for units built with a non-zero
 threshold.
+GCC 2.8.1 writes the bodies in place under a non-zero `-G`, so a game built
+with it leaves `ungpopt.py` out of its C rule.
 
 With the reordering replaced by a plain copy, 8,511 bytes of the image go wrong;
 with it, the unit builds byte-identical as one file with a converted function
