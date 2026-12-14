@@ -252,6 +252,13 @@ not pair up by count and name. Run only for units built with a non-zero
 threshold.
 GCC 2.8.1 writes the bodies in place under a non-zero `-G`, so a game built
 with it leaves `ungpopt.py` out of its C rule.
+As old-gcc builds it, 2.8.1 writes a function's literals just before the
+function and its jump table inside it, at `-G0` and at `-G8`. A retail
+`-G8` object of Ace Combat 3 can have all its literals before all its
+tables (`tools/rocut.py --deferred` counts the literals that precede an
+earlier function's table): the bodies were deferred there. `-mmips-as`
+makes 2.8.1 defer them, but its output then drops `.set noreorder` and
+leaves the delay slots to the assembler, so it is no switch for this.
 
 **Measure it per release and per program.** One unit's threshold can differ
 between releases: Ace Combat 3's boot program reaches its small data through

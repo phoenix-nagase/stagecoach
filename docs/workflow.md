@@ -392,6 +392,48 @@ cannot start at an offset 8-aligned from its tables is not one object
 (dat00's `536B0.c` strings at `0x80018F1C`; `menu_select.c` starts at the
 string its USA-only data reads).
 
+### A program's read-only data, unit by unit
+
+Before most of a program is C, its read-only data can already be cut among
+the units, so that a function with a switch or a string can be converted
+without reaching them by name. `tools/rocut.py -p <program>` lists every
+object of the read-only data with its kind (table, string, data), the
+functions that form its address in the linked image (C or assembly) and
+the units whose data holds it, and the unit that owns it. In order:
+
+1. `tools/rocut.py -p <program> --deferred`: per unit, the literals that
+   precede the jump table of an earlier function of the unit. Zero means
+   the compiler wrote each function's literals and table in place; more
+   means it deferred the bodies, and a literal of such a unit can be
+   written in C, in retail's order, only if the build defers them too
+   (`docs/toolchain.md`, "The small-data threshold"). Know it before
+   promising literals in C.
+2. `tools/rocut.py -p <program> --cuts`: the `.rodata` pieces the users
+   imply, as split config lines, and what to check. splat's suggested cuts
+   fall at the first table with a new alignment, which is not where the
+   objects change hands. A table not 8-aligned from its piece's start means
+   the piece holds two objects: cut it at the first object of the second,
+   or leave that run raw until the boundary is known. An object two units
+   use stays raw unless the same unit's objects surround it (one unit
+   defines what others use); a "data" object with two users is often a
+   literal they share followed by strings only data points to: pin those
+   strings in the symbol file and run again.
+3. Put the pieces in the split config, `make split`. splat puts an object
+   that one stub uses into that stub's file (`.section .rodata` above its
+   `glabel`), but writes an object no stub carries only if the C names it
+   in an `INCLUDE_RODATA` line.
+4. `tools/rocut.py -p <program> --place --write`: the `INCLUDE_RODATA`
+   lines for those objects, by address among the stubs' objects, the C's
+   definitions and its functions' literals, each before the first function
+   that uses it where that keeps the order. A label inside a string (code
+   that reads it at an offset) is not an object and gets no line. Then
+   `make split` again (splat writes the new files) and `make`.
+
+On Ace Combat 3 this gives the cuts its six programs were given by hand
+(but one raw run, which it flags as a table not 8-aligned) and their 130
+`INCLUDE_RODATA` lines, and on Ace Combat 2, whose read-only data is all
+C, the cuts of its three programs.
+
 ## Unused locals
 
 Moved to [matching/frame.md](matching/frame.md#unused-locals). Tag each one
