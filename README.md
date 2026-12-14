@@ -87,7 +87,8 @@ docstring at the top of each file describes it in full.
 |  | `structs.py` | raw offsets to struct fields, field renames by type |
 |  | `dataref.py` | how each data symbol is accessed, for its type |
 |  | `decls.py` | where each declaration belongs (`--headers` per header; where a new one goes, and the unit's heading and `#include`s, for `integrate.py` and `twins.py`) |
-| Data | `datac.py` | a unit's data as C definitions with initialisers, from the image; one-unit declarations into their unit |
+| Data | `datac.py` | a unit's data as C definitions with initialisers, from the image; one-unit declarations into their unit; `--owners` the units that refer to each symbol (`--section .rodata`: of the read-only data) |
+|  | `rocut.py` | the read-only data by who uses each object: the units' `.rodata` pieces, the INCLUDE_RODATA lines among a unit's stubs, and whether the compiler deferred the function bodies |
 |  | `commons.py` | the definitions that place a program's commons where retail has them |
 |  | `datacheck.sh` | the checks after each unit's data move |
 | Releases | `regionmap.py` | another release's configuration from the reference one |
