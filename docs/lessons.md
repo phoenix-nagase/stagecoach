@@ -309,6 +309,39 @@ the series can start from it. Details and evidence are in the documents named.
   C once its environment was declared as the one struct variable the
   library has, not as a symbol per field.
 
+## An SDK built by other tools than the game
+
+In Ace Combat 3 (Psy-Q 4.3 in the boot program, 4.5 in the game program)
+the libraries were not built by the game's compiler or assembler, and the
+image says so before any C is written:
+
+- Classify epilogues by what they restore, not only by whether the slot of
+  `jr $ra` is filled. Three toolchains give three patterns: 2.7.2 through
+  ASPSX never fills it; 2.8.1 always does, with a nop after the load when
+  only `$ra` is restored; the libraries fill it except when only `$ra` is
+  restored. Counted as filled or not, the last reads as two compilers mixed
+  inside one object.
+- That third pattern is an assembler filling slots in reorder regions, as
+  gas does: give such a unit to gas itself (`ASSEMBLER := gas`,
+  `docs/toolchain.md`), and expect each object's code padded to 16 bytes.
+- An identical twin from another game cannot tell compilers apart: it
+  already matches under that game's compiler. Test with a near twin that
+  has a frame and reaches a struct's members.
+- Per library, count the signature objects that match exactly once for
+  every SDK release: the programs of one disc need not link the same
+  release (111 objects at 4.3 in the boot program, 163 at 4.5 in the game
+  program), while the RCS stamps in both are the same three strings.
+- Carry another game's library C across by its twins: pair the relocated
+  fields of the matched instructions to get the address each of its names
+  has here, per function (two callers of `CD_getsector` and
+  `CD_getsector2` are the same code), and take each declaration from the
+  file the function came from. A look-alike from another library (a
+  wrapper of the same shape) gives correct code and a wrong name: keep the
+  code, drop its comments.
+- Until read-only data is divided per unit, a function with a string
+  literal or a switch stays assembly, or reaches its strings as `extern`
+  arrays.
+
 ## Building in a loop on macOS
 
 The make that macOS ships (3.81) compares file times to the second. A tool

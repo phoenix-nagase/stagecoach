@@ -64,7 +64,8 @@ docstring at the top of each file describes it in full.
 |  | `ungpopt.py` | puts back the function bodies cc1 defers to the end of its output under a non-zero `-G` |
 |  | `bininc.py` | a binary object's bytes as a generated initialiser list |
 |  | `ldalign.py` | the alignment of each C object's `.bss`, and of the cleared data's start and end, in a generated linker script |
-| Comparing | `trycc.py` | compiles one function with the project file's compiler and its unit's `-G` and diffs it against retail, relocations resolved |
+|  | `gasprep.py` | cc1's output prepared for gas itself (`move` as `addu`), for a unit the Makefile assembles without maspsx (`ASSEMBLER := gas`) |
+| Comparing | `trycc.py` | compiles one function as the Makefile compiles its unit (the unit's compiler, `-G` and assembler, else the project file's) and diffs it against retail, relocations resolved |
 |  | `asmdiff.py` | retail and a candidate side by side, aligned (trycc's compiler and flags) |
 |  | `showfn.py`, `showfn.sh` | a function's assembly, one instruction per line, from the split or the built ELF |
 |  | `ccasm.sh` | what a candidate compiles to, with the project file's compiler |
@@ -80,7 +81,7 @@ docstring at the top of each file describes it in full.
 |  | `ghidra.py` | Ghidra's decompilation, a second opinion to m2c (`ghidra/`) |
 | Integrating | `integrate.py` | places matched candidates (and the `#include` of each header it adds to), building after each group |
 |  | `rehome.py` | moves each function into the C file of the unit that holds it |
-|  | `batch.py` | the next functions to convert, as a batch; each unit's `-G` and the unit at an address, for the other tools |
+|  | `batch.py` | the next functions to convert, as a batch; each unit's `-G`, compiler and assembler and the unit at an address, for the other tools |
 | Names and types | `rename.py` | renames a symbol in one program and its twins |
 |  | `renameunit.py` | renames a unit everywhere the tree names it |
 |  | `structs.py` | raw offsets to struct fields, field renames by type |

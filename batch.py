@@ -79,6 +79,60 @@ def gp_units():
     return units
 
 
+def _makefile_lists(text):
+    """{NAME: words} for each plain `NAME := words` line of a Makefile
+    (continuations already joined), a `$(OTHER:%=pattern)` in the words
+    written out."""
+    lists = {}
+    for line in text.splitlines():
+        m = re.match(r"(\w+)\s*:?=\s*(.*)", line)
+        if m:
+            lists[m.group(1)] = _expand_lists(m.group(2), lists)
+    return lists
+
+
+def _expand_lists(text, lists):
+    """text with each `$(NAME:%=pattern)` replaced by the pattern applied to
+    NAME's words, and each `$(NAME)` of a known list by its words."""
+    def subst(m):
+        return " ".join(m.group(2).replace("%", w) for w in lists.get(m.group(1), "").split())
+    text = re.sub(r"\$\((\w+):%=((?:[^()]|\$\(\w+\))*)\)", subst, text)
+    return re.sub(r"\$\((\w+)\)", lambda m: lists.get(m.group(1), m.group(0)), text)
+
+
+def unit_settings(name):
+    """{program/unit: value} for the C units the Makefile gives their own
+    value of a variable, on `<objects>: NAME := <value>` lines. The objects
+    are written out (`$(BUILD)/src/<program>/<unit>.c.o`) or come from lists
+    (`$(LIST:%=$(BUILD)/src/%.c.o)`, or a variable holding such). Used for a
+    unit's compiler (COMPILER) and assembler (ASSEMBLER); -G has gp_units."""
+    path = os.path.join(REPO, "Makefile")
+    if not os.path.exists(path):
+        return {}
+    text = open(path).read().replace("\\\n", " ")
+    lists = _makefile_lists(text)
+    units = {}
+    for line in text.splitlines():
+        m = re.match(r"([^#:=]+):\s*%s\s*:=\s*(\S+)" % re.escape(name), line)
+        if m:
+            for o in re.findall(r"src/(?:(\w+)/)?(\w+)\.c\.o", _expand_lists(m.group(1), lists)):
+                units[f"{o[0] or P.boot.name}/{o[1]}"] = m.group(2)
+    return units
+
+
+def unit_compiler(program, unit):
+    """The compiler build the Makefile builds a unit with (`...: COMPILER :=
+    gcc-<version>` on its object), else the project's ([build] compiler)."""
+    return unit_settings("COMPILER").get(f"{program}/{unit}", P.compiler)
+
+
+def unit_assembler(program, unit):
+    """What assembles a unit's compiled code: "gas" where the Makefile says
+    `...: ASSEMBLER := gas` for its object (gas itself, filling delay slots:
+    tools/gasprep.py), else "maspsx"."""
+    return unit_settings("ASSEMBLER").get(f"{program}/{unit}", "maspsx")
+
+
 def subsegments(program, region=REF):
     """[(address, kind, name or None)] of the program's split config
     (config/<region>/<program>.yaml), in its order: each `- [offset, kind,

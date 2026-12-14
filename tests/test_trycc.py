@@ -65,9 +65,36 @@ class DefaultG(unittest.TestCase):
             self.assertEqual(trycc.default_g("dat00", 0x80040000),
                              trycc.P.program("dat00").sdata_g)
 
+    def test_unit_compiler_and_assembler(self):
+        from unittest import mock
+        import batch
+        units = {("dat00", 0x80030000): "libgpu"}
+        at = lambda prog, addr, region=None: units.get((prog, addr))
+        settings = {"COMPILER": {"dat00/libgpu": "gcc-2.6.3-psx"},
+                    "ASSEMBLER": {"dat00/libgpu": "gas"}}
+        with mock.patch.object(batch, "unit_at", side_effect=at), \
+                mock.patch.object(batch, "unit_settings", side_effect=settings.get):
+            self.assertEqual(trycc.default_compiler("dat00", 0x80030000), "gcc-2.6.3-psx")
+            self.assertEqual(trycc.default_assembler("dat00", 0x80030000), "gas")
+            # no unit holds it: the project's compiler, through maspsx
+            self.assertEqual(trycc.default_compiler("dat00", 0x80040000), trycc.P.compiler)
+            self.assertEqual(trycc.default_assembler("dat00", 0x80040000), "maspsx")
+
     def test_compiler_is_the_project_files(self):
         self.assertEqual(trycc.TOOLCHAIN, trycc.P.toolchain())
         self.assertEqual(trycc.CPP_DEFINES, ["-D__GNUC__=2"])
+
+
+class GasPrep(unittest.TestCase):
+    """tools/gasprep.py: `move` as the period's `addu`, nothing else."""
+
+    def test_move_only(self):
+        import gasprep
+        src = ("f:\n\tmove\t$16,$4\n\tjal\tg\n\t.set\tnoreorder\n"
+               "\tmove $2,$0\n\tmovn\t$2,$3,$4\n # move $1,$2\n")
+        self.assertEqual(gasprep.prepare(src),
+                         "f:\n\taddu\t$16,$4,$0\n\tjal\tg\n\t.set\tnoreorder\n"
+                         "\taddu $2,$0,$0\n\tmovn\t$2,$3,$4\n # move $1,$2\n")
 
 
 if __name__ == "__main__":

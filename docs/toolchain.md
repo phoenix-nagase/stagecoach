@@ -86,8 +86,11 @@ builds it. `--gcc` on `trycc.py` still tries another build against the same
 candidate, with that build's defines.
 
 old-gcc has a native macOS build script for 2.7.2 and 2.8.1 only;
-`tools/patches/gcc-2.6.3-psx-macos.sh` is the one for 2.6.3, which
-`tools/get_toolchain.sh` copies into place.
+`tools/patches/gcc-2.6.3-psx-macos.sh` is the one for 2.6.3 and
+`tools/patches/gcc-2.8.0-psx-macos.sh` the one for 2.8.0 (old-gcc's 2.8.1
+script with the version changed), which `tools/get_toolchain.sh` copies into
+place. 2.8.0 was built to test Ace Combat 3's SDK and compiles its
+INTR.OBJ exactly as 2.8.1 does: not the libraries' compiler.
 
 ## Assembler
 
@@ -119,6 +122,53 @@ assembler will add after an unfilled branch.
 
 The unfilled-delay-slot statistic above is therefore a fact about the
 compiler's version, not about the assembler.
+
+**A unit assembled by gas itself.** Not every object in an image went
+through ASPSX. Sony's own libraries from Psy-Q 4.3 on, as linked into Ace
+Combat 3, show an assembler that fills delay slots the way gas does at
+`-O2`: in a `.set reorder` region the instruction before a jump moves into
+its slot unless something forbids it. The sign in the image is the pair of
+epilogues: a function that restores only `$ra` ends `lw $ra; addiu $sp;
+jr $ra; nop` (the load of `$ra` cannot sit right before the jump, so
+nothing moves), and one that restores more ends `...; jr $ra; addiu $sp`;
+a store written before a `jal` is found in its slot. Neither compiler
+writes that alone: 2.7.2 through maspsx leaves every such slot empty, and
+2.8.1 fills the epilogue's slot itself, also where only `$ra` is restored
+(`lw $ra; nop; jr $ra; addiu $sp`, 209 times in Ace Combat 3's game code and
+never in its SDK). Count the three epilogue forms per library before
+choosing a compiler; "filled or not" alone reads as two compilers mixed in
+one object.
+
+The compiler of those libraries is a third one. GCC 2.7.2 writes their
+epilogues and stands in, matching the functions that do not show the
+difference; the real one keeps a symbol's address in a register across
+several accesses to its members where 2.7.2 addresses each by symbol (as
+2.8.x does with `-mno-split-addresses`, which matches those functions and
+not the epilogues), and gives a leaf with a counted loop no frame where
+2.7.2 gives it 8 bytes. 2.6.3, 2.8.0 and 2.8.1 were tried; a Cygnus
+snapshot between 2.7.2 and 2.8.0 (old-gcc's `gcc-2.7.2-cdk`) is the
+candidate not yet tried.
+
+A game's Makefile names such units, as it names a unit's `-G`:
+
+    SDK_OBJS := $(MAIN_SDK:%=$(BUILD)/src/%.c.o)
+    $(SDK_OBJS): COMPILER := gcc-2.7.2-psx
+    $(SDK_OBJS): ASSEMBLER := gas
+
+`COMPILER` is the build under `tools/toolchain/` that compiles the unit
+(another than `[build] compiler`), and `ASSEMBLER := gas` sends cc1's output
+through `tools/gasprep.py` (each `move` written as the period's `addu`;
+today's gas encodes it as `or`) to gas at `-O2`, without maspsx: gas places
+the load-delay nops, expands the macros (`div` with its checks) and fills
+the slots. Such a unit is assembled without `-no-pad-sections`: each of
+those objects' code is padded with nops to a multiple of 16 bytes from its
+start (LIBCD EVENT.OBJ's 0x144 bytes take 0x150), which is gas rounding
+the section, and a unit whose last function is C needs the same padding. `tools/batch.py` reads those lines (`unit_compiler`,
+`unit_assembler`), and `tools/trycc.py` compiles a candidate for an address
+with its unit's compiler and assembler (`--gcc` and `--as` override). The
+tools built on trycc's flags (`asmdiff.py`, `permute.py`, `autodraft.py`,
+`checkdrafts.py`, `ccasm.sh`, `ccdump.py`) still use the project's compiler
+and maspsx: for such a unit, compare with trycc or the build.
 
 **Later assemblers.** ASPSX 2.80 and later form the address of small data
 with `addiu r,$gp,%gp_rel(sym)` where 2.34 and the versions up to 2.79 gave
