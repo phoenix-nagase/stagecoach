@@ -57,6 +57,41 @@ class GpUnits(unittest.TestCase):
                 self.assertEqual(batch.gp_units(), {"boot/a": 4, "ov1/c": 8})
 
 
+class UnitSettings(unittest.TestCase):
+    """A unit's compiler and assembler from a game's Makefile."""
+
+    def test_compiler_and_assembler_lines(self):
+        import project
+        from unittest import mock
+        other = project.load(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                          "fixtures", "other.toml"))
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "Makefile"), "w") as f:
+                f.write("COMPILER ?= gcc-2.8.1-psx\n"
+                        "BOOT_SDK := libetc \\\n  libcd\n"
+                        "OV1_SDK := libgpu\n"
+                        "SDK_OBJS := $(BOOT_SDK:%=$(BUILD)/src/%.c.o) "
+                        "$(OV1_SDK:%=$(BUILD)/src/ov1/%.c.o)\n"
+                        "$(SDK_OBJS): COMPILER := gcc-2.7.2-psx\n"
+                        "$(SDK_OBJS): ASSEMBLER := gas\n"
+                        "# $(BUILD)/src/no.c.o: COMPILER := gcc-2.6.3-psx\n"
+                        "$(BUILD)/src/one.c.o: COMPILER := gcc-2.6.3-psx\n")
+            with mock.patch.multiple(batch, REPO=root, P=other):
+                self.assertEqual(batch.unit_settings("COMPILER"),
+                                 {"boot/libetc": "gcc-2.7.2-psx", "boot/libcd": "gcc-2.7.2-psx",
+                                  "ov1/libgpu": "gcc-2.7.2-psx", "boot/one": "gcc-2.6.3-psx"})
+                self.assertEqual(batch.unit_compiler("ov1", "libgpu"), "gcc-2.7.2-psx")
+                self.assertEqual(batch.unit_compiler("ov1", "game"), other.compiler)
+                self.assertEqual(batch.unit_assembler("boot", "libcd"), "gas")
+                self.assertEqual(batch.unit_assembler("boot", "one"), "maspsx")
+
+    def test_no_makefile(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            with mock.patch.object(batch, "REPO", root):
+                self.assertEqual(batch.unit_settings("COMPILER"), {})
+
+
 class UnitAt(unittest.TestCase):
     """The unit that holds an address, from the split config, and its -G."""
 

@@ -20,13 +20,17 @@ such as a jump table or a string, or to a static) stays masked: only the
 opcode and registers of that word are compared, and the verdict says how many
 were left unchecked.
 
-The candidate is compiled as the Makefile compiles a unit: with the project
-file's compiler (`[build] compiler`, default gcc-2.7.2-psx; --gcc picks
-another build under tools/toolchain/) and the cpp defines it implies
-(`-D__GNUC_MINOR__=8` for 2.8.1), its cc1_flags and maspsx_flags, and the
-`-G` of the unit that holds the address (the unit the split config places
-there, at the -G the Makefile builds it with; tools/batch.py reads those
-lines), unless -G is given.
+The candidate is compiled as the Makefile compiles the unit that holds the
+address (the unit the split config places there; tools/batch.py reads the
+Makefile's lines): with that unit's compiler (`...: COMPILER := gcc-<version>`
+on its object, else the project file's `[build] compiler`, default
+gcc-2.7.2-psx; --gcc picks another build under tools/toolchain/) and the cpp
+defines it implies (`-D__GNUC_MINOR__=8` for 2.8.1), the project's cc1_flags
+and maspsx_flags, the unit's `-G` unless -G is given, and the unit's
+assembler: maspsx and gas -O0, or, where the Makefile says `...: ASSEMBLER :=
+gas`, gas itself at -O2 after tools/gasprep.py (--as picks one). A game
+whose libraries were built by another compiler than its own code names them
+that way (Ace Combat 3's SDK units).
 """
 import argparse
 import os
@@ -183,6 +187,53 @@ def default_g(program, addr, region=REF):
     if unit is None and region != REF:
         unit = batch.unit_at(program, addr, REF)
     return batch.unit_g(program, unit) if unit else P.program(program).sdata_g
+
+
+def unit_of(program, addr, region=REF):
+    """The unit that holds addr (tools/batch.py unit_at; the reference
+    release's where the release has no split config), or None."""
+    import batch
+    unit = batch.unit_at(program, addr, region)
+    if unit is None and region != REF:
+        unit = batch.unit_at(program, addr, REF)
+    return unit
+
+
+def default_compiler(program, addr, region=REF):
+    """The compiler build the Makefile compiles the unit that holds addr
+    with (tools/batch.py unit_compiler), else the project's."""
+    import batch
+    unit = unit_of(program, addr, region)
+    return batch.unit_compiler(program, unit) if unit else P.compiler
+
+
+def default_assembler(program, addr, region=REF):
+    """"gas" or "maspsx": what assembles the unit that holds addr
+    (tools/batch.py unit_assembler)."""
+    import batch
+    unit = unit_of(program, addr, region)
+    return batch.unit_assembler(program, unit) if unit else "maspsx"
+
+
+def assemble(asm, obj, g, assembler="maspsx", expand_div=False, aspsx_version=None):
+    """Assemble cc1's output file `asm` into `obj` as the Makefile does for a
+    unit of that assembler: through maspsx and gas -O0, or ("gas") through
+    tools/gasprep.py and gas -O2. The intermediate file is written beside
+    obj. Exits with the tool's message on failure."""
+    if assembler == "gas":
+        import gasprep
+        mid = obj + ".gas.s"
+        with open(mid, "w") as out:
+            out.write(gasprep.prepare(open(asm).read()))
+        run([("-O2" if a == "-O0" else a) for a in AS_CMD] + ["-o", obj, mid])
+        return
+    mid = obj + ".masm"
+    with open(mid, "w") as out:
+        r = subprocess.run(maspsx_cmd(g, expand_div, aspsx_version),
+                           stdin=open(asm), stdout=out, stderr=subprocess.PIPE, text=True)
+        if r.returncode != 0:
+            sys.exit(r.stderr)
+    run(AS_CMD + ["-o", obj, mid])
 
 
 def region_def(region):
@@ -493,10 +544,15 @@ def main():
     ap.add_argument("-G", help="small-data threshold (default: the -G the Makefile "
                     "builds the address's unit with)")
     ap.add_argument("--aspsx-version", help="default: the project's maspsx_flags")
-    ap.add_argument("--gcc", default=P.compiler[len("gcc-"):], metavar="VERSION",
-                    help=f"compiler build under tools/toolchain (default the project "
+    ap.add_argument("--gcc", metavar="VERSION",
+                    help=f"compiler build under tools/toolchain (default: the one the "
+                         f"Makefile builds the address's unit with, else the project "
                          f"file's, {P.compiler[len('gcc-'):]}); "
                          "tools/get_toolchain.sh <version> builds another")
+    ap.add_argument("--as", dest="assembler", choices=("maspsx", "gas"),
+                    help="what assembles the compiled code (default: as the Makefile "
+                         "assembles the address's unit): maspsx then gas -O0, or gas "
+                         "itself at -O2 after tools/gasprep.py")
     ap.add_argument("--expand-div", action="store_true",
                     help="assemble div/rem with the divide-by-zero check, as the "
                          "units listed in the Makefile's EXPAND_DIV are")
@@ -508,6 +564,11 @@ def main():
     global SHOW_WARNINGS
     SHOW_WARNINGS = args.warnings
 
+    addr = int(args.addr, 0)
+    if args.gcc is None:
+        args.gcc = default_compiler(args.program, addr, args.region)
+    if args.assembler is None:
+        args.assembler = default_assembler(args.program, addr, args.region)
     compiler = "gcc-" + args.gcc.removeprefix("gcc-")
     try:
         defines = project.implied_defines(compiler)
@@ -538,13 +599,8 @@ def main():
         run([os.path.join(toolchain, "cpp"), "-lang-c", "-undef"] + list(defines) + [
              region_def(args.region), "-I" + os.path.join(REPO, "include"), args.source, j("t.i")])
         run(cc1_cmd(os.path.join(toolchain, "cc1"), args.G, args.O) + [j("t.i"), "-o", j("t.s")])
-        with open(j("t.masm"), "w") as out:
-            r = subprocess.run(
-                maspsx_cmd(args.G, args.expand_div, args.aspsx_version),
-                stdin=open(j("t.s")), stdout=out, stderr=subprocess.PIPE, text=True)
-            if r.returncode != 0:
-                sys.exit(r.stderr)
-        run(AS_CMD + ["-o", j("t.o"), j("t.masm")])
+        assemble(j("t.s"), j("t.o"), args.G, args.assembler, args.expand_div,
+                 args.aspsx_version)
         run([CROSS + "objcopy", "-O", "binary", "--only-section=.text",
              j("t.o"), j("t.bin")])
         got = open(j("t.bin"), "rb").read()
