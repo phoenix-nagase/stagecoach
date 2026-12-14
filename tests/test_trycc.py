@@ -80,6 +80,20 @@ class DefaultG(unittest.TestCase):
             self.assertEqual(trycc.default_compiler("dat00", 0x80040000), trycc.P.compiler)
             self.assertEqual(trycc.default_assembler("dat00", 0x80040000), "maspsx")
 
+    def test_program_is_the_one_whose_image_holds_the_address(self):
+        import dataclasses
+        P = trycc.P
+        self.assertEqual(trycc.program_at(0x80020000), "dat00")        # dat00's code
+        self.assertEqual(trycc.program_at(0x801CC000), "main")         # main's code
+        self.assertEqual(trycc.program_at(0x80160100), "dat01")        # dat01's read-only data
+        self.assertEqual(trycc.program_at(0x80000100), P.default_program)  # nobody's
+        # two overlays that load at one address: both hold it, -p decides
+        a = dataclasses.replace(P.program("dat01"), name="ovl1", text=(0x80160CBC, 0x80168000))
+        b = dataclasses.replace(P.program("dat01"), name="ovl2", text=(0x80161000, 0x8016F938))
+        self.assertEqual(trycc.program_at(0x80160D00, [a, b]), "ovl1")
+        with self.assertRaisesRegex(ValueError, "ovl1, ovl2.*-p"):
+            trycc.program_at(0x80162000, [a, b])
+
     def test_compiler_is_the_project_files(self):
         self.assertEqual(trycc.TOOLCHAIN, trycc.P.toolchain())
         self.assertEqual(trycc.CPP_DEFINES, ["-D__GNUC__=2"])

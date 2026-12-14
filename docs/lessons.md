@@ -50,7 +50,10 @@ the series can start from it. Details and evidence are in the documents named.
   bodies under `-G` (`tools/ungpopt.py`).
   GCC 2.8.1 does not defer them: its output under `-G8` keeps each body in
   place, and `ungpopt.py` must stay out of its build (it refuses, finding
-  text after the last body). Seen on Ace Combat 3.
+  text after the last body). Seen on Ace Combat 3, whose retail `-G8`
+  objects nonetheless have every literal before every jump table: the
+  compiler that built them deferred (`docs/toolchain.md`, "The small-data
+  threshold").
 - Measure `-G` per release and per program, not once for the game. Ace
   Combat 3's boot program is `-G8` in Japan's Rev 1 game unit where USA's was
   measured `-G0`; its overlays share the game program's `$gp` value but no
@@ -130,6 +133,32 @@ the series can start from it. Details and evidence are in the documents named.
   loader sit at the same offsets from their slices' starts as in the boot
   module, which is enough to place them.
 
+## Read-only data per unit
+
+From Ace Combat 3, whose read-only data was cut among the units while most
+of its code was assembly (`tools/rocut.py`, `docs/workflow.md`, "A
+program's read-only data, unit by unit"):
+
+- Whether the compiler deferred the function bodies shows in the image: a
+  literal that precedes the jump table of an earlier function of its unit
+  (`rocut.py --deferred`). Zero means the bodies are in place; more means
+  they were deferred, and a literal written in C comes out in retail's
+  order only if the build defers them too. Count before promising literals
+  in C.
+- A unit's `.rodata` piece comes from who uses each object, not from
+  splat's suggested cuts, which fall at the first table with a new
+  alignment (`rocut.py --cuts`). Every table must be 8-aligned from its
+  piece's start; one that is not means the piece holds two objects.
+- splat writes an object no stub's file carries only if the C names it in
+  an `INCLUDE_RODATA` line: add the lines, then split again. Each goes by
+  address among the objects the stubs carry (`rocut.py --place --write`).
+- A label inside a string (code that reads it at an offset) gets no file:
+  leave out symbols that are not 4-aligned.
+- A "data" object with two users can be a literal they share followed by
+  strings only data points to; pin those strings, and the literal can go to
+  C.
+- At `-G8`, literals of 8 bytes or less are in `.sdata`, not `.rodata`.
+
 ## The archive's data
 
 - To learn who loads what, start from the loader's request functions, not
@@ -184,6 +213,16 @@ the series can start from it. Details and evidence are in the documents named.
   inline helper's, defined ahead of it.
 - A thunk that forwards its argument registers untouched still takes those
   arguments; give it the parameters and pass them on.
+- GCC 2.8.1's cross-jumping of identical return blocks keeps the earlier
+  block, and a `return 1` reached by falling through is not merged that
+  way. Where retail jumps back to an earlier `return 1`, the if-chain fell
+  into the inner switch's own `case 1: return 1;` (Ace Combat 3's ovl1).
+- A byte store through a global pointer makes GCC 2.8.1 load the pointer
+  again for the next access (the store may have changed it), so the order
+  of the statements shows in the base register of the int stores around it.
+- GCC 2.8.1 does not carry a global pointer across an if/else join:
+  `G->a = c ? G->b : G->c` loads `G` again after the join. Where retail
+  keeps it, the C had a pointer local.
 
 - Find out which tool fills branch delay slots before blaming the assembler.
   With GCC 2.7.2 and ASPSX the compiler fills them (`.set noreorder` in its

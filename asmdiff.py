@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Side-by-side disassembly of retail and a candidate, aligned by difflib.
 
-    tools/asmdiff.py cand.c <addr> <size> [G=8] [program; default: the project's default_program] [--warnings] [--diff]
+    tools/asmdiff.py cand.c <addr> <size> [G=8] [program; default: the one whose image holds addr, as trycc's] [--warnings] [--diff]
                      [--region eur]   (another release's image and symbols)
 
 --warnings shows cpp/cc1's header warnings, which are left out by default.
@@ -47,7 +47,10 @@ if len(argv) < 4:
     sys.exit(__doc__)
 src, addr, size = argv[1], int(argv[2],0), int(argv[3],0)
 G = argv[4] if len(argv)>4 else "8"
-prog = argv[5] if len(argv)>5 else trycc.P.default_program
+try:
+    prog = argv[5] if len(argv)>5 else trycc.program_at(addr)
+except ValueError as e:
+    sys.exit(str(e))
 CROSS=trycc.CROSS
 want=open(f"{REPO}/disc/{region}/{prog}.text","rb").read()[addr-trycc.PROGRAMS[prog]:][:size]
 def dis(b, tmp, name, wrong=()):

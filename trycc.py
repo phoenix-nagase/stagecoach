@@ -31,6 +31,10 @@ assembler: maspsx and gas -O0, or, where the Makefile says `...: ASSEMBLER :=
 gas`, gas itself at -O2 after tools/gasprep.py (--as picks one). A game
 whose libraries were built by another compiler than its own code names them
 that way (Ace Combat 3's SDK units).
+
+The program is the one whose image holds the address (its code range in the
+project file, else its read-only data), else the project file's
+default_program; where overlays share the address, -p names it.
 """
 import argparse
 import os
@@ -234,6 +238,20 @@ def assemble(asm, obj, g, assembler="maspsx", expand_div=False, aspsx_version=No
         if r.returncode != 0:
             sys.exit(r.stderr)
     run(AS_CMD + ["-o", obj, mid])
+
+
+def program_at(addr, programs=None):
+    """The program whose image holds addr: the one whose code range holds
+    it, else whose read-only data (before the code) does, else the project
+    file's default_program. Overlays that load at one address can all hold
+    it: then ValueError, which names them, and -p decides."""
+    progs = list(P.programs.values()) if programs is None else programs
+    hold = ([p for p in progs if p.text[0] <= addr < p.text[1]]
+            or [p for p in progs if p.load <= addr < p.text[0]])
+    if len(hold) > 1:
+        raise ValueError(f"0x{addr:08X} is in {', '.join(p.name for p in hold)} (programs "
+                         "that load at the same addresses): give -p")
+    return hold[0].name if hold else P.default_program
 
 
 def region_def(region):
@@ -538,8 +556,9 @@ def main():
     ap.add_argument("addr", help="function address in the retail image, e.g. 0x801D2A10")
     ap.add_argument("size", type=lambda s: int(s, 0), help="function size in bytes")
     ap.add_argument("--region", default=REF)
-    ap.add_argument("-p", "--program", default=P.boot.name, choices=list(PROGRAMS),
-                    help=f"which program the function is in (default {P.boot.name})")
+    ap.add_argument("-p", "--program", choices=list(PROGRAMS),
+                    help="which program the function is in (default: the one whose image "
+                         "holds the address; overlays sharing it need -p)")
     ap.add_argument("-O", help="optimisation level (default: the project's cc1_flags)")
     ap.add_argument("-G", help="small-data threshold (default: the -G the Makefile "
                     "builds the address's unit with)")
@@ -565,6 +584,11 @@ def main():
     SHOW_WARNINGS = args.warnings
 
     addr = int(args.addr, 0)
+    if args.program is None:
+        try:
+            args.program = program_at(addr)
+        except ValueError as e:
+            sys.exit(str(e))
     if args.gcc is None:
         args.gcc = default_compiler(args.program, addr, args.region)
     if args.assembler is None:

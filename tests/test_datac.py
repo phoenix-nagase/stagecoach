@@ -696,3 +696,37 @@ class SplitHeadersTest(unittest.TestCase):
                       "int hud_t;\nint hud_c;\n", self.read("src/dat00/u.c"))
         self.assertEqual(self.read("include/dat00/hud.h"), "extern int hud_x;\n/* hud_t's own */\n\n")
         self.assertEqual(self.read("include/dat00/sys.h"), self.FILES["include/dat00/sys.h"])
+
+
+class OwnersTest(unittest.TestCase):
+    """--owners: the units that refer to each symbol, assembly units too, and
+    the read-only data with --section .rodata."""
+
+    def test_asm_units_and_rodata_range(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "config", datac.REF))
+            open(os.path.join(d, "config", datac.REF, "dat01.yaml"), "w").write(
+                "options:\n  asm_path: asm/x/dat01\nsegments:\n  - name: dat01\n"
+                "    subsegments:\n      - [0x0, rodata]\n      - [0xCBC, c, a]\n"
+                "      - [0x1000, asm, crt0]\n      - [0x1100, hasm, gte]\n")
+            for rel in ("build/%s/src/dat01/a.c.o" % datac.REF,
+                        "build/%s/asm/x/dat01/crt0.s.o" % datac.REF):
+                os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+                open(os.path.join(d, rel), "w").close()
+            nm = {"a.c.o": "00000000 R D_80160000\n         U D_80160010\n",
+                  "crt0.s.o": "00000000 T crt0\n         U D_80160010\n"}
+
+            def run(cmd, **kw):
+                return mock.Mock(stdout=nm[os.path.basename(cmd[-1])])
+            elf = ({0x80160000: ["D_80160000"], 0x80160010: ["D_80160010"],
+                    0x80170000: ["D_80170000"]}, {})
+            with mock.patch.object(datac, "REPO", d), \
+                    mock.patch.object(datac.subprocess, "run", side_effect=run), \
+                    mock.patch.object(datac, "elf_symbols", return_value=elf), \
+                    mock.patch("sys.stdout", new_callable=__import__("io").StringIO) as out:
+                self.assertEqual([u for u, _ in datac.asm_unit_objects("dat01")], ["crt0", "gte"])
+                datac.owners("dat01", None, None, ".rodata")
+        self.assertEqual(out.getvalue().split("\n")[:-1],
+                         ["0x80160000  D_80160000                       a(defines)",
+                          "0x80160010  D_80160010                       a crt0"])

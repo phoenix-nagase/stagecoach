@@ -142,11 +142,16 @@ def code_range(words, load, entry):
     of two `jal` words or is the empty function crt0 calls (8 bytes before
     the entry point), to the delay slot of the last `jr $ra` of the main run
     (a `jr $ra` more than 32 KB after the previous one is taken to be in
-    data). A single `jal`-like word can be data."""
+    data). A single `jal`-like word can be data. An image whose entry point
+    is not in it (an overlay's header has pc 0) starts at the lowest such
+    target, else at its load address; one with no `jr $ra` ends at its end."""
     end = load + 4 * len(words)
     refs = collections.Counter(((x & 0x3FFFFFF) << 2) | (load & 0xF0000000)
                                for x in words if x >> 26 == 3)
-    start = min([t for t, n in refs.items() if n >= 2 and load <= t < end] + [entry - 8])
+    starts = [t for t, n in refs.items() if n >= 2 and load <= t < end]
+    if load <= entry - 8 < end:
+        starts.append(entry - 8)
+    start = min(starts or [load])
     last = None
     for i, x in enumerate(words):
         a = load + 4 * i
@@ -154,7 +159,7 @@ def code_range(words, load, entry):
             if last is not None and a - last > 0x8000:
                 break
             last = a
-    return start, last + 8
+    return start, (last + 8 if last is not None else end)
 
 
 class Build:

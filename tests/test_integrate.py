@@ -424,6 +424,26 @@ class Globals(unittest.TestCase):
         self.assertEqual(self.read("include/dat00/functions.h"),
                          "#ifndef F_H\n#define F_H\n\nextern int pair_sum(Pair *p);\n\n#endif\n")
 
+    def test_candidate_includes_the_unit_lacks_are_carried(self):
+        # a library header the unit lacks goes after its last #include; one it
+        # reaches through another header, or already has, is not added again
+        os.makedirs(os.path.join(self.dir.name, "include/psyq"))
+        open(os.path.join(self.dir.name, "include/psyq/libgpu.h"), "w").write("typedef int DR_MODE;\n")
+        open(os.path.join(self.dir.name, "include/common.h"), "w").write('#include "types.h"\n')
+        open(os.path.join(self.dir.name, "include/types.h"), "w").write("")
+        open(self.cand, "w").write('#include "common.h"\n#include "types.h"\n#include "psyq/libgpu.h"\n'
+                                   '#include "dat00/sys.h"\n#include "dat00/hud.h"\n\n'
+                                   "void func_80020000(void) { }\n")
+        integrate.PLACED.clear()
+        integrate.apply("func_80020000", self.cand, integrate.Files(), [], "dat00")
+        a = self.read("src/dat00/a.c")
+        self.assertTrue(a.startswith('#include "common.h"\n#include "dat00/structs.h"\n'
+                                     '#include "dat00/hud.h"\n#include "dat00/sys.h"\n'
+                                     '#include "dat00/functions.h"\n#include "psyq/libgpu.h"\n\n'
+                                     "void func_80020000"), a)
+        self.assertEqual([(k, n) for k, n, _, _ in integrate.PLACED],
+                         [("#include", "psyq/libgpu.h"), ("#include", "dat00/hud.h")])
+
     def test_no_header_fits(self):
         open(self.cand, "w").write(self.CAND.replace("hud_shared", "D_80030000"))
         b = self.FILES["src/dat00/b.c"].replace("hud_shared", "D_80030000")

@@ -65,7 +65,7 @@ docstring at the top of each file describes it in full.
 |  | `bininc.py` | a binary object's bytes as a generated initialiser list |
 |  | `ldalign.py` | the alignment of each C object's `.bss`, and of the cleared data's start and end, in a generated linker script |
 |  | `gasprep.py` | cc1's output prepared for gas itself (`move` as `addu`), for a unit the Makefile assembles without maspsx (`ASSEMBLER := gas`) |
-| Comparing | `trycc.py` | compiles one function as the Makefile compiles its unit (the unit's compiler, `-G` and assembler, else the project file's) and diffs it against retail, relocations resolved |
+| Comparing | `trycc.py` | compiles one function as the Makefile compiles its unit (the unit's compiler, `-G` and assembler, else the project file's) and diffs it against retail, relocations resolved; the program is the one whose image holds the address |
 |  | `asmdiff.py` | retail and a candidate side by side, aligned (trycc's compiler and flags) |
 |  | `showfn.py`, `showfn.sh` | a function's assembly, one instruction per line, from the split or the built ELF |
 |  | `ccasm.sh` | what a candidate compiles to, with the project file's compiler |
@@ -87,7 +87,8 @@ docstring at the top of each file describes it in full.
 |  | `structs.py` | raw offsets to struct fields, field renames by type |
 |  | `dataref.py` | how each data symbol is accessed, for its type |
 |  | `decls.py` | where each declaration belongs (`--headers` per header; where a new one goes, and the unit's heading and `#include`s, for `integrate.py` and `twins.py`) |
-| Data | `datac.py` | a unit's data as C definitions with initialisers, from the image; one-unit declarations into their unit |
+| Data | `datac.py` | a unit's data as C definitions with initialisers, from the image; one-unit declarations into their unit; `--owners` the units that refer to each symbol (`--section .rodata`: of the read-only data) |
+|  | `rocut.py` | the read-only data by who uses each object: the units' `.rodata` pieces, the INCLUDE_RODATA lines among a unit's stubs, and whether the compiler deferred the function bodies |
 |  | `commons.py` | the definitions that place a program's commons where retail has them |
 |  | `datacheck.sh` | the checks after each unit's data move |
 | Releases | `regionmap.py` | another release's configuration from the reference one |

@@ -11,7 +11,7 @@ prints what the tools read. Addresses are the reference release's; a range is
 | `[game] name` | the game's name, in reports |
 | `[game] reference` | the release the C is written for (default: the first `[[releases]]`) |
 | `[game] shared_headers` | headers under `include/` that every program's units include |
-| `[game] default_program` | the program a tool's `-p` means when not given (default: the boot program) |
+| `[game] default_program` | the program a tool's `-p` means when not given (default: the boot program); `trycc.py` and `asmdiff.py` first take the program whose image holds the address |
 | `[game] include` | the include root (default `include`) |
 | `[disc] volume_id` | the volume id `extract.py` expects, so a wrong disc is refused |
 | `[disc] files` | files copied out of the disc besides `SYSTEM.CNF` and the boot file |
