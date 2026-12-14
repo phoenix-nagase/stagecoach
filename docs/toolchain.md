@@ -139,6 +139,16 @@ never in its SDK). Count the three epilogue forms per library before
 choosing a compiler; "filled or not" alone reads as two compilers mixed in
 one object.
 
+The compiler of those libraries is a third one. GCC 2.7.2 writes their
+epilogues and stands in, matching the functions that do not show the
+difference; the real one keeps a symbol's address in a register across
+several accesses to its members where 2.7.2 addresses each by symbol (as
+2.8.x does with `-mno-split-addresses`, which matches those functions and
+not the epilogues), and gives a leaf with a counted loop no frame where
+2.7.2 gives it 8 bytes. 2.6.3, 2.8.0 and 2.8.1 were tried; a Cygnus
+snapshot between 2.7.2 and 2.8.0 (old-gcc's `gcc-2.7.2-cdk`) is the
+candidate not yet tried.
+
 A game's Makefile names such units, as it names a unit's `-G`:
 
     SDK_OBJS := $(MAIN_SDK:%=$(BUILD)/src/%.c.o)
@@ -150,7 +160,10 @@ A game's Makefile names such units, as it names a unit's `-G`:
 through `tools/gasprep.py` (each `move` written as the period's `addu`;
 today's gas encodes it as `or`) to gas at `-O2`, without maspsx: gas places
 the load-delay nops, expands the macros (`div` with its checks) and fills
-the slots. `tools/batch.py` reads those lines (`unit_compiler`,
+the slots. Such a unit is assembled without `-no-pad-sections`: each of
+those objects' code is padded with nops to a multiple of 16 bytes from its
+start (LIBCD EVENT.OBJ's 0x144 bytes take 0x150), which is gas rounding
+the section, and a unit whose last function is C needs the same padding. `tools/batch.py` reads those lines (`unit_compiler`,
 `unit_assembler`), and `tools/trycc.py` compiles a candidate for an address
 with its unit's compiler and assembler (`--gcc` and `--as` override). The
 tools built on trycc's flags (`asmdiff.py`, `permute.py`, `autodraft.py`,
