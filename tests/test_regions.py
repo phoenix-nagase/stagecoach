@@ -77,6 +77,20 @@ class CodeRange(unittest.TestCase):
         start, end = regions.code_range(w, load, load + 8)
         self.assertEqual((start, end), (load, load + 4 * 5))
 
+    def test_overlay_without_an_entry_point(self):
+        # An overlay's header has pc 0: the code starts at the jal target,
+        # and the pieces cut from it stay inside the image.
+        load = 0x800CBFE8
+        w = [0x11111111] * 4                        # read-only data
+        w += [ADDIU_SP, JR_RA, NOP]                 # +0x10: function
+        w += [jal(load + 0x10), jal(load + 0x10), JR_RA, NOP]
+        start, end = regions.code_range(w, load, 0)
+        self.assertEqual((start, end), (load + 0x10, load + 4 * len(w)))
+        lo, hi = (start - load) // 4, (end - load) // 4
+        self.assertEqual(regions.split(w, lo, hi), [(4, 7), (7, 11)])
+        # no jal target and no jr $ra: the whole image
+        self.assertEqual(regions.code_range([0x11111111] * 4, load, 0), (load, load + 16))
+
 
 class Pairing(unittest.TestCase):
     def test_pairs_similar_in_order(self):

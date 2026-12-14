@@ -8,6 +8,7 @@ stagecoach.toml) is USA: "USA" below means the reference release.
     tools/datac.py -p dat01 libapi 0x8016F94C 0x8016F970 --write    # and file it
     tools/datac.py -p dat01 cd_queue 0x80182A44 0x80182A60 --section .sdata --write
     tools/datac.py -p dat01 --owners [START END]                    # who reaches what
+    tools/datac.py -p dat01 --owners --section .rodata              # the same, read-only data
     tools/datac.py -p dat01 --commons [--write]                     # one-unit commons
     tools/datac.py -p dat01 --decls [--write]                       # one-unit declarations
     tools/datac.py -p dat01 cd_queue 0x801600AC 0x801600F4 --strings [--write]
@@ -90,8 +91,13 @@ compiler sees the same declaration before the same code, so nothing in the
 build changes. A declaration under `#if` in the header is listed and left.
 
 --owners lists every symbol of the range (default: all the writable data in
-the image) with the units whose objects refer to it, which is where the
-boundaries between the units' data come from. Reads build/<reference> (run make).
+the image; with --section .rodata, the read-only data before the code) with
+the units whose objects refer to it, C or assembly units, which is where the
+boundaries between the units' data come from; a unit whose object defines the
+symbol (a stub's assembly that carries its read-only data) shows as
+`<unit>(defines)`. Reads build/<reference> (run make). tools/rocut.py goes
+further for read-only data: the function that uses each object, the cuts,
+and the INCLUDE_RODATA lines.
 """
 import argparse
 import collections
@@ -344,16 +350,34 @@ def elf_symbols(prog, region=REF):
     return by_addr, by_name
 
 
+def asm_unit_objects(prog):
+    """[(unit, object path)] of the program's assembly units (`asm` and
+    `hasm` subsegments of the split config), as the Makefile builds them:
+    build/<reference>/<asm_path>/<unit>.s.o."""
+    path = os.path.join(REPO, "config", REF, P.program(prog).yaml)
+    if not os.path.exists(path):
+        return []
+    text = read_text(path)
+    m = re.search(r"^\s*asm_path:\s*(\S+)", text, re.M)
+    if not m:
+        return []
+    names = re.findall(r"^\s*- \[0x[0-9A-Fa-f]+,\s*h?asm,\s*(\w+)\]", text, re.M)
+    return [(n, os.path.join(REPO, "build", REF, m.group(1), n + ".s.o")) for n in names]
+
+
 def unit_references(prog):
-    """{symbol: [units]}: the units whose objects leave the symbol undefined
-    or common, or reach it through $gp."""
+    """{symbol: [units]}: the units whose objects (C, or an assembly unit's)
+    leave the symbol undefined or common, or reach it through $gp; a unit
+    whose object defines it (its data, or read-only data a stub's assembly
+    carries) is listed as `<unit>(defines)`."""
     out = collections.defaultdict(list)
-    for o in sorted(glob.glob(os.path.join(REPO, "build", REF, SRC[prog], "*.c.o"))):
-        unit = os.path.basename(o)[:-4]
+    objs = [(os.path.basename(o)[:-4], o)
+            for o in sorted(glob.glob(os.path.join(REPO, "build", REF, SRC[prog], "*.c.o")))]
+    for unit, o in objs + [(u, o) for u, o in asm_unit_objects(prog) if os.path.exists(o)]:
         r = subprocess.run([CROSS + "nm", o], capture_output=True, text=True, env=env())
         for line in r.stdout.splitlines():
             c = line.split()
-            if len(c) >= 2 and c[-2] in ("U", "C", "D", "G", "S", "B"):
+            if len(c) >= 2 and c[-2] in ("U", "C", "D", "G", "S", "B", "R"):
                 out[c[-1]].append(unit if c[-2] in ("U", "C") else unit + "(defines)")
     return out
 
@@ -1874,13 +1898,20 @@ def resolve(prog, token):
         return by_name[token][0]
 
 
-def owners(prog, start, end):
+def owners(prog, start, end, section=".data"):
+    """Print each symbol of start..end with the units that refer to it; the
+    range defaults to the writable data after the code, or with section
+    ".rodata" to the read-only data before it (the project file's)."""
     import regions as regs
     by_addr, by_name = elf_symbols(prog)
     refs = unit_references(prog)
-    usa = regs.Build(REF, prog)
-    lo = start if start is not None else usa.code_end
-    hi = end if end is not None else usa.load + len(usa.image)
+    if section == ".rodata":
+        lo, hi = P.program(prog).rodata
+    else:
+        usa = regs.Build(REF, prog)
+        lo, hi = usa.code_end, usa.load + len(usa.image)
+    lo = start if start is not None else lo
+    hi = end if end is not None else hi
     for a in sorted(by_addr):
         if lo <= a < hi:
             for n in sorted(by_addr[a]):
@@ -1894,7 +1925,9 @@ def main(argv=None):
                                         "docs/workflow.md, \"Moving data into C\".")
     ap.add_argument("-p", "--program", choices=sorted(SRC), default=P.boot.name)
     ap.add_argument("--owners", action="store_true",
-                    help="list the symbols of the range with the units that refer to each")
+                    help="list the symbols of the range with the units that refer to each "
+                         "(default range: the writable data; with --section .rodata, the "
+                         "read-only data)")
     ap.add_argument("--commons", action="store_true",
                     help="move the commons that one unit alone uses from the headers of "
                          "globals into that unit (with --write; without, print them)")
@@ -1909,8 +1942,9 @@ def main(argv=None):
                     help="with --strings: the range may hold other objects; take only the "
                          "symbols the C declares as char arrays, list the rest, and leave "
                          "the yaml to be cut by hand")
-    ap.add_argument("--section", default=".data", choices=[".data", ".sdata"],
-                    help="the section the unit's objects are in (default .data)")
+    ap.add_argument("--section", default=".data", choices=[".data", ".sdata", ".rodata"],
+                    help="the section the unit's objects are in (default .data; .rodata "
+                         "with --owners alone)")
     ap.add_argument("--write", action="store_true",
                     help="file the definitions, the header and the yaml")
     ap.add_argument("--pins", action="store_true",
@@ -1936,7 +1970,10 @@ def main(argv=None):
         return move_decls(prog, args.write)
     if args.owners:
         a = [resolve(prog, x) for x in args.args[-2:]] if len(args.args) >= 2 else [None, None]
-        return owners(prog, a[0], a[1])
+        return owners(prog, a[0], a[1], args.section)
+    if args.section == ".rodata":
+        ap.error("--section .rodata: with --owners only (--strings writes read-only data "
+                 "without it; tools/rocut.py places a unit's read-only objects)")
     if args.releases:
         if len(args.args) != 1:
             ap.error("--releases UNIT")
