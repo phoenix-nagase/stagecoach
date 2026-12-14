@@ -52,13 +52,18 @@ already has is skipped if its text is the same, and stops the candidate if it
 differs. Any other second definition is refused. A symbol the program's symbol
 file already names is not pinned again.
 
+A header the candidate includes (`#include "psyq/libgpu.h"`) that the unit
+does not reach, directly or through another header, is included: a
+program's own header where its others are, any other after the unit's last
+`#include`.
+
 A candidate's `#define`s go directly above the function (above its helpers)
 when no other function of the unit uses a macro of that name, and to the top
 of the unit's declaration block when one does. A macro the unit already has
 with the same body is not added again; with another body the candidate is
 refused. Everything placed outside the function (macros, helpers, typedefs,
-declarations in the unit or the headers) is listed at the end, one line each:
-`placed  #define SETBOX at src/<program>/<unit>.c:743`.
+declarations in the unit or the headers, `#include` lines) is listed at the
+end, one line each: `placed  #define SETBOX at src/<program>/<unit>.c:743`.
 """
 import argparse
 import os
@@ -136,6 +141,51 @@ def parse_candidate(path, func):
         body = com.rstrip("\n") + "\n" + body
     decls = [it[1] for it in items if it[0] == "decl" and it[1]]
     return body, decls, defines
+
+
+def candidate_includes(path):
+    """The headers a candidate includes (`#include "x.h"`, from the include
+    root), in its order."""
+    return re.findall(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', open(path).read(), re.M)
+
+
+def reached_includes(text, seen=None):
+    """The headers (from the include root) a unit's text includes, and those
+    they include in turn."""
+    seen = set() if seen is None else seen
+    for inc in re.findall(r'^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', text, re.M):
+        if inc in seen:
+            continue
+        seen.add(inc)
+        p = os.path.join(REPO, PROJ.include_root, inc)
+        if os.path.exists(p):
+            reached_includes(open(p, encoding="latin-1").read(), seen)
+    return seen
+
+
+def carry_includes(text, includes):
+    """The unit's text with each header the candidate includes that the
+    unit does not reach (directly or through another header): a program's
+    own header where tools/decls.py puts it, any other after the unit's
+    last #include, in the candidate's order. Returns (text, [added])."""
+    reached = reached_includes(text)
+    own = {os.path.relpath(q.include, PROJ.include_root) for q in PROJ.programs.values()
+           if not q.boot}
+    added = []
+    for inc in includes:
+        if inc in reached or not os.path.exists(os.path.join(REPO, PROJ.include_root, inc)):
+            continue
+        if os.path.dirname(inc) in own:
+            text = add_include(text, os.path.join(PROJ.include_root, inc))
+        else:
+            lines = text.split("\n")
+            at = [i for i, l in enumerate(lines) if re.match(r'[ \t]*#[ \t]*include\b', l)]
+            k = at[-1] + 1 if at else 0
+            lines[k:k] = [f'#include "{inc}"']
+            text = "\n".join(lines)
+        reached = reached_includes(text)
+        added.append(inc)
+    return text, added
 
 
 def candidate_comments(path):
@@ -842,6 +892,8 @@ def apply(func, cand, files, notes, prog=None):
     if hdrs:
         for h in sorted(need):
             text = add_include(text, h)
+    text, carried = carry_includes(text, candidate_includes(cand))
+    if hdrs:
         if top_defs:
             text = unit_decl_insert(text, [with_comment(d, comments) for d in top_defs])
         if unit_new:
@@ -852,6 +904,8 @@ def apply(func, cand, files, notes, prog=None):
     if hdrs:
         for h in hdrs.values():
             h.save()
+    for inc in carried:
+        placed("#include", inc, cpath, text)
     for d in top_defs + local_defs:
         placed("#define", define_name(d), cpath, text)
     for n in hoisted_names:
