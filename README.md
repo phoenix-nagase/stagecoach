@@ -53,7 +53,7 @@ docstring at the top of each file describes it in full.
 
 | Area | Tool | What it does |
 |---|---|---|
-| Build | `get_toolchain.sh` | builds the project file's compiler (`[build] compiler`, GCC 2.7.2 by default) from source and checks out maspsx and decomp-permuter at pinned commits |
+| Build | `get_toolchain.sh` | builds the project file's compiler (`[build] compiler`, GCC 2.7.2 by default; other 2.7.x, 2.91.66, 2.95.2 and a period gas on macOS: `docs/toolchain.md`) from source and checks out maspsx and decomp-permuter at pinned commits |
 |  | `psxdisc.py` | reads a disc image: the volume id, date, files and boot header a new `stagecoach.toml` takes (`--mkiso` writes one) |
 |  | `extract.py` | the files the build needs from a disc image, into `disc/<release>/` |
 |  | `psxexe.py` | parses and rebuilds the PS-X EXE header |
@@ -142,7 +142,7 @@ there is no `drafts/parked.txt`.
 
 ## Licence
 
-MIT ([`LICENSE`](LICENSE)), except `patches/gcc-2.6.3-psx-macos.sh`, which is
+MIT ([`LICENSE`](LICENSE)), except the `patches/gcc-*-macos.sh` scripts, which are
 adapted from [old-gcc](https://github.com/decompals/old-gcc)'s build script
 and follows its terms. maspsx, decomp-permuter, the compiler and m2c are
 fetched separately and keep their own licences.
