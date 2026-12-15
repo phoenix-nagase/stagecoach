@@ -32,12 +32,27 @@ compare the logs with a script, never by eye.
   console.
 - **Leave out the port's own additions.** While a movie plays, the port
   adds nothing to the controls: no extra axes, no held-button features.
-- **Start at a moment both reach.** The first read at which a flight's
-  phase says the player flies, for example. The port can jump straight
-  there; the emulator goes through the menus.
+- **Start at a moment both reach.** The flight's first controller
+  read, for example. The port can jump straight there; the emulator goes
+  through the menus. Start as early as you can: a later start hides the
+  steps where things first went apart.
+- **Start from the console's memory.** The menus leave state the flight
+  inherits: the random generator's seed (a game may seed it nowhere) and
+  words that the flight's resets leave as the memory held them and that
+  it reads before writing. The emulator's first lines carry them: the
+  seed, and the records the flight uses (actor slots, used or not, and
+  the like) word for word. The port sets them at its first read, so both
+  start alike; records with no pointers have the same layout on both
+  sides. Without this, Ace Combat 2's first mission went apart at its
+  fifth step; with it, the whole flight matched.
+- **End where the step count goes back.** A game's step counter can
+  restart with the next flight; stop there rather than overwrite steps.
 - **Trace what explains a difference:** each actor's flags, health,
   target, position, attitude and speed, and the random generator's
   state. A seed that differs points at a call made on one side only.
+  Leave out slots the game does not use: their memory is anything. To
+  find which word of a record went apart first, dump the whole record,
+  word by word, on both sides.
 - **The format.** One line per thing per step,
   `trace: STEP NAME key=value ...`, and `trace: STEP pad RECORD` at every
   read. Then compare:
@@ -54,6 +69,10 @@ compare the logs with a script, never by eye.
 ## Cost
 
 An emulator with its debugger on (needed for execution breakpoints) runs
-in its interpreter, slower than real time. Record each reference once, in
+in its interpreter, slower than real time: about five minutes for a
+90-second flight. Its scripted breakpoints can be quietly removed: by
+returning false, by an error in the script, or by the script's garbage
+collector when nothing keeps a reference to them. Have the script print a
+status line every so often, so a trace that stopped is noticed. Record each reference once, in
 the background, and compare as often as needed. The port's side takes
 seconds.

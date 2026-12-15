@@ -166,14 +166,15 @@ def frame_step(seconds, rate, steps_per_second=30, parts=64, shortest=32, near=0
 
 def keyed(text, regex):
     """{(step, key): match's groupdict with "line"} of the lines regex
-    matches (the key "" when it has no `key` group); the last line wins."""
+    matches (the key "" when it has no `key` group), the line without the
+    spaces at its end (an emulator's print adds one); the last line wins."""
     rx = re.compile(regex)
     if "step" not in rx.groupindex:
         raise SystemExit("dtcheck.py: the regular expression needs a (?P<step>...) group")
     out = {}
     for m in rx.finditer(text):
         d = m.groupdict()
-        d["line"] = m.group(0)
+        d["line"] = m.group(0).rstrip()
         out[(int(d["step"]), d.get("key") or "")] = d
     return out
 
