@@ -104,6 +104,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import project  # noqa: E402
 TC = project.load().toolchain()     # the project file's [build] compiler
 CPP_DEFINES = list(project.load().cpp_defines)
+CPP_FLAGS = list(project.load().cpp_flags)
 REGS = ("zero at v0 v1 a0 a1 a2 a3 t0 t1 t2 t3 t4 t5 t6 t7 s0 s1 s2 s3 s4 s5 "
         "s6 s7 t8 t9 k0 k1 gp sp fp ra").split()
 # cc1 -d letter -> dump file suffix, for every pass this cc1 can dump.
@@ -158,7 +159,7 @@ def run_quiet(cmd, **kw):
 
 def compile_dumps(src, g, out, flags=FLAGS):
     i = os.path.join(out, "t.i")
-    run_quiet([os.path.join(TC, "cpp"), "-lang-c", "-undef"] + CPP_DEFINES
+    run_quiet([os.path.join(TC, "cpp")] + CPP_FLAGS + CPP_DEFINES
               + ["-I" + os.path.join(REPO, "include"), src, i])
     run_quiet([os.path.join(TC, "cc1"), "-quiet"] + CC1_FLAGS + ["-G" + g] + flags
               + ["t.i", "-o", "t.s"], cwd=out)

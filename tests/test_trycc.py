@@ -110,6 +110,44 @@ class GasPrep(unittest.TestCase):
                          "f:\n\taddu\t$16,$4,$0\n\tjal\tg\n\t.set\tnoreorder\n"
                          "\taddu $2,$0,$0\n\tmovn\t$2,$3,$4\n # move $1,$2\n")
 
+    def test_rdata_is_rodata(self):
+        import gasprep
+        src = "\t.rdata\n\t.align 2\n\t.section .rdata,\"a\"\nx:\t.word 1\n # .rdata\n\t.section .rodata\n.rdatax:\n"
+        self.assertEqual(gasprep.prepare(src),
+                         "\t.rodata\n\t.align 2\n\t.section .rodata,\"a\"\nx:\t.word 1\n # .rdata\n"
+                         "\t.section .rodata\n.rdatax:\n")
+
+
+class GasFlags(unittest.TestCase):
+    """What gas gets on a unit the Makefile assembles with gas itself: the
+    Makefile's own GAS_CFLAGS, so no -no-pad-sections where it has none."""
+
+    def test_the_makefiles_flags_else_none_to_pad_sections(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "Makefile"), "w") as f:
+                f.write("GAS_CFLAGS = -EL -march=r3000 -mabi=32 -I. -Iinclude \\\n  -O2 -G0\n")
+            with mock.patch.object(trycc, "REPO", root):
+                cmd = trycc.gas_cmd()
+            self.assertEqual(cmd, [trycc.CROSS + "as", "-EL", "-march=r3000", "-mabi=32", "-I.",
+                                   "-Iinclude", "-O2", "-G0"])
+            self.assertNotIn("-no-pad-sections", cmd)
+            with mock.patch.object(trycc, "REPO", root + "/none"):
+                cmd = trycc.gas_cmd()
+        self.assertIn("-O2", cmd)
+        self.assertNotIn("-O0", cmd)
+        self.assertNotIn("-no-pad-sections", cmd)
+
+    def test_make_var_expands_make_variables(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "Makefile"), "w") as f:
+                f.write("REGION ?= usa\nCHECK = cc -I$(REGION) $(EXTRA)\nEXTRA = -DX\n")
+            self.assertEqual(trycc.project.make_var("CHECK", "fra", root), ["cc", "-Ifra", "-DX"])
+            self.assertEqual(trycc.project.make_var("CHECK", None, root), ["cc", "-Iusa", "-DX"])
+            self.assertIsNone(trycc.project.make_var("NOPE", None, root))
+
 
 if __name__ == "__main__":
     unittest.main()

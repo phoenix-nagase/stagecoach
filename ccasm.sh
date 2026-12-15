@@ -14,7 +14,7 @@
 # compiler prints both).
 R="$(cd "$(dirname "$0")/.." && pwd)"
 cc=$(python3 "$R/tools/project.py" compiler) || exit 1
-T=$R/tools/toolchain/${cc%% *}; defs=${cc#* }
+T=$R/tools/toolchain/${cc%% *}; cppopts=$(python3 "$R/tools/project.py" cpp) || exit 1
 show=0; args=""
 for a in "$@"; do
     if [ "$a" = "--warnings" ]; then show=1; else args="$args $a"; fi
@@ -38,7 +38,7 @@ fail() {   # step status errfile
     if [ -s "$3" ]; then echo "  last lines of stderr:" >&2; tail -n 8 "$3" | sed 's/^/    /' >&2; fi
     rm -rf "$tmp"; exit 1
 }
-"$T/cpp" -lang-c -undef $defs -I"$R/include" -I"$(dirname "$1")" "$1" "$tmp/x.i" 2>"$tmp/cpp.err"
+"$T/cpp" $cppopts -I"$R/include" -I"$(dirname "$1")" "$1" "$tmp/x.i" 2>"$tmp/cpp.err"
 st=$?; [ $st -ne 0 ] && fail cpp $st "$tmp/cpp.err"
 quiet "$tmp/cpp.err"
 "$T/cc1" -quiet -O2 -G"${2:-0}" "$tmp/x.i" -o "$tmp/x.s" 2>"$tmp/cc1.err"

@@ -39,7 +39,7 @@ def errors(draft):
         return errs
     with tempfile.TemporaryDirectory() as tmp:
         i = os.path.join(tmp, "t.i")
-        r = subprocess.run([os.path.join(GCC, "cpp"), "-lang-c", "-undef"] + list(P.cpp_defines)
+        r = subprocess.run([os.path.join(GCC, "cpp")] + list(P.cpp_flags) + list(P.cpp_defines)
                            + ["-I" + os.path.join(REPO, "include"), draft, i],
                            capture_output=True, text=True)
         if r.returncode:

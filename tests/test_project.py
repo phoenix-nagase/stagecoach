@@ -124,6 +124,20 @@ class Defaults(unittest.TestCase):
         self.assertEqual(project.implied_defines("gcc-2.6.3"),
                          ("-D__GNUC__=2", "-D__GNUC_MINOR__=6"))
 
+    def test_four_part_versions_and_the_cpp_that_rejects_undef(self):
+        self.assertEqual(project.implied_defines("gcc-2.7.2.1"), ("-D__GNUC__=2", "-D__GNUC_MINOR__=7"))
+        self.assertEqual(project.implied_defines("gcc-2.7.2.3-fsf"), ("-D__GNUC__=2", "-D__GNUC_MINOR__=7"))
+        self.assertEqual(project.implied_defines("gcc-2.95.2-psx"), ("-D__GNUC__=2", "-D__GNUC_MINOR__=95"))
+        self.assertEqual(project.cpp_flags("gcc-2.8.1-psx"), ("-lang-c", "-undef"))
+        self.assertEqual(project.cpp_flags("gcc-2.91.66-psx"), ("-lang-c", "-undef"))
+        self.assertEqual(project.cpp_flags("gcc-2.95.2-psx"), ("-lang-c",))
+        self.assertEqual(project.cpp_flags("gcc-3.0.1"), ("-lang-c",))
+        text = SMALL.replace("[programs.boot]", '[build]\ncompiler = "gcc-2.7.2.1"\n\n[programs.boot]')
+        self.assertEqual(project.Project(tomllib.loads(text), "x.toml").compiler, "gcc-2.7.2.1")
+        P = project.Project(tomllib.loads(SMALL.replace(
+            "[programs.boot]", '[build]\ncompiler = "gcc-2.95.2-psx"\n\n[programs.boot]')), "x.toml")
+        self.assertEqual(P.cpp_flags, ("-lang-c",))
+
     def test_program_of_path(self):
         P = small()
         self.assertEqual(P.program_of_path("src/ov1/x.c"), "ov1")

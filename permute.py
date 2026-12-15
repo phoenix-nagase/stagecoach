@@ -225,7 +225,7 @@ def preprocess(draft, d, program, unit, func, region, compiler, name="base.c", q
             unit_text = f.read()
         with open(src, "w") as f:
             f.write(unit_text + "\n" + text)
-    cpp = [os.path.join(toolchain, "cpp"), "-lang-c", "-undef", "-P"] + list(
+    cpp = [os.path.join(toolchain, "cpp"), *project.cpp_flags(compiler), "-P"] + list(
            project.implied_defines(compiler)) + [
            "-DPERMUTER", trycc.region_def(region), "-I" + os.path.join(REPO, "include"),
            "-I" + os.path.dirname(os.path.abspath(draft))]

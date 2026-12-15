@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Side-by-side disassembly of retail and a candidate, aligned by difflib.
 
-    tools/asmdiff.py cand.c <addr> <size> [G=8] [program; default: the one whose image holds addr, as trycc's] [--warnings] [--diff]
+    tools/asmdiff.py cand.c <addr> <size> [G; default the unit's] [program; default: the one whose image holds addr, as trycc's] [--warnings] [--diff]
                      [--region eur]   (another release's image and symbols)
+                     [-p program]     (the program, as trycc's -p, instead of the 5th word)
+    tools/asmdiff.py cand.c $(tools/showfn.sh --args <function>)      (address, size and -p)
 
 --warnings shows cpp/cc1's header warnings, which are left out by default.
 --diff prints only the lines marked * with two lines of context around each
@@ -25,8 +27,13 @@ A word relocated to the wrong address shows on the built side with the operand
 the linker would have written (its real offset from $gp, say), not the object's
 unrelocated `0($gp)`.
 Set EXPAND_DIV=1 for a unit assembled with the divide-by-zero check.
-The compiler, its cpp defines and the cc1 and maspsx flags are trycc's: the
-project file's (`[build] compiler`, cc1_flags, maspsx_flags).
+The compiler, its cpp defines, the cc1 and maspsx flags, the -G and the
+assembler are trycc's: the project file's (`[build] compiler`, cc1_flags,
+maspsx_flags) unless the Makefile gives the unit that holds the address its own
+(`COMPILER :=`, `CC1FLAGS +=`, `ASSEMBLER := gas`, its -G); --gcc <version> and
+--as maspsx|gas override. Without that a call or jump of a unit assembled by gas
+(delay slots filled) would be marked "reloc: wrong address" for sitting at
+another offset than retail's, though `make` matches it.
 """
 import sys, os, struct, subprocess, tempfile, difflib, re
 REPO=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -41,16 +48,39 @@ if diff_only:
 region = trycc.REF
 if "--region" in argv:
     i = argv.index("--region"); region = argv[i + 1]; del argv[i:i + 2]
+prog_opt = None
+if "-p" in argv:
+    i = argv.index("-p")
+    if i + 1 >= len(argv) or argv[i + 1] not in trycc.PROGRAMS:
+        sys.exit("-p takes one of " + " ".join(trycc.PROGRAMS))
+    prog_opt = argv[i + 1]; del argv[i:i + 2]
+overrides = {}
+for flag in ("--gcc", "--as"):
+    if flag in argv:
+        i = argv.index(flag)
+        if i + 1 >= len(argv):
+            sys.exit(f"{flag} takes a value")
+        overrides[flag] = argv[i + 1]; del argv[i:i + 2]
 if "--warnings" in argv:
     argv.remove("--warnings"); trycc.SHOW_WARNINGS = True
 if len(argv) < 4:
     sys.exit(__doc__)
 src, addr, size = argv[1], int(argv[2],0), int(argv[3],0)
-G = argv[4] if len(argv)>4 else "8"
+G = argv[4] if len(argv)>4 else None
 try:
-    prog = argv[5] if len(argv)>5 else trycc.program_at(addr)
+    prog = prog_opt or (argv[5] if len(argv)>5 else trycc.program_at(addr))
 except ValueError as e:
     sys.exit(str(e))
+if G is None:
+    G = str(trycc.default_g(prog, addr, region))   # the unit's, as trycc's
+# The unit's compiler, cc1 options and assembler, as the Makefile builds it
+# (trycc's defaults; --gcc and --as override): a unit assembled by gas itself
+# fills delay slots, so its calls and jumps sit at other offsets than maspsx's.
+compiler = "gcc-" + overrides.get("--gcc", trycc.default_compiler(prog, addr, region)).removeprefix("gcc-")
+assembler = overrides.get("--as", trycc.default_assembler(prog, addr, region))
+toolchain = trycc.P.toolchain(compiler)
+if not os.path.exists(os.path.join(toolchain, "cc1")):
+    sys.exit(f"no {os.path.relpath(toolchain, REPO)}/cc1; run tools/get_toolchain.sh {compiler[len('gcc-'):]}")
 CROSS=trycc.CROSS
 want=open(f"{REPO}/disc/{region}/{prog}.text","rb").read()[addr-trycc.PROGRAMS[prog]:][:size]
 def dis(b, tmp, name, wrong=()):
@@ -76,10 +106,9 @@ def shape(ins):
 trycc.host_check(src, region)
 with tempfile.TemporaryDirectory() as tmp:
     j=lambda n: os.path.join(tmp,n)
-    trycc.run([os.path.join(trycc.TOOLCHAIN,"cpp"),"-lang-c","-undef"]+trycc.CPP_DEFINES+[trycc.region_def(region),"-I"+REPO+"/include",src,j("t.i")])
-    trycc.run(trycc.cc1_cmd(os.path.join(trycc.TOOLCHAIN,"cc1"),G)+[j("t.i"),"-o",j("t.s")])
-    subprocess.run(trycc.maspsx_cmd(G, bool(os.environ.get("EXPAND_DIV"))),stdin=open(j("t.s")),stdout=open(j("t.masm"),"w"),check=True)
-    trycc.run(trycc.AS_CMD+["-o",j("t.o"),j("t.masm")])
+    trycc.run([os.path.join(toolchain,"cpp")]+list(trycc.project.cpp_flags(compiler))+list(trycc.project.implied_defines(compiler))+[trycc.region_def(region),"-I"+REPO+"/include",src,j("t.i")])
+    trycc.run(trycc.cc1_cmd(os.path.join(toolchain,"cc1"),G,extra=trycc.default_cc1_flags(prog, addr, region))+[j("t.i"),"-o",j("t.s")])
+    trycc.assemble(j("t.s"), j("t.o"), G, assembler, bool(os.environ.get("EXPAND_DIV")))
     trycc.run([CROSS+"objcopy","-O","binary","--only-section=.text",j("t.o"),j("t.bin")])
     got=open(j("t.bin"),"rb").read()
     elf=trycc.linked_symbols(prog,region)

@@ -6,6 +6,9 @@
     tools/showfn.sh [program/]<unit> <function>   as before: 3610 func_801CB834,
                                                   <program>/<unit> <function>
     tools/showfn.sh --size <function>             just the header line
+    tools/showfn.sh --args <function>             just `0x<addr> 0x<size> -p <prog>`,
+                                                  to put after a candidate's name:
+        tools/trycc.py cand.c $(tools/showfn.sh --args func_801CB834)
 
 The first line is a header `# 0x<addr> 0x<size> <prog>/<unit>`: the address and
 size tools/trycc.py and tools/asmdiff.py take (and -p <prog>), the program and
@@ -15,7 +18,9 @@ assembly and the size from its `nonmatching` line. A function already matched
 over the symbol's address range (its size, or up to the next symbol), so a
 sibling's retail code can be read: branch targets show as addresses, immediates
 in decimal, and calls as `jal <addr> <name>` instead of the split syntax. The
-ELF is only as old as the last `make`.
+ELF is only as old as the last `make`. --args prints the header's address and
+size and the program as options, with no `#` and no unit, so the line can be
+passed on as it is to tools/trycc.py and tools/asmdiff.py (both take -p).
 """
 import glob, os, re, subprocess, sys
 
@@ -56,6 +61,17 @@ def split_header(lines, func):
     return ins[0].group(1), (int(m.group(1), 16) if m else 4 * len(ins))
 
 
+ARGS = False        # --args: the header is `0x<addr> 0x<size> -p <prog>`, for $(...)
+
+
+def header(addr, size, prog, unit):
+    """The first line: `# 0x<addr> 0x<size> <prog>/<unit>`, or with --args
+    the words tools/trycc.py and tools/asmdiff.py take after the candidate."""
+    if ARGS:
+        return f"{addr} 0x{size:X} -p {prog}"
+    return f"# {addr} 0x{size:X} {prog}/{unit}"
+
+
 def show_split(f, prog, unit, func, size_only):
     lines = open(f).read().splitlines()
     body = []
@@ -67,7 +83,7 @@ def show_split(f, prog, unit, func, size_only):
     head = split_header(lines, func)
     if not head:
         die(f"{func}: no instructions in {os.path.relpath(f, REPO)}")
-    print(f"# 0x{head[0]} 0x{head[1]:X} {prog}/{unit}")
+    print(header("0x" + head[0], head[1], prog, unit))
     if not size_only:
         print("\n".join(body))
 
@@ -111,7 +127,7 @@ def show_built(prog, func, size_only):
             break
     else:
         return False
-    print(f"# 0x{a:08X} 0x{sz:X} {prog}/{unit_of(prog, func)}")
+    print(header(f"0x{a:08X}", sz, prog, "" if ARGS else unit_of(prog, func)))
     if size_only:
         return True
     out = subprocess.run([CROSS + "objdump", "-d", "--no-show-raw-insn",
@@ -127,12 +143,17 @@ def show_built(prog, func, size_only):
 
 
 def main():
-    a = sys.argv[1:]
+    main_with(sys.argv[1:])
+
+
+def main_with(a):
     if "-h" in a or "--help" in a:
         print(__doc__.strip())
         return
-    size_only = "--size" in a
-    a = [x for x in a if x != "--size"]
+    global ARGS
+    ARGS = "--args" in a
+    size_only = "--size" in a or ARGS
+    a = [x for x in a if x not in ("--size", "--args")]
     prog = None
     if "-p" in a:
         k = a.index("-p")

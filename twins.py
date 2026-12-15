@@ -971,38 +971,14 @@ _SYNTAX = {}
 
 def syntax_check(region=None):
     """The Makefile's SYNTAX_CHECK command as a list, with its make variables
-    expanded for the release (`make REGION=<region>` is asked for them: a
-    `$(info)` in a makefile read after the game's own), else the text
-    split at spaces; [] where the Makefile has none or it is empty. The
-    command is the host compiler's syntax and type check the build runs on
-    every C file before cc1: add the file to check."""
+    expanded for the release (project.make_var); [] where the Makefile has
+    none or it is empty. The command is the host compiler's syntax and type
+    check the build runs on every C file before cc1: add the file to check."""
     region = region or P.reference
-    if region in _SYNTAX:
-        return list(_SYNTAX[region])
-    path = os.path.join(REPO, "Makefile")
-    cmd = []
-    if os.path.exists(path):
-        import shlex
-        import tempfile
-        with open(path) as f:
-            text = f.read()
-        m = re.search(r"^SYNTAX_CHECK\s*[:?]?=\s*((?:.*\\\n)*.*)$", text, re.M)
-        raw = m.group(1).replace("\\\n", " ").split() if m else []
-        cmd = raw
-        if raw:
-            with tempfile.NamedTemporaryFile("w", suffix=".mk") as f:
-                f.write("$(info $(SYNTAX_CHECK))\n_syntax_check_vars:\n\t@:\n")
-                f.flush()
-                r = subprocess.run(["make", "-s", "--no-print-directory", "-f", path, "-f", f.name,
-                                    "_syntax_check_vars", f"REGION={region}"],
-                                   cwd=REPO, capture_output=True, text=True)
-            if r.returncode == 0 and r.stdout.strip():
-                try:
-                    cmd = shlex.split(r.stdout.strip().splitlines()[-1])
-                except ValueError:
-                    pass
-    _SYNTAX[region] = cmd
-    return list(cmd)
+    key = (REPO, region)
+    if key not in _SYNTAX:
+        _SYNTAX[key] = project.make_var("SYNTAX_CHECK", region, REPO) or []
+    return list(_SYNTAX[key])
 
 
 CAST_ERR = re.compile(r"^(.+?):(\d+):\d+:((?:\{\d+:\d+-\d+:\d+\})+).*error: incompatible "
