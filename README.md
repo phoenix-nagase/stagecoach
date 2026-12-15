@@ -79,7 +79,7 @@ docstring at the top of each file describes it in full.
 |  | `twins.py` | the same function in another program, and the address map it implies |
 |  | `funcsig.py` | signatures from the calling convention; `--header` writes the boot program's `functions.h` |
 |  | `ghidra.py` | Ghidra's decompilation, a second opinion to m2c (`ghidra/`) |
-| Integrating | `integrate.py` | places matched candidates (and the `#include` of each header it adds to), building after each group |
+| Integrating | `integrate.py` | places matched candidates (and the `#include` of each header it adds to), building after each group; edits no unit but the function's own unless `--share-globals` |
 |  | `rehome.py` | moves each function into the C file of the unit that holds it |
 |  | `batch.py` | the next functions to convert, as a batch (parked ones left out unless `--parked`; marks: `switch`, `own-strings`, `rodata-by-name`, ...); each unit's `-G`, compiler and assembler and the unit at an address, for the other tools |
 | Names and types | `rename.py` | renames a symbol in one program and its twins |

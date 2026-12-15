@@ -618,7 +618,10 @@ commons.c)" where a `commons.c` is beside the unit). The tools that add a global
 name's users in the program's C files (`tools/decls.py`, `home`):
 
 - one file uses it: declared in that file;
-- more than one: in the header named for the part of the name before its
+- more than one: `integrate.py` still declares it in the function's own
+  file and edits no other unit (its notes name the others and any
+  declaration that differs); `--share-globals`, and the other tools, put
+  it in the header named for the part of the name before its
   first `_` (`hud_x`: `hud.h`), or the one the project file's
   `[programs.<name>.decl_headers]` gives the name or its longest prefix
   (`wpn = "obj.h"`, `cam_view = "menu.h"`); else the header the users' file

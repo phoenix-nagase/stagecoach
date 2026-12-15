@@ -719,16 +719,20 @@ def decl_name(text):
     """The name a declaration declares (the first one, for several)."""
     s = re.sub(r"__attribute__\s*\(\(.*?\)\)", "", text)
     s = re.sub(r"__asm__\s*\(\s*\"[^\"]*\"\s*\)", "", s)     # a symbol alias is not a call
-    m = re.search(r"\(\s*\*+\s*(\w+)\s*\)", s)
-    if m:
+    m = re.match(r"[^(]*\(\s*\*+\s*(\w+)\s*\)", s)     # `void (*fn)(int)`: the name is in the
+    if m:                                                    # first parentheses, not in a parameter's
         return m.group(1)
     m = re.search(r"\b(\w+)\s*(?:\(|\[|;|,|=)", s)
     return m.group(1) if m else None
 
 
 def is_function(decl, name):
+    """Whether decl declares `name` as a function: `name(` is there and it is
+    not the pointer `(*name)` of a function-pointer variable. A function-pointer
+    parameter (`void f(void (*cb)(void))`) does not make the declaration a
+    pointer."""
     return bool(re.search(rf"\b{name}\s*\(", decl)
-                and not re.search(rf"\(\s*\*+\s*{name}\s*\)", decl))
+                and not re.match(rf"[^(]*\(\s*\*+\s*{name}\s*\)", decl))
 
 
 class Header:
@@ -866,10 +870,14 @@ def find_global(hdrs, name):
     return next((h for h in global_headers(hdrs).values() if h.find(name)), None)
 
 
-def place_global(hdrs, prog, name, decl, unit, read, write, comment=None, sort_name=None):
+def place_global(hdrs, prog, name, decl, unit, read, write, comment=None, sort_name=None,
+                 share=True):
     """Where a new declaration `decl` of global `name`, which C file `unit`
     (an absolute path) now uses, goes: (None, decl, notes) when no other C
-    file of the program uses it (the caller declares it in the unit), else
+    file of the program uses it (the caller declares it in the unit), or when
+    share is false (the caller declares it in the unit and no other file is
+    read or written; the notes name the files that use it and how they
+    declare it), else
     (Header, the declaration put there, notes) for the header decls.home()
     picks. Where another user declares the name itself, the first one's line
     (and the comment directly above it) is what the header gets, noted when
@@ -882,6 +890,8 @@ def place_global(hdrs, prog, name, decl, unit, read, write, comment=None, sort_n
     others = [u for u in decls.users(prog, name) if u != rel]
     if not others:
         return None, decl, []
+    if not share:
+        return None, decl, others_note(name, decl, others, read)
     where = decls.home(prog, name, [rel] + others)
     if where is None:
         raise ValueError(
@@ -913,6 +923,24 @@ def place_global(hdrs, prog, name, decl, unit, read, write, comment=None, sort_n
     h = hdrs[where]
     h.insert((comment + "\n" if comment else "") + use, sort_name or name)
     return h, use, notes
+
+
+def others_note(name, decl, others, read):
+    """The notes for a global declared in the one unit that integrates it
+    while other files of the program use it: who they are, and each one's own
+    declaration where it is not the candidate's."""
+    def form(d):
+        d = re.sub(r"\s*/\*.*?\*/\s*$", "", d.strip())
+        return d.startswith("extern"), canon(d)
+
+    notes = [f"{name} is used by {', '.join(os.path.basename(u) for u in others)} too: declared "
+             "in this unit only, theirs left as they are (--share-globals moves it to a header)"]
+    for u in others:
+        _, lines = decls.drop_unit_decl(read(os.path.join(REPO, u)), name)
+        if lines and form(lines[-1]) != form(decl):
+            notes.append(f"{u} declares it `{signature(re.sub(r'/[*].*', '', lines[-1]))}` "
+                         f"(candidate: `{signature(decl)}`)")
+    return notes
 
 
 def unit_includes(hdrs, text):

@@ -21,13 +21,15 @@ functions.h and a typedef in structs.h, and the unit includes that header
 if it did not (one that had only common.h, say: structs.h before the
 program's other headers, functions.h after them; the first entry of an
 empty header keeps the blank line above its #endif); a global in the unit, after its
-#include lines, when no other C file of the program uses it, else in the
-header of globals tools/decls.py picks (home: the one named for its prefix,
-or the project file's decl_headers entry for it), never in a variables.h that
-only includes the subsystem headers. Another unit that declared it the same
-way gives its line up to the header and includes it; the unit includes the
-header of every global the candidate declares that a header has. No header
-fitting refuses the candidate. The boot program's units declare everything
+#include lines (also when other C files use it: they are not edited, and the
+notes name them and say where their declaration differs from the
+candidate's); with --share-globals, when another C file of the program uses
+it, in the header of globals tools/decls.py picks (home: the one named for
+its prefix, or the project file's decl_headers entry for it), never in a
+variables.h that only includes the subsystem headers, and another unit that
+declared it the same way gives its line up to the header and includes it. The
+unit includes the header of every global the candidate declares that a header
+has. With --share-globals no header fitting refuses the candidate. The boot program's units declare everything
 in their declaration block. docs/workflow.md, "Where a global is declared".
 
 Candidates are applied in groups and `make` is run after each; a group
@@ -37,9 +39,12 @@ complaint). Every file touched is restored from memory on failure; nothing is
 stashed or reset.
 
 A declaration the program already has is kept as it is. If it differs from
-the candidate's (other than in parameter names) that is reported: the
-candidate compiled against the existing one in trycc, so it usually just
-differs in spelling. Where a prototype for the function itself exists and
+the candidate's (other than in parameter names) that is reported, with the
+candidate's lines that use the name (they were written for the candidate's
+type): the candidate compiled against the existing one in trycc, so it usually
+just differs in spelling, and where it does not those lines are the ones to
+look at when the syntax check or the build complains. A prototype that has a
+function-pointer parameter (`void f(void (*cb)());`) is a function. Where a prototype for the function itself exists and
 accepts other arguments than the definition, the definition's signature
 replaces it (keeping any __attribute__), and its uses are listed, but only
 where the prototype is an unprototyped `()`: a typed prototype is never
@@ -696,8 +701,25 @@ def other_draft_typedef_clashes(func, d, name):
     return out
 
 
-def apply(func, cand, files, notes, prog=None):
-    """Put one candidate in place. Raises ValueError if it cannot be."""
+def candidate_uses(path, name, limit=4):
+    """['line N: code', ...] of the candidate's lines that use `name`, outside
+    comments and literals, at most `limit` (then '...')."""
+    with open(path) as f:
+        text = f.read()
+    lines = text.split("\n")
+    out = []
+    for n, code in enumerate(twins.blank_noncode(text).split("\n"), 1):
+        if re.search(rf"\b{re.escape(name)}\b", code) and not code.lstrip().startswith(("extern", "typedef")):
+            out.append(f"line {n}: {lines[n - 1].strip()[:70]}")
+    return out[:limit] + (["..."] if len(out) > limit else [])
+
+
+def apply(func, cand, files, notes, prog=None, share_globals=False):
+    """Put one candidate in place. Raises ValueError if it cannot be.
+    A global used by other units too is declared in the function's own unit
+    and their text is left alone, unless share_globals: then it goes to the
+    header of globals and each unit that declared it the same way includes
+    it instead (twins.place_global)."""
     where = find_stub(func, prog)
     if not where:
         raise ValueError("no stub (already converted?)")
@@ -788,8 +810,12 @@ def apply(func, cand, files, notes, prog=None):
             elif hdrs and where_ in (hdrs["structs"].path, hdrs["functions"].path):
                 need.add(os.path.relpath(where_, REPO))
             if canon(have) != canon(d) and not d.startswith("typedef"):
-                notes.append(f"{func}: kept {os.path.relpath(where_, REPO)}'s "
-                             f"`{twins.signature(have)}` (candidate: `{twins.signature(d)}`)")
+                msg = (f"{func}: kept {os.path.relpath(where_, REPO)}'s "
+                       f"`{twins.signature(have)}` (candidate: `{twins.signature(d)}`)")
+                uses = candidate_uses(cand, name) if not is_function(d, name) else []
+                if uses:
+                    msg += f"; written for the candidate's type: {'; '.join(uses)}"
+                notes.append(msg)
             continue
         if not d.startswith(("extern", "typedef")) and "(" not in d \
                 and (re.search(r"\[\s*\]", d) or "=" in d):
@@ -817,7 +843,8 @@ def apply(func, cand, files, notes, prog=None):
                 # the header of globals its prefix or its users pick
                 # (twins.place_global, decls.home).
                 h, d, why = twins.place_global(hdrs, prog, name, d, cpath, files.read, files.write,
-                                               dcom.get(name), alias_sort_name(d, name, P))
+                                               dcom.get(name), alias_sort_name(d, name, P),
+                                               share=share_globals)
                 notes += [f"{func}: {w}" for w in why]
                 if h is None:
                     unit_new.append(with_comment(d, {d: dcom[name]} if name in dcom else {}))
@@ -1082,6 +1109,11 @@ def main():
     ap.add_argument("--program", choices=PROJ.program_names(),
                     help="the program, for a name that is a stub in several "
                          "(read from results.jsonl for a loop directory)")
+    ap.add_argument("--share-globals", action="store_true",
+                    help="a global that other units use too goes to the header of globals, "
+                         "and the units that declared it give their line up and include "
+                         "it (by default it is declared in the function's own unit and no "
+                         "other unit is edited)")
     args = ap.parse_args()
 
     if args.record_only:
@@ -1112,7 +1144,8 @@ def main():
         for c in group:
             func = os.path.basename(c)[:-2]
             try:
-                p = apply(func, c, files, notes, args.program or progs.get(c))[0]
+                p = apply(func, c, files, notes, args.program or progs.get(c),
+                          args.share_globals)[0]
                 applied.append(c)
                 mine.append((p, func))
             except ValueError as e:
