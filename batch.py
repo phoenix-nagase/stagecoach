@@ -11,7 +11,8 @@ which is what tools/showfn.sh and tools/trycc.py take. Left out:
 
 - functions already in C (only INCLUDE_ASM stubs are listed);
 - functions in drafts/parked.txt, tried and set aside (or data, kept as
-  assembly);
+  assembly); --parked lists them, marked `parked` (a row is
+  `<program> <unit> <function> note`, or `<function> <program>: note`);
 - hand-written assembly: BIOS call stubs (`jr $t2`), functions that call
   the BIOS inline (`jalr $t2`) and functions that jump through a pointer kept
   in writable memory (splat names such a pointer `jtbl_`, but it is not a
@@ -25,10 +26,15 @@ which is what tools/showfn.sh and tools/trycc.py take. Left out:
   marked `needs-jtbl`. Where the split config gives the unit that slice
   (`[offset, .rodata, <unit>]` covering every table of the function), the
   function is listed, marked `switch`: its C is a `switch`, and its strings are
-  literals. A function that only reads strings or constants is listed,
-  marked `rodata-by-name`: its C reaches them as `extern` symbols while the
-  slice is still assembly (docs/workflow.md, "Strings and other read-only
-  data");
+  literals. A count of the functions left out for that reason goes to stderr
+  (`needs a rodata cut`), so a function whose stub remains but is not listed
+  can be found. A function that reads strings or constants is listed,
+  marked `own-strings` if its own .s holds them (a unit that owns the
+  read-only slice: the function's C writes string literals, and needs no
+  other change), or `own-rodata` if what it holds is not all strings; marked
+  `rodata-by-name` if they sit elsewhere: its C reaches them as `extern`
+  symbols while the slice is still assembly (docs/workflow.md, "Strings and
+  other read-only data");
 - functions the cheap-model loop already tried without a match
   (drafts/tried.tsv, written by tools/integrate.py). --tried lists those
   instead, for the next tier, and --not-by MODEL leaves out the ones a model
@@ -193,14 +199,27 @@ def owned_slices(program):
     return out
 
 
+def parked_row(line):
+    """(program, function, note) of a drafts/parked.txt line, None for a
+    comment or a blank. Two forms are read: `<program> <unit> <function>
+    <note>` (the form tools/integrate.py and docs/new-game.md name) and
+    `<function> <program>: <note>`."""
+    t = line.split(None, 3)
+    if len(t) < 3 or line.startswith("#"):
+        return None
+    if t[1].endswith(":") and t[1][:-1] in P.programs:
+        return t[1][:-1], t[0], line.split(":", 1)[1].strip()
+    return t[0], t[2], t[3].strip() if len(t) > 3 else ""
+
+
 def parked():
-    """(program, function) of each drafts/parked.txt line. By program: a real
-    name (printf) is a function in all three."""
+    """(program, function) of each drafts/parked.txt line (parked_row). By
+    program: a real name (printf) is a function in all three."""
     path = os.path.join(REPO, "drafts", "parked.txt")
     if not os.path.exists(path):
         return set()
-    return {(l.split()[0], l.split()[2]) for l in open(path)
-            if l.strip() and not l.startswith("#")}
+    with open(path) as f:
+        return {r[:2] for r in map(parked_row, f) if r}
 
 
 def workflow_doc(tools=os.path.dirname(os.path.abspath(__file__)), repo=None):
@@ -234,6 +253,24 @@ def handwritten():
     return out
 
 
+def rodata_use(text, code, lo, hi):
+    """How a function's assembly reaches read-only data: "" if it does not,
+    "own-strings" if every symbol it takes from [lo, hi) is defined in a
+    .rodata section of its own .s and holds only strings, "own-rodata" if
+    defined there and not all strings, else "rodata-by-name" (the data is in a
+    piece of the unit's or another's: its C names the symbols)."""
+    refs = {a for a in re.findall(r"\bD_([0-9A-F]{8})\b", code) if lo <= int(a, 16) < hi}
+    if not refs:
+        return ""
+    head = text[:text.index(".section .text")] if ".section .text" in text else ""
+    blocks = {m.group(1): m.group(2) for m in re.finditer(
+        r"^dlabel D_([0-9A-F]{8})\n(.*?)^enddlabel", head, re.M | re.S)}
+    if not refs <= set(blocks):
+        return "rodata-by-name"
+    return "own-strings" if all(".asciz" in blocks[a] or ".ascii" in blocks[a]
+                                for a in refs) else "own-rodata"
+
+
 def tried():
     """(program, function) -> set of models the loop tried it with, from
     drafts/tried.tsv."""
@@ -257,6 +294,9 @@ def main():
     ap.add_argument("-n", type=int, default=25, help="how many (default 25)")
     ap.add_argument("--all", action="store_true",
                     help="include switch functions whose unit owns no .rodata slice")
+    ap.add_argument("--parked", action="store_true",
+                    help="also list the functions with a row in drafts/parked.txt, marked "
+                         "`parked` (left out by default)")
     ap.add_argument("--tried", action="store_true",
                     help="list the functions the loop tried and failed, not the untried")
     ap.add_argument("--not-by", metavar="MODEL",
@@ -276,7 +316,7 @@ def main():
     held = parked()
     seen = tried()
     by_doc = handwritten()
-    skipped = {"splat": 0, "docs": 0}
+    skipped = {"splat": 0, "docs": 0, "jtbl": 0}
 
     rows = []
     for path in sorted(glob.glob(os.path.join(srcdir, "*.c"))):
@@ -286,7 +326,7 @@ def main():
         G = gp.get(f"{args.program}/{unit}", 0)
         for fn in re.findall(r'INCLUDE_ASM\("[^"]+", (\w+)\)', open(path).read()):
             key = (args.program, fn)
-            if key in held:
+            if key in held and not args.parked:
                 continue
             if args.tried != (key in seen):
                 continue
@@ -317,8 +357,9 @@ def main():
             jt = bool(tables)
             own = jt and all(any(s <= a < e for s, e in slices.get(unit, ()))
                              for a in tables)
-            ro = any(lo <= int(a, 16) < hi for a in re.findall(r"\bD_([0-9A-F]{8})\b", code))
+            ro = rodata_use(text, code, lo, hi)
             if jt and not own and not args.all:
+                skipped["jtbl"] += 1
                 continue
             if re.search(r"\bj(?:al)?r\s+\$t2\b|\bsyscall\b", code):
                 continue  # a BIOS call or syscall stub: hand-written, stays assembly
@@ -326,12 +367,15 @@ def main():
                 continue  # does not decode as code: a data island
             calls = len(re.findall(r"\bjal\b", code))
             rows.append((size, addr, unit, fn, G, calls,
-                         "switch" if own else "needs-jtbl" if jt
-                         else "rodata-by-name" if ro else ""))
+                         "parked" if key in held else
+                         "switch" if own else "needs-jtbl" if jt else ro))
 
     print(f"skipped {skipped['splat'] + skipped['docs']} hand-written "
           f"({skipped['splat']} marked by splat, {skipped['docs']} only in docs/workflow.md)",
           file=sys.stderr)
+    if skipped["jtbl"]:
+        print(f"left out {skipped['jtbl']} that need a rodata cut (a jump table in a slice the "
+              f"unit does not own; --all lists them, marked needs-jtbl)", file=sys.stderr)
     rows.sort()
     for size, addr, unit, fn, G, calls, ro in rows[:args.n]:
         print(f"{args.program}/{unit} {fn} 0x{addr:08X} 0x{size:X} -G{G} calls={calls}"

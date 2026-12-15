@@ -936,7 +936,7 @@ def apply(func, cand, files, notes, prog=None):
     parked = os.path.join(REPO, "drafts", "parked.txt")
     if os.path.exists(parked):
         pt = files.read(parked)
-        npt = re.sub(rf"^{prog}\s+\S+\s+{func}\b.*\n", "", pt, flags=re.M)
+        npt = re.sub(rf"^(?:{prog}\s+\S+\s+{func}\b|{func}\s+{prog}:).*\n", "", pt, flags=re.M)
         if npt != pt:
             files.write(parked, npt)
     return prog, cpath

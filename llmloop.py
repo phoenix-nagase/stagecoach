@@ -140,10 +140,11 @@ def parked_notes():
     notes = {}
     path = os.path.join(REPO, "drafts", "parked.txt")
     if os.path.exists(path):
-        for l in open(path):
-            t = l.split(None, 3)
-            if len(t) >= 3 and not l.startswith("#"):
-                notes[(t[0], t[2])] = t[3].strip() if len(t) > 3 else ""
+        with open(path) as f:
+            for l in f:
+                row = batch.parked_row(l)
+                if row:
+                    notes[row[:2]] = row[2]
     return notes
 
 
