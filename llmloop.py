@@ -670,6 +670,13 @@ def ask(key, args, system, user):
         "usage": {"include": True},
         "provider": {"data_collection": "deny"},
     }
+    # OpenRouter otherwise picks among a model's providers by its own
+    # balance of price and speed, which can be several times the cheapest's
+    # output price. --provider pins the endpoints to use, in order, with no
+    # fallback to others.
+    if args.provider:
+        body["provider"]["order"] = args.provider
+        body["provider"]["allow_fallbacks"] = False
     # Leaving `reasoning` out lets the model reason as long as it likes, so
     # `none` has to switch it off explicitly. A token budget, where the model
     # takes one, bounds reasoning more firmly than an effort level, which some
@@ -847,6 +854,10 @@ def main():
                     help="reasoning budget in tokens, instead of --effort; keep it well "
                          "under --max-tokens so there is room left for the answer")
     ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--provider", type=lambda v: [x for x in v.split(",") if x],
+                    help="OpenRouter endpoints to use, in order, with no fallback "
+                         "(comma-separated slugs as the model's endpoints list them, "
+                         "e.g. relace/fp4)")
     ap.add_argument("--region", default=REF,
                     help=f"release ({', '.join(P.release_tags())}): its image, split and "
                          "REGION_ macro")
