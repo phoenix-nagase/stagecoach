@@ -36,7 +36,7 @@ class BuildScripts(unittest.TestCase):
         for name in SCRIPTS:
             with open(os.path.join(ROOT, "patches", name)) as f:
                 text = f.read()
-            self.assertNotIn("/Users/", text, name)
+            self.assertNotIn("/" + "Users/", text, name)
             self.assertNotIn("Ace Combat", text, name)
 
     def test_get_toolchain_picks_the_script(self):
