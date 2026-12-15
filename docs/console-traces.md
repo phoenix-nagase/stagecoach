@@ -45,8 +45,19 @@ compare the logs with a script, never by eye.
   start alike; records with no pointers have the same layout on both
   sides. Without this, Ace Combat 2's first mission went apart at its
   fifth step; with it, the whole flight matched.
-- **End where the step count goes back.** A game's step counter can
-  restart with the next flight; stop there rather than overwrite steps.
+- **End where the flight ends.** Stop at the first read outside the
+  game's flight mode: the next mode's reads (a results screen, the
+  title) count on from the flight's steps, and the two sides need not
+  leave the same way (a port's quick start may return elsewhere). Stop
+  too where the step count goes back.
+- **The same rules on both sides.** Settings of the port that change the
+  game (a frame rate by the clock, a draw distance, its own controls)
+  must be the console's while a movie plays.
+- **Check what a traced field means for every slot.** A table of records
+  can hold more than one kind: Ace Combat 2's slot 0 is the player's
+  record, a different structure, and actors placed later (missiles,
+  debris) have no target record, so a field read at the same offset is
+  something else there.
 - **Trace what explains a difference:** each actor's flags, health,
   target, position, attitude and speed, and the random generator's
   state. A seed that differs points at a call made on one side only.
@@ -64,7 +75,13 @@ compare the logs with a script, never by eye.
   to look.
 - **Keep small references for tests.** A few steps of each mission's
   trace, checked into the port's tests, catch regressions without an
-  emulator.
+  emulator. Keep only the leftover words the port needs: find them by
+  playing the trace with groups of them left out and keeping out those
+  whose absence changes nothing (delta debugging), then keep only the
+  words that differ from what the port's own memory holds. Ace Combat 2's
+  first test mission needed 153 of some 6,500 words. The rest is memory
+  the menus left, which can hold bits of the disc's pictures and has no
+  place in a public repository.
 
 ## Cost
 
