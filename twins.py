@@ -984,7 +984,7 @@ def syntax_check(region=None):
 CAST_ERR = re.compile(r"^(.+?):(\d+):\d+:((?:\{\d+:\d+-\d+:\d+\})+).*error: incompatible "
                       r"(?:pointer types|integer to pointer conversion|pointer to integer "
                       r"conversion) (passing|assigning to|initializing) '([^']+)'"
-                      r"(?: to parameter of type '([^']+)')?")
+                      r"(?: \(aka '[^']+'\))?(?: to parameter of type '([^']+)')?")
 
 
 def fix_casts(paths):
@@ -1008,6 +1008,8 @@ def fix_casts(paths):
                 # last range of an assignment or initialisation.
                 rng = ranges[0] if m.group(4) == "passing" else ranges[-1]
                 ty = m.group(6) if m.group(4) == "passing" else m.group(5)
+                if not ty:
+                    continue
                 fixes.append((rng, ty))
             if not fixes:
                 break

@@ -103,5 +103,30 @@ class Globals(unittest.TestCase):
         self.assertEqual(twins.unit_includes(self.hdrs, text), [HEADERS[1]])
 
 
+class CastErr(unittest.TestCase):
+    """clang's diagnostics that fix_casts reads, with and without an aka."""
+
+    def ty(self, line):
+        m = twins.CAST_ERR.match(line)
+        return m.group(6) if m.group(4) == "passing" else m.group(5)
+
+    def test_passing_aka(self):
+        self.assertEqual(self.ty(
+            "src/a.c:26:24:{26:24-26:25}: error: incompatible pointer types passing "
+            "'u8 *' (aka 'unsigned char *') to parameter of type 'Unk800287E4 *' "
+            "[-Wincompatible-pointer-types]"), "Unk800287E4 *")
+
+    def test_passing_plain(self):
+        self.assertEqual(self.ty(
+            "src/a.c:9:8:{9:8-9:9}: error: incompatible pointer types passing "
+            "'char *' to parameter of type 'short *' [-Wincompatible-pointer-types]"),
+            "short *")
+
+    def test_assigning_aka(self):
+        self.assertEqual(self.ty(
+            "src/a.c:9:7:{9:7-9:8}: error: incompatible pointer types assigning to "
+            "'Unk *' from 'u8 *' (aka 'unsigned char *')"), "Unk *")
+
+
 if __name__ == "__main__":
     unittest.main()
