@@ -17,6 +17,13 @@ game: a regular expression with named groups says how a line reads.
         game, state for state; so must shorter steps where nothing shared
         changes within a game step. Prints the first difference.
 
+    dtcheck.py same BASE RUN --line REGEX --each
+        The same, and for each key whose lines differ, its first step that
+        does, with the words of the line that differ there (`y=-17114` and
+        `y=-17200`), the keys in the order they go apart. Against a trace
+        of the console's own game (docs/console-traces.md) this says what
+        went apart first, and what followed.
+
     dtcheck.py bounds BASE RUN --line REGEX --bound NAME=LIMIT ... [--wrap NAME=N ...]
         The numbers in the named groups within bounds of the baseline's at
         every key both logs have. NAME is a group, or several joined by
@@ -50,8 +57,8 @@ game: a regular expression with named groups says how a line reads.
 
 Each exits 1 when a check fails. As a module: Clock (the clock, exact, for
 a port's tests to work out what its own should say), frame_step(seconds,
-rate), keyed(text, regex), same(base, run), bounds(base, run, limits,
-wraps), smooth(frames, steps, names, ...) return what they print.
+rate), keyed(text, regex), same(base, run), each(base, run), bounds(base,
+run, limits, wraps), smooth(frames, steps, names, ...) return what they print.
 """
 import argparse
 import math
@@ -159,14 +166,15 @@ def frame_step(seconds, rate, steps_per_second=30, parts=64, shortest=32, near=0
 
 def keyed(text, regex):
     """{(step, key): match's groupdict with "line"} of the lines regex
-    matches (the key "" when it has no `key` group); the last line wins."""
+    matches (the key "" when it has no `key` group), the line without the
+    spaces at its end (an emulator's print adds one); the last line wins."""
     rx = re.compile(regex)
     if "step" not in rx.groupindex:
         raise SystemExit("dtcheck.py: the regular expression needs a (?P<step>...) group")
     out = {}
     for m in rx.finditer(text):
         d = m.groupdict()
-        d["line"] = m.group(0)
+        d["line"] = m.group(0).rstrip()
         out[(int(d["step"]), d.get("key") or "")] = d
     return out
 
@@ -186,6 +194,22 @@ def same(base, run):
                            base[k]["line"], run[k]["line"]))
     return failures, {"lines": len(both), "differ": len(differ),
                       "only_base": len(set(base) - set(run)), "only_run": len(set(run) - set(base))}
+
+
+def each(base, run):
+    """[(step, key, [(base word, run word), ...])]: for each key whose lines
+    differ at a step both logs have, the first such step and the words
+    (whitespace-separated, in order) that differ there; by step, then key."""
+    first = {}
+    for k in sorted(set(base) & set(run)):
+        if k[1] in first or base[k]["line"] == run[k]["line"]:
+            continue
+        a, b = base[k]["line"].split(), run[k]["line"].split()
+        words = [(x, y) for x, y in zip(a, b) if x != y]
+        if len(a) != len(b):
+            words.append((" ".join(a[len(b):]) or "(end)", " ".join(b[len(a):]) or "(end)"))
+        first[k[1]] = (k[0], k[1], words)
+    return sorted(first.values(), key=lambda t: (t[0], t[1]))
 
 
 def _num(v):
@@ -350,6 +374,7 @@ def main(argv=None):
     s.add_argument("base")
     s.add_argument("run")
     s.add_argument("--line", required=True)
+    s.add_argument("--each", action="store_true", help="each key's first difference")
     b = sub.add_parser("bounds", help="numbers within bounds of the baseline's")
     b.add_argument("base")
     b.add_argument("run")
@@ -406,6 +431,13 @@ def main(argv=None):
             failures, got = same(base, run)
             print("same: %d lines at the steps both logs have, %d differ (%d only in the baseline, %d only "
                   "in the run)" % (got["lines"], got["differ"], got["only_base"], got["only_run"]))
+            if a.each:
+                apart = each(base, run)
+                keys = len({k[1] for k in set(base) & set(run)})
+                print("each: %d of %d keys go apart" % (len(apart), keys))
+                for step, key, words in apart:
+                    print("  step %d%s: %s" % (step, " %s" % key if key else "",
+                                               ", ".join("%s / %s" % w for w in words)))
         else:
             given = _pairs(a.bound, "--bound")
             limits = {k: parse_limit(v) for k, v in given.items()}

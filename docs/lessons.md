@@ -624,6 +624,11 @@ inferred signatures catch wrong prototypes.
   system at a time beside it, each checked against the console's game,
   which a port with steps of exactly one game step must still be, state for
   state ([`delta-time.md`](delta-time.md)).
+- Compare the port with the console's game in an emulator, not with the
+  port's own console mode: what the port supplies (the SDK's math, the C
+  library) is wrong in both of its modes alike. Trace both at the game's
+  controller read, feed both the same recorded controller, and compare by
+  script ([`console-traces.md`](console-traces.md)).
 - Draw frames between the game's steps before stepping the logic finer:
   it finds what the drawing writes that the logic reads (a camera's
   smoothing, a HUD's timers, the random seed), which every later step needs

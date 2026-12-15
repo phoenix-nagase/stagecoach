@@ -104,7 +104,7 @@ docstring at the top of each file describes it in full.
 |  | `llmname.py` | names and struct fields from a model, by batch |
 |  | `llmcost.py` | prices, keys and an optional spending ledger |
 | Porting | `hostlint.py` | in a native port's 64-bit build, C that reaches into records by the console's offsets, strides or sizes |
-|  | `dtcheck.py` | a port with delta time against the console's logic, from the two runs' logs: the same at every game step, or within bounds; frame-to-frame moves against the step's share; the display's frame times as logic steps ([`docs/delta-time.md`](docs/delta-time.md)) |
+|  | `dtcheck.py` | a port with delta time against the console's logic, from the two runs' logs: the same at every game step (`--each`: where each thing first went apart), or within bounds; frame-to-frame moves against the step's share; the display's frame times as logic steps ([`docs/delta-time.md`](docs/delta-time.md)); a port against an emulator's trace of the console's game ([`docs/console-traces.md`](docs/console-traces.md)) |
 | Publishing | `audit.py` | a repository's tracked files hold no disassembly, game data, keys or private names, and its unpushed commits only no-reply identities (with a local list of private terms, `~/.config/stagecoach/private-terms.txt`); run before every push and in CI |
 | Analysis | `analysis/` | PsyQ signatures, BIOS call names, unit boundaries (some written for Ace Combat 2 only: `analysis/README.md`) |
 | Example | `examples/standin/` | a stand-in game, built from its own C into a disc image, for a dry run of [`docs/new-game.md`](docs/new-game.md) |
@@ -127,6 +127,8 @@ docstring at the top of each file describes it in full.
   can start from.
 - [`docs/delta-time.md`](docs/delta-time.md): a native port that steps the
   game's logic at the display's rate, from the decomp's tags to the tests.
+- [`docs/console-traces.md`](docs/console-traces.md): a port against the
+  console's own game in an emulator, the same controller at the same steps.
 
 ## Tests
 

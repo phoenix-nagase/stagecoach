@@ -119,6 +119,15 @@ class Logs(unittest.TestCase):
         self.assertIn("the first at step 3", failures[0])
         self.assertEqual((got["differ"], got["only_run"]), (1, 1))
 
+    def test_each(self):
+        line = r"t (?P<step>\d+) (?P<key>a\d+) .*"
+        base = dtcheck.keyed("t 1 a1 x=1 y=2\nt 1 a2 x=5 y=5\nt 2 a1 x=2 y=2\nt 2 a2 x=6 y=5\n"
+                             "t 3 a1 x=3 y=2\nt 3 a2 x=7 y=5\n", line)
+        run = dtcheck.keyed("t 1 a1 x=1 y=2\nt 1 a2 x=5 y=5\nt 2 a1 x=2 y=2\nt 2 a2 x=6 y=6\n"
+                            "t 3 a1 x=4 y=2\nt 3 a2 x=8 y=7 z=1\n", line)
+        self.assertEqual(dtcheck.each(base, base), [])
+        self.assertEqual(dtcheck.each(base, run), [(2, "a2", [("y=5", "y=6")]), (3, "a1", [("x=3", "x=4")])])
+
     def test_bounds(self):
         # the baseline flies 100 a step along x; the run is off by 30 at step 3
         base = dtcheck.keyed(log([(n, 100 * n, 0, 4090) for n in range(1, 6)]), STATE)
@@ -220,6 +229,9 @@ class Main(unittest.TestCase):
         self.assertIn("same: 3 lines", out)
         rc, out = self.run_main(["same", "base", "run", "--line", STATE], {"base": base, "run": run})
         self.assertEqual(rc, 1)
+        rc, out = self.run_main(["same", "base", "run", "--line", STATE, "--each"], {"base": base, "run": run})
+        self.assertEqual(rc, 1)
+        self.assertIn("each: 1 of 1 keys go apart\n  step 2: 200 / 205", out)
         rc, out = self.run_main(["bounds", "base", "run", "--line", STATE, "--bound", "x,y=0.1steps"],
                                 {"base": base, "run": run})
         self.assertEqual(rc, 0, out)
