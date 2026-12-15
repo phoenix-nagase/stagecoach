@@ -114,7 +114,7 @@ class GasPrep(unittest.TestCase):
         import gasprep
         src = "\t.rdata\n\t.align 2\n\t.section .rdata,\"a\"\nx:\t.word 1\n # .rdata\n\t.section .rodata\n.rdatax:\n"
         self.assertEqual(gasprep.prepare(src),
-                         "\t.rodata\n\t.align 2\n\t.section .rodata,\"a\"\nx:\t.word 1\n # .rdata\n"
+                         "\t.section .rodata\n\t.align 2\n\t.section .rodata,\"a\"\nx:\t.word 1\n # .rdata\n"
                          "\t.section .rodata\n.rdatax:\n")
 
 

@@ -21,7 +21,8 @@ Two spellings differ between the gas of the period and today's: `move` was
 compiler asks for with `.rdata` (or `.section .rdata`) is `.rodata` in the
 objects the build links (and in the split data), where today's gas would make
 a section of another name. This filter writes each `move` as the `addu` and
-`.rdata` as `.rodata`, and changes nothing else.
+`.rdata` as `.section .rodata` (`.rodata` alone is not a directive), and
+changes nothing else.
 """
 import re
 import sys
@@ -37,7 +38,7 @@ def prepare(text):
     for line in text.splitlines(keepends=True):
         r = RDATA.match(line)
         if r:
-            line = RDATA.sub(lambda m: m.group(0).replace(".rdata", ".rodata"), line, count=1)
+            line = RDATA.sub(lambda m: m.group(1) + ".section .rodata", line, count=1)
         m = MOVE.match(line.rstrip("\n"))
         if m:
             line = f"{m.group(1)}addu{m.group(2)}{m.group(3)},{m.group(4)},$0\n"
