@@ -19,6 +19,18 @@ and from the second round the previous candidate and how its compiled code
 differs from the target. The model returns one C function; it is compiled and
 compared with tools/trycc.py, whose exit status decides a match.
 
+A match must also pass the project's own syntax and type check, as the build
+runs it (the Makefile's SYNTAX_CHECK, a host `clang -fsyntax-only -Werror=...`
+on the candidate with the unit's headers): the period compiler accepts a call
+of an undeclared function or a pointer of the wrong type that the build
+rejects, and such a candidate cannot be integrated as it stands. One that
+fails it is a "matched but rejected" round: its status is `MATCH, rejected by
+the host check: <first error>`, the check's errors go back to the model as the
+next round's feedback (add the missing prototype or the cast), and a function
+whose rounds end that way has `rejected` (the errors) in its results.jsonl
+line and its last such candidate in <out>/rejected/<func>.c. The check is
+left out where the Makefile has no SYNTAX_CHECK.
+
 Matches are written to <out>/<func>.c (the model's code, ready to integrate by
 hand), every function gets a JSON line in <out>/results.jsonl, and each
 round's candidate and feedback are kept in <out>/work/<func>/. Nothing is
@@ -61,6 +73,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 import batch  # noqa: E402  (gp_units, parked list)
 import project  # noqa: E402
+import twins  # noqa: E402  (syntax_check)
 
 P = project.load()
 REF = P.reference
@@ -79,6 +92,9 @@ DIGEST = os.path.join(REPO, "tools", "llmloop_prompt.md")
 PYTHON = os.path.join(REPO, ".venv", "bin", "python")
 OBJDUMP = "mipsel-linux-gnu-objdump"
 ANSI = re.compile(r"\033\[[0-9;]*m")
+HOST_ERROR_LINES = 16
+# What the feedback to a candidate the host check rejected starts with.
+REJECTED = "It compiles to the target's instructions, but the build's own check rejects it"
 BANNED = re.compile(r"\b(__asm__|asm|INCLUDE_ASM|INCLUDE_RODATA)\b|\.word\b")
 
 
@@ -140,10 +156,11 @@ def parked_notes():
     notes = {}
     path = os.path.join(REPO, "drafts", "parked.txt")
     if os.path.exists(path):
-        for l in open(path):
-            t = l.split(None, 3)
-            if len(t) >= 3 and not l.startswith("#"):
-                notes[(t[0], t[2])] = t[3].strip() if len(t) > 3 else ""
+        with open(path) as f:
+            for l in f:
+                row = batch.parked_row(l)
+                if row:
+                    notes[row[:2]] = row[2]
     return notes
 
 
@@ -385,8 +402,10 @@ def build_prompt(fn, decls, asm, prev=None, feedback=None):
               ". It does not match; use it as a starting point if it helps:",
               "```c", draft[1], "```"]
     if prev is not None:
+        rejected = feedback.startswith(REJECTED)
         s += ["", "Your previous attempt:", "```c", prev.strip(), "```",
-              "", "How its compiled code differs from the target:", "```",
+              "", ("What the build's check says about it:" if rejected
+                   else "How its compiled code differs from the target:"), "```",
               feedback.strip(), "```",
               "", "Return a corrected version."]
     s += ["", "Answer with one ```c block: any extern declarations needed, then the "
@@ -422,6 +441,26 @@ def disasm(hexwords):
         if m:
             out[int(m.group(1), 16)] = re.sub(r"\s+", " ", m.group(2)).strip()
     return [out.get(i * 4, "?") for i in range(len(data) // 4)]
+
+
+def host_check(fn, cand):
+    """(ok, errors): the project's own syntax and type check on the candidate
+    file, as the Makefile's SYNTAX_CHECK runs it on every C file before cc1,
+    with the unit's headers (the candidate starts with the unit's #includes).
+    The period compiler takes what the build rejects (a call of a function
+    nothing declares, a pointer of the wrong type), so a candidate that matches
+    can still not integrate. No SYNTAX_CHECK in the Makefile: nothing to fail."""
+    cmd = twins.syntax_check(fn.get("region", REF))
+    if not cmd:
+        return True, ""
+    r = subprocess.run(cmd + [cand], cwd=REPO, capture_output=True, text=True, errors="replace")
+    if r.returncode == 0:
+        return True, ""
+    out = ANSI.sub("", r.stdout + r.stderr).replace(cand, "cand.c")
+    # What clang says, without its include trail.
+    keep = [l.rstrip() for l in out.splitlines()
+            if l.strip() and not l.startswith("In file included")]
+    return False, "\n".join(keep[:HOST_ERROR_LINES])
 
 
 def trycc(fn, cand, verbose=False):
@@ -493,7 +532,19 @@ def feedback_for(fn, cand):
         # The answer got asm past BANNED (token pasting, say).
         return False, "inline asm", "Inline assembly is not allowed; write the function in C."
     if rc == 0:
-        return True, out.strip().splitlines()[-1] if out.strip() else "MATCH", ""
+        status = out.strip().splitlines()[-1] if out.strip() else "MATCH"
+        ok, err = host_check(fn, cand)
+        if ok:
+            return True, status, ""
+        first = next((l for l in err.splitlines() if "error" in l), err.split("\n")[0])
+        first = re.sub(r"^cand\.c:\d+:\d+: ", "", first)
+        return False, f"MATCH, rejected by the host check: {first[:100]}", (
+            f"{REJECTED} (the host compiler's syntax check the Makefile runs on every "
+            f"file, with the unit's headers):\n{err}\n"
+            "Change only what the check names: declare the missing prototype (extern, with "
+            "the types the assembly shows) above the function, or add the cast. Keep the "
+            "function's statements, their order and the types of its variables and "
+            "arguments, so it compiles to the same instructions.")
     if "retail" not in out:
         msg = "\n".join(l.replace(cand, "cand.c") for l in err.strip().splitlines()[:30])
         return False, "compile error", "It did not compile:\n" + msg
@@ -668,7 +719,7 @@ def convert(fn, key, args, system, spend, out_dir, log):
                model=args.model, rounds=0, matched=False, prompt_tokens=0,
                completion_tokens=0, cost=0.0, history=[])
     t0 = time.time()
-    prev = feedback = None
+    prev = feedback = rejected_code = None
     best, stale = None, 0
     for rnd in range(1, args.rounds + 1):
         if spend.over():
@@ -713,8 +764,15 @@ def convert(fn, key, args, system, spend, out_dir, log):
         log(f"{args.model} {fn['func']} r{rnd}: {status}  ${rec['cost']:.4f}")
         if matched:
             rec["matched"] = True
+            rec.pop("rejected", None)
             open(os.path.join(out_dir, fn["func"] + ".c"), "w").write(code)
             break
+        if status.startswith("MATCH, rejected"):
+            # Matched under the period compiler, not integrable as it stands:
+            # its own status, with the error, and a round to fix it.
+            rec["rejected"] = fb.split(":\n", 1)[-1].split("\nChange only", 1)[0]
+            rec["rejections"] = rec.get("rejections", 0) + 1
+            rejected_code = code
         prev, feedback = code, fb
         d = distance(status)
         if best is None or d < best:
@@ -724,6 +782,11 @@ def convert(fn, key, args, system, spend, out_dir, log):
         if args.patience and stale >= args.patience:
             rec["stopped"] = "stalled"
             break
+    if rec.get("rejected") and not rec["matched"]:
+        # Kept apart from the matches: it needs a prototype or a cast by hand.
+        os.makedirs(os.path.join(out_dir, "rejected"), exist_ok=True)
+        with open(os.path.join(out_dir, "rejected", fn["func"] + ".c"), "w") as f:
+            f.write(rejected_code)
     rec["seconds"] = round(time.time() - t0, 1)
     rec["cost"] = round(rec["cost"], 6)
     return rec
@@ -845,7 +908,10 @@ def main():
     with ThreadPoolExecutor(max(1, args.jobs)) as ex:
         recs = list(ex.map(one, funcs))
     n = sum(r["matched"] for r in recs)
-    print(f"{args.model}: {n}/{len(recs)} matched, ${spend.total:.4f} spent")
+    rej = sum(1 for r in recs if r.get("rejected") and not r["matched"])
+    print(f"{args.model}: {n}/{len(recs)} matched"
+          + (f", {rej} matched but rejected by the host check ({os.path.join(args.out, 'rejected')}/)"
+             if rej else "") + f", ${spend.total:.4f} spent")
     if args.model.startswith("claude-") and spend.total:
         # One ledger row per run, if there is a ledger (tools/llmcost.py).
         progs = "+".join(sorted({f["prog"] for f in funcs}))

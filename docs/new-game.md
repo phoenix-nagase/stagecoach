@@ -180,8 +180,8 @@ compare a candidate, `integrate.py` places matches, `make progress`
 measures. A candidate is named after its stub: `drafts/func_80010100.c`
 defines `func_80010100`, which is how `integrate.py` finds the stub it
 replaces; `rename.py` gives it a real name afterwards. Parked functions go
-in `drafts/parked.txt` (`<program> <unit> <function> <what differs>`,
-the format `stubs.py` and `batch.py` read) and drafts in `drafts/`; a game
+in `drafts/parked.txt` (`<program> <unit> <function> <what differs>`, or
+`<function> <program>: <what differs>`; the formats `stubs.py` and `batch.py` read) and drafts in `drafts/`; a game
 with no parked list yet has nothing for `stubs.py` to check. Run
 `tools/tags.py --lint` and `tools/audit.py . tools` before each push.
 

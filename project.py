@@ -16,12 +16,14 @@ another file (the tests use `tests/fixtures/stagecoach.toml`).
     P.compiler, P.toolchain()   # the compiler ([build] compiler) and its directory
     P.cpp_defines               # the -D options its cpp gets, as the Makefile's
 
-Usage:  tools/project.py [programs|releases|regions|compiler|show]
+Usage:  tools/project.py [programs|releases|regions|compiler|cpp|show]
     programs   the program names, one per line
     releases   the release tags, the reference first, in build order
     regions    the same, without the reference (what tools/allregions.sh maps)
     compiler   the compiler's directory under tools/toolchain, then the cpp
                defines it implies, on one line (what tools/ccasm.sh reads)
+    cpp        the options cpp gets: `-lang-c`, `-undef` where the compiler's
+               cpp takes it (not GCC 2.95's), then the defines
     show       everything, as the tools read it
 
 The file's keys are in tools/README.md ("Starting a new game").
@@ -48,19 +50,69 @@ class ProjectError(Exception):
     pass
 
 
+def _version(compiler):
+    """(major, minor) of a compiler build's name, `gcc-<major>.<minor>.<patch>`
+    with any further `.<n>` (gcc-2.7.2.1) and a `-<suffix>` (gcc-2.8.1-psx);
+    ProjectError for another name."""
+    m = isinstance(compiler, str) and re.fullmatch(
+        r"gcc-(\d+)\.(\d+)\.\d+(?:\.\d+)*(?:-[\w.-]+)?", compiler)
+    if not m:
+        raise ProjectError(f"compiler {compiler!r}: want gcc-<major>.<minor>.<patch>[-<suffix>], "
+                           "a directory under tools/toolchain/")
+    return int(m.group(1)), int(m.group(2))
+
+
+def cpp_flags(compiler):
+    """The options before the defines that the game's Makefile gives cpp:
+    `-lang-c -undef`; GCC 2.95's preprocessor (cpplib) rejects -undef, so for
+    it, and later builds, just `-lang-c`."""
+    return ("-lang-c",) if _version(compiler) >= (2, 95) else ("-lang-c", "-undef")
+
+
 def implied_defines(compiler):
     """The -D options cpp gets for a compiler (`gcc-<major>.<minor>...`), as
     the game's Makefile passes them: `-D__GNUC__=<major>` and
     `-D__GNUC_MINOR__=<minor>`, but for the default compiler only
     `-D__GNUC__=2` (the Makefile of a GCC 2.7.2 game passes no minor, and the
     tools never have)."""
-    m = isinstance(compiler, str) and re.fullmatch(r"gcc-(\d+)\.(\d+)\.\d+(?:-[\w.-]+)?", compiler)
-    if not m:
-        raise ProjectError(f"compiler {compiler!r}: want gcc-<major>.<minor>.<patch>[-<suffix>], "
-                           "a directory under tools/toolchain/")
+    major, minor = _version(compiler)
     if compiler == DEFAULT_COMPILER:
         return ("-D__GNUC__=2",)
-    return (f"-D__GNUC__={m.group(1)}", f"-D__GNUC_MINOR__={m.group(2)}")
+    return (f"-D__GNUC__={major}", f"-D__GNUC_MINOR__={minor}")
+
+
+def make_var(name, region=None, root=None):
+    """The game's Makefile variable `name` as a list of words, its make
+    variables expanded for the release (`make REGION=<region>` is asked, with a
+    `$(info)` in a makefile read after the game's own: the Makefile's other
+    targets do not run), or None where there is no Makefile or the variable is
+    empty or not set. Where `make` fails, the variable's definition on its
+    own line, split at spaces (a recursive one then keeps its $(...))."""
+    import shlex
+    import subprocess
+    import tempfile
+    root = root or ROOT
+    path = os.path.join(root, "Makefile")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        text = f.read()
+    m = re.search(r"^%s\s*[:?]?=\s*((?:.*\\\n)*.*)$" % re.escape(name), text, re.M)
+    if not m:
+        return None
+    raw = m.group(1).replace("\\\n", " ").split()
+    with tempfile.NamedTemporaryFile("w", suffix=".mk") as f:
+        f.write(f"$(info $({name}))\n_stagecoach_vars:\n\t@:\n")
+        f.flush()
+        r = subprocess.run(["make", "-s", "--no-print-directory", "-f", path, "-f", f.name,
+                            "_stagecoach_vars"] + ([f"REGION={region}"] if region else []),
+                           cwd=root, capture_output=True, text=True)
+    if r.returncode == 0 and r.stdout.strip():
+        try:
+            return shlex.split(r.stdout.strip().splitlines()[-1])
+        except ValueError:
+            pass
+    return raw or None
 
 
 def _toml():
@@ -196,6 +248,7 @@ class Project:
         self.compiler = build.get("compiler", DEFAULT_COMPILER)
         try:
             self.cpp_defines = implied_defines(self.compiler)
+            self.cpp_flags = cpp_flags(self.compiler)
         except ProjectError as e:
             raise ProjectError(f"{path}: build.{e}") from None
         # The logic's step counts (variables read as a time) and the random
@@ -430,7 +483,7 @@ def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("what", nargs="?", default="show",
-                    choices=("programs", "releases", "regions", "compiler", "show"))
+                    choices=("programs", "releases", "regions", "compiler", "cpp", "show"))
     args = ap.parse_args(argv)
     P = load()
     if args.what == "programs":
@@ -441,6 +494,8 @@ def main(argv=None):
         print("\n".join(P.release_tags()[1:]))
     elif args.what == "compiler":
         print(" ".join((P.compiler,) + P.cpp_defines))
+    elif args.what == "cpp":
+        print(" ".join(cpp_flags(P.compiler) + P.cpp_defines))
     else:
         print(f"{P.name}  ({os.path.relpath(P.path, os.getcwd())})")
         print(f"  {P.compiler}  cpp {' '.join(P.cpp_defines)}")

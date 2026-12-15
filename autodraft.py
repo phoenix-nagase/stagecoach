@@ -52,7 +52,7 @@ BAD = ("Decompilation failure", "unable to decompile", "GLOBAL_ASM")
 def build_context():
     out = os.path.join(tempfile.gettempdir(), "autodraft_ctx.i")
     r = subprocess.run(
-        [os.path.join(TOOLCHAIN, "cpp"), "-lang-c", "-undef"] + list(P.cpp_defines) + [
+        [os.path.join(TOOLCHAIN, "cpp")] + list(P.cpp_flags) + list(P.cpp_defines) + [
          "-DM2CTX", "-I" + os.path.join(REPO, P.include_root), CTX_SRC, out],
         capture_output=True, text=True)
     if r.returncode != 0:

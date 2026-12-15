@@ -92,6 +92,81 @@ class UnitSettings(unittest.TestCase):
                 self.assertEqual(batch.unit_settings("COMPILER"), {})
 
 
+def listing(off, addr, word, text):
+    """A line of splat's assembly listing, as `/* offset address word */ text`."""
+    return "/* %X %08X %08X */  %s" % (off, addr, word, text)
+
+
+class ListedFunctions(unittest.TestCase):
+    """What batch.py lists, marks and leaves out, on a made-up game."""
+
+    FUNCS = {   # name: (head before .section .text, instructions)
+        "plain": ("", "addiu $sp, $sp, -8"),
+        "strs": ('dlabel D_80018100\n    /* 0 80018100 */ .asciz "hi"\nenddlabel D_80018100\n',
+                 "lui $a0, %hi(D_80018100)"),
+        "floats": ("dlabel D_80018104\n    " + listing(4, 0x80018104, 0, ".word 0x3F800000")
+                   + "\nenddlabel D_80018104\n", "lui $a0, %hi(D_80018104)"),
+        "named": ("", "lui $a0, %hi(D_80018200)"),
+        "table": ("", "lui $v0, %hi(jtbl_80018300)"),
+        "held": ("", "jr $ra"),
+        "held2": ("", "jr $ra"),
+    }
+
+    def run_batch(self, *argv):
+        import contextlib
+        import io
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "config", "usa"))
+            os.makedirs(os.path.join(root, "drafts"))
+            os.makedirs(os.path.join(root, "src", "dat00"))
+            open(os.path.join(root, "Makefile"), "w").close()
+            with open(os.path.join(root, "config", "usa", batch.P.program("dat00").yaml), "w") as f:
+                f.write("    subsegments:\n      - [0x0, rodata]\n")
+            with open(os.path.join(root, "drafts", "parked.txt"), "w") as f:
+                f.write("# header\ndat00 u held  a note\nheld2 dat00: the other form of a row\n")
+            stubs = ""
+            for n, (head, ins) in self.FUNCS.items():
+                d = os.path.join(root, "asm", "usa", "dat00", "nonmatchings", "u")
+                os.makedirs(d, exist_ok=True)
+                with open(os.path.join(d, n + ".s"), "w") as f:
+                    f.write((".section .rodata\n" + head if head else "")
+                            + f".section .text\nnonmatching {n}, 0x8\n\nglabel {n}\n"
+                            f"    {listing(0, 0x8001C000, 0, ins)}\n    {listing(4, 0x8001C004, 0, 'nop')}\n")
+                stubs += f'INCLUDE_ASM("asm/usa/dat00/nonmatchings/u", {n});\n'
+            with open(os.path.join(root, "src", "dat00", "u.c"), "w") as f:
+                f.write(stubs)
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(batch, "REPO", root), mock.patch.object(sys, "argv", ["batch.py", "dat00"] + list(argv)), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    batch.main()
+                except SystemExit:
+                    pass
+            return {l.split()[1]: (l.split()[-1] if "calls=" not in l.split()[-1] else "")
+                    for l in out.getvalue().splitlines()}, err.getvalue()
+
+    def test_marks_and_left_out(self):
+        rows, err = self.run_batch("-n", "50")
+        self.assertEqual(rows, {"plain": "", "strs": "own-strings", "floats": "own-rodata",
+                                "named": "rodata-by-name"})
+        self.assertIn("left out 1 that need a rodata cut", err)
+
+    def test_all_and_parked(self):
+        rows, err = self.run_batch("-n", "50", "--all", "--parked")
+        self.assertEqual(rows["table"], "needs-jtbl")
+        self.assertEqual((rows["held"], rows["held2"]), ("parked", "parked"))
+        self.assertNotIn("rodata cut", err)
+
+    def test_parked_row_forms(self):
+        self.assertEqual(batch.parked_row("dat00 3F24 func_1 words differ\n"),
+                         ("dat00", "func_1", "words differ"))
+        self.assertEqual(batch.parked_row("func_2 dat00: 30 words: registers\n"),
+                         ("dat00", "func_2", "30 words: registers"))
+        self.assertIsNone(batch.parked_row("# Drafts: <function> <program>: x\n"))
+        self.assertIsNone(batch.parked_row("\n"))
+
+
 class UnitAt(unittest.TestCase):
     """The unit that holds an address, from the split config, and its -G."""
 

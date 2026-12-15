@@ -234,6 +234,183 @@ program's read-only data, unit by unit"):
   are filled; a listing that hides `.set noreorder` sent five functions to the
   wrong suspect (`docs/matching/jump-reorg.md`).
 
+### GCC 2.8.1
+
+What a C file written for 2.8.1 needed that the 2.7.2 entries above do not
+say, from ten lanes that matched a game's code built with it. Each entry is what to write and
+what it produces; where 2.7.2 does the same, it is marked "as 2.7.2".
+
+Returns, branches and tests
+
+- A nop in a delay slot where the draft fills it (after a conditional branch
+  with `li v0,K` below it, in a `j`'s slot that the draft fills with the
+  target's first store, at the bottom of a loop that the draft fills with a
+  copy of the loop head) is an `int` function with a path that ends without
+  a return: `$v0` stays live and its setter cannot move up. Declare it
+  `s32` and leave the return off that path. The other way round, a filled
+  slot where the draft has a nop, is a function declared `int` that returns
+  nothing: declare it `void`. `break` instead of a bare `return` gives the
+  same code with one exit.
+- Range tests merge: `c == A || c == B` on neighbouring constants,
+  `y > A || y < B`, and `a.f6 == 0xC && a.f4 == 1` on adjacent halfwords
+  (one word load and compare) become one unsigned compare. They merge only
+  when each test reads a fresh expression: `(m = G->x) == 5 || m == 6` stays
+  two. To keep retail's two tests write nested ifs
+  (`if (c != A) { if (c != B) continue; }`) or separate
+  `if (range) return 0;` statements; `t >= A && t < B` needs two ifs.
+- The shape of an early return decides where its block goes.
+  `if (c) { ...; return 1; } else { return 0; }` puts `return 0` inline
+  after the test, `if (!c) return 0;` at the end; `if (f) return A; else
+  return B;` puts B first after the `bnez`, `if (!f) return B; return A;`
+  gives `beqz`. A tail repeated in every arm (`p->f38++; return 1;`) is
+  merged by cross-jumping and keeps the first arm above the else-chain; a
+  shared `goto` tail schedules differently. One trailing `return -1` after
+  nested ifs gives `bne ..., end` with `li v0,-1` in the slot; an early
+  `if (x != K) return -1;` gives a return of its own. Two identical return
+  paths share one tail only if both make their calls and stores in the same
+  order. In a frameless leaf `if (c == 0) return x; ... return x;` keeps two
+  `jr ra; move v0,x` tails with the early-out last.
+- `a = (f(0) == 5 || f(1) == 5)` becomes a set-on-condition in every form
+  but a `goto` one. `abs` is inlined (`bgez`/`negu`) only with
+  `extern int abs(int);`.
+- A switch's `sll v1,v1,2` in the slot of the range check's `beqz`, ahead of
+  the table's `lui`/`addiu`, is not what cc1 writes for a `switch`: it puts
+  the `lui`/`addiu` first. Known limit; compare the tables' words by hand.
+
+Registers
+
+- A constant kept in a saved register across calls, or loaded before an
+  early return, came from a named local (`s32 one = 1;`); with a call in a
+  loop only the first literal of life 1 is hoisted. Reusing the name for a
+  second constant (`c = 0x6B;` then `c = 0xD5;`) reproduces a register
+  reused for two.
+- Saved registers go by priority arithmetic, and one reference more or less
+  decides: `k = x; k++;` against `k = x + 1;`, or a duplicated store
+  (`if (a) x = 1; else if (b) x = 1; else x = 2;`), fixed three-register
+  permutations. `tools/ccdump.py rank` prints the order.
+- After `p = q;` the copy is the canonical register if its last reference is
+  later than the original's, and a later assignment to the original flips
+  it. A copy made before the first call always wins (the parameter is tied
+  to its incoming register): put `p = arg;` just before `arg = f();`.
+- A block-local temporary per arm takes `v0` where a function-scope one
+  takes `a0`; retail's `v1` came from one function-scope variable shared by
+  the arms. A variable reused across unrelated uses often lands in a saved
+  or argument register. Spill slots follow declaration order.
+- A single-use product stays in LO and comes out through reload's first
+  unused register (`mflo a3`); used twice it gets an ordinary register.
+- Narrow types change code: `arg1 + t[0]` with an `s16` argument gives
+  `addu v0,a1,v0`, with `s32` `addu v0,v0,a1`; an `s16` limit puts a
+  `move` before the branch; a short loaded and widened gives `lhu; sll;
+  sra`; a callee that returns `short` makes its callers sign-extend (declare
+  it `int` where retail's callers do not); a `u8` parameter makes callers add
+  an `andi` (take `s32`).
+- `do { ... } while (0)` in a statement macro triples the references through
+  loop depth and swaps saved registers: plain braces. A declaration inside a
+  `for (;;)` body block keeps the loop from being rolled (test at the top,
+  `j` at the bottom).
+- A constant passed to an `"r"` asm operand is reloaded into the lowest
+  register the function does not otherwise use, once per asm statement;
+  locals loaded just before a three-operand asm fold into it, reloaded in
+  operand order. A GTE routine reuses x, y, z as temporaries after `mfc2`.
+
+Addresses, hoisting and aliasing
+
+- A store through a cast pointer in a loop (`*(s32 *)(q + 2) = x;`, or a
+  word store into `u8[4]` fields) stops scalar-global loads from being
+  lifted above it, in the loop or out of it, and keeps the load below the
+  store; a store to a struct member (even through a cast to a small local
+  struct type) or `q[2] = x;` does not, and sched2 lifts the load. A cast to
+  the same type folds away and does nothing. Plain-pointer stores
+  (`q = p->f8; *q++ = a;`) hold a later load below them, as members or
+  `q[0]`, `q[1]` they sink below the reload. A byte global that a load must
+  stay below has to be a struct member (as 2.7.2).
+- Operand order follows the address form. Base first: `(p + i)[off]`,
+  `q->arr[j]`, `(int)G + (b << 2) + K` (integer arithmetic, not `G[i]`),
+  `T *r = &G[i];` (which also ties `r` to the base's register), and
+  `p = (T *)(i * 0x18 + base); p->f4 = ...;` (index first, one shared
+  address). Index first: `p[i + K]`, `*(int *)&G + i * 4`, repeated `G[i].f`.
+  Writing `(b << 2)` inside a loop stops it being hoisted into a saved
+  register. `&arr[i]` of an extern array expands the index shift before the
+  symbol's `lui`/`addiu`, a load `arr[i]` the symbol first; repeating
+  `arr[i]` lets cse keep the address in a saved register.
+- `e + 8` at each use gives the in-place `addiu s1,s1,8`; `e += 8; use(e);`
+  makes a copy. `p = f; p++;` is the in-place register, `p = f + 1;` keeps
+  an extra copy. `new = G->f; new += n * 4; ...; return G->f;` loads `f`
+  again as retail does, `new = G->f + n * 4;` reuses the first load.
+- A global that is a field of an existing struct loads as `lui v0` then
+  `lw v1,(v0)`: look for a struct before taking a `lui` for a plain extern.
+  Reading `G.f` for some accesses and `p = &G; p->f` for others reproduces
+  retail's mix of `%lo(sym)(reg)` and pointer-offset accesses; direct
+  accesses alone make one `lui`/`addiu` per section and no pointer local.
+  `(&G)[-1]` gives a `lui` address, `u8 *u = &G; u[-1]` gives `lbu -1(s5)`.
+  Walking pointers whose globals are reloaded each pass: index the globals in
+  every statement.
+- A struct copy from a scalar extern struct is `lui t1; addiu t1,t1,lo`; from
+  element 0 of an extern array `lui v0; addiu t1,v0,lo` (declare the array
+  where retail copies that way). A 24-byte word-aligned struct is copied as
+  four words then two; an `SVECTOR` copy alone uses `lwl`/`lwr`.
+- Chained assignment stores in reverse: `a = b = K;` stores `b` first, and
+  `a[3] = a[4] = x;` stores `a[4]` first so cse forgets it and a later
+  `a[4] |= k;` reloads; write two stores. Through a global pointer
+  `G->a = G->b = K;` does not reload the pointer between byte stores, two
+  statements do, and sched1 may lift the pair above earlier word stores.
+  Moving a statement after a neighbouring field's store makes retail reload
+  the field.
+
+Arithmetic
+
+- `*ot = ((u32)prim << 8) >> 8;` keeps `sll 8; srl 8`, `& 0xFFFFFF` loads a
+  mask. `u * 4 + u * 2` is `sll 2; sll 1; addu`, `u * 6` is `sll 1; addu;
+  sll 1`. `(x % 64) * 4` into a `u8` keeps `sll 16; sra 14`, `<< 2` drops it.
+  A variable that is only ever 1 or 2 loses its `& 3`.
+  `(((c & 0x100) << 16) >> 20)` must stay `int`; a `(short)` cast in the
+  middle folds it to zero. The constant of `a * K1 + K2 + b * K3` attaches to
+  whichever term is first in the source. A table index written with its mask
+  (`tbl[x & 0x3FFF]`) keeps `sll 10; sll 1` apart, without it combine makes
+  `sll 11`. `~0xFF00FF` on `u16` operands gives `sra`, `0xFF00FF00` `srl`.
+- `size += 3; size >>= 2;` in place is not raised by sched1, `(size + 3) >> 2`
+  floats its `lui`/`ori` to the top. Three `&=` on one field are not folded
+  (one load, three `and`, one store) and which constant is hoisted depends on
+  an unrelated statement between them. `x << 3` in a loop after a hoisted
+  `li reg,3` is shifted by the register (`sllv`). Division by 29 is the magic
+  `0x8D3DCB09` with `sra 4`; `/1800` and `/30` are chained
+  (`m = t / 1800; s = t / 30 - m * 60;`).
+- Loops: `for (i = 5; i >= 0; i--, p++)` gives `li 5 ... bgez`, `i < 6` with
+  indexing `slti` and a recomputed address. One stepped pointer in a
+  three-iteration loop is `q[i * 2]`, `q[i * 2 + 1]` off `q = pt;`; `q += 2;`
+  or `*q++` gave two pointers. `tbl = G->arr;` before a loop with `&tbl[i]`
+  gives one stepped pointer, stepping in the `for` header two givs. With
+  `xx * s` and `xx += 0x400` in a loop the reduced giv recomputes `s << 10`
+  every pass; an explicit `acc += s << 10;` is hoisted. Strength reduction
+  shows as register copies (`move s2,v0; addiu s2,s2,2`). The statements
+  before a loop set the order its hoisted constants and pointers are saved in.
+
+Calls and delay slots
+
+- A store inside an argument expression, `f(a, (*p = s, K))` or
+  `f(1, 0, 0, D[9] = 0)`, puts it in the call's delay slot with a shared
+  global load. Where a comma expression does not, read the argument into a
+  local, then the store, then the call. A value computed before a test shows
+  as that instruction in the test's delay slot; `r = 0; x = ...; if (x == 0)
+  ... else if (x == 1)` puts `move a0,zero` in the branch's slot.
+  `p[1] = p[1] + 1;` and `p[1] += 1;` differ in the filler. `jal f; addu
+  s0,v0,zero` means `s0` takes the previous call's result.
+- A callee's unused extra argument can fix a register (a value in `a1`
+  passed as a second argument the callee ignores). A callee retail calls with
+  `a0` unset needs an unprototyped declaration; a `void *` parameter forces
+  `move a0,zero`.
+- `dir = 0;` before `if (flags & A)` moves the `$gp` load after `addiu sp`;
+  `if (A) dir = 0; else if (B) dir = 1; else return 0;` keeps it first with
+  `move a1,zero` in the slot.
+- A local struct copy that is never read (`VECTOR v = o->f8;`) is real code
+  in a frameless leaf.
+
+When reasoning stops: try the orders. `sched1` reorders independent stores
+through one pointer, and a brute-force scan of the written order of the
+statements of a block (120 orders of five) matched functions where reading
+the assembly did not; `tools/permute.py --reorder` does it. Two lanes found
+that independently.
+
 ## Working
 
 - Park a function after a fixed number of attempts and note what differs. The

@@ -92,6 +92,30 @@ script with the version changed), which `tools/get_toolchain.sh` copies into
 place. 2.8.0 was built to test Ace Combat 3's SDK and compiles its
 INTR.OBJ exactly as 2.8.1 does: not the libraries' compiler.
 
+Three more build scripts in `tools/patches/` cover the other builds a game's
+libraries may need, natively on macOS (x86_64 and aarch64), and are written
+for any game: `gcc-2.7.x-macos.sh` for plain FSF GCC 2.7.0, 2.7.1, 2.7.2.1,
+2.7.2.2 and 2.7.2.3 (`tools/get_toolchain.sh 2.7.2.1`), `gcc-2.9x-psx-macos.sh`
+for the PlayStation builds of egcs 1.1.2 (GCC 2.91.66) and GCC 2.95.2
+(`get_toolchain.sh 2.91.66-psx`, `2.95.2-psx`), and `binutils-old-macos.sh` for
+the assembler of binutils 2.7, 2.8.1 and 2.9.1, built as `mipsel-elf` to
+compare a period gas with today's (`get_toolchain.sh binutils-2.9.1` installs
+`bin/as` and `bin/objdump` in `tools/toolchain/binutils-2.9.1/`). The two GCC
+scripts run in old-gcc's checkout (`tools/src-old-gcc`, where `get_toolchain.sh`
+copies them), use its `patches/` and `tests/` and end by running its tests on
+the new `cc1`; the output is `build-gcc-<version>/` there, which
+`get_toolchain.sh` installs as `tools/toolchain/gcc-<version>`. Each takes a
+source tarball as its last argument, and `CONFIG_DIR` may name a directory with
+a recent `config.guess` and `config.sub`; given both, nothing is downloaded
+(without them the source comes from where old-gcc's Dockerfile fetches it and
+the two config files from pinned gcc-mirror commits). `get_toolchain.sh
+--dry-run <version>` says which script it would run and builds nothing.
+Apple's arm64 ABI passes the variadic arguments of a call on the stack, which
+the 2.9x script works around in `expr.h`/`expr.c` (a function called through a
+`(rtx, ...)` pointer would read garbage). GCC 2.95's cpp takes no `-undef`:
+the tools leave it out for a build of 2.95 or later (`project.cpp_flags`), so
+its `cpp` needs no wrapper.
+
 ## Assembler
 
 The original assembler is emulated by `maspsx`, configured for version 2.34 to
@@ -160,15 +184,20 @@ A game's Makefile names such units, as it names a unit's `-G`:
 through `tools/gasprep.py` (each `move` written as the period's `addu`;
 today's gas encodes it as `or`) to gas at `-O2`, without maspsx: gas places
 the load-delay nops, expands the macros (`div` with its checks) and fills
-the slots. Such a unit is assembled without `-no-pad-sections`: each of
+the slots. Such a unit is assembled with the Makefile's own `GAS_CFLAGS` (`tools/trycc.py` reads them; without that variable, gas at `-O2` and no `-no-pad-sections`), without `-no-pad-sections`: each of
 those objects' code is padded with nops to a multiple of 16 bytes from its
 start (LIBCD EVENT.OBJ's 0x144 bytes take 0x150), which is gas rounding
 the section, and a unit whose last function is C needs the same padding. `tools/batch.py` reads those lines (`unit_compiler`,
 `unit_assembler`), and `tools/trycc.py` compiles a candidate for an address
-with its unit's compiler and assembler (`--gcc` and `--as` override). The
-tools built on trycc's flags (`asmdiff.py`, `permute.py`, `autodraft.py`,
-`checkdrafts.py`, `ccasm.sh`, `ccdump.py`) still use the project's compiler
-and maspsx: for such a unit, compare with trycc or the build.
+with its unit's compiler and assembler (`--gcc` and `--as` override). So does
+`tools/permute.py` (its `compile.sh` runs the unit's cpp, compiler, assembler
+and `CC1FLAGS +=` options, `unit_cc1_flags`) and `tools/asmdiff.py` (which
+used the project's compiler and maspsx, and so marked the calls and jumps of a
+gas-assembled unit "reloc: wrong address": gas fills delay slots, and its
+words sit at other offsets than maspsx's). The other tools built on
+trycc's flags (`autodraft.py`, `checkdrafts.py`, `ccasm.sh`, `ccdump.py`)
+still use the project's compiler and maspsx: for such a unit, compare with
+trycc or the build.
 
 **Later assemblers.** ASPSX 2.80 and later form the address of small data
 with `addiu r,$gp,%gp_rel(sym)` where 2.34 and the versions up to 2.79 gave

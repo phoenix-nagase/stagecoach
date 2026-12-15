@@ -68,6 +68,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import project  # noqa: E402
+import batch  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 P = project.load()
@@ -505,9 +506,9 @@ def parked_rows(text):
     """[(program, function, [tags], line)] of each row of drafts/parked.txt."""
     out = []
     for l in text.split("\n"):
-        t = l.split(None, 3)
-        if len(t) >= 3 and not l.startswith("#"):
-            out.append((t[0], t[2], ROWTAG_RE.findall(l), l))
+        row = batch.parked_row(l)
+        if row:
+            out.append((row[0], row[1], ROWTAG_RE.findall(l), l))
     return out
 
 

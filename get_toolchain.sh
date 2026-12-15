@@ -13,7 +13,15 @@
 #   tools/get_toolchain.sh              # build the project file's compiler
 #                                       # ([build] compiler; 2.7.2-psx if none)
 #   tools/get_toolchain.sh 2.8.1-psx    # build another version
+#   tools/get_toolchain.sh 2.7.2.1      # GCC 2.7.2.1 (also 2.7.0, 2.7.1, 2.7.2.2, 2.7.2.3)
+#   tools/get_toolchain.sh 2.95.2-psx   # and 2.91.66-psx
+#   tools/get_toolchain.sh binutils-2.9.1   # a period gas (macOS; also 2.7, 2.8.1) in
+#                                       # tools/toolchain/binutils-2.9.1/bin
+#   tools/get_toolchain.sh --dry-run <version>   # say what would be built, build nothing
 set -euo pipefail
+
+DRY_RUN=""
+if [ "${1:-}" = "--dry-run" ]; then DRY_RUN=1; shift; fi
 
 # Pinned so a rebuild years from now produces the same compiler.
 OLD_GCC_URL="https://github.com/decompals/old-gcc.git"
@@ -38,10 +46,46 @@ VERSION="${VERSION:-2.7.2-psx}"
 SRC="$ROOT/src-old-gcc"
 DEST="$ROOT/toolchain/gcc-$VERSION"
 
-case "$(uname -s)" in
-    Darwin) BUILD_SCRIPT="gcc-$VERSION-macos.sh" ;;
+# The native macOS build scripts: old-gcc's own (gcc-<version>-macos.sh) for a
+# few versions, ours in tools/patches for the rest. GET_TOOLCHAIN_OS stands in
+# for `uname -s` (a test).
+BUILD_ARGS=""
+case "${GET_TOOLCHAIN_OS:-$(uname -s)}" in
+    Darwin)
+        case "$VERSION" in
+            2.7.0|2.7.1|2.7.2.1|2.7.2.2|2.7.2.3) BUILD_SCRIPT="gcc-2.7.x-macos.sh"; BUILD_ARGS="$VERSION" ;;
+            2.91.66-psx|2.95.2-psx) BUILD_SCRIPT="gcc-2.9x-psx-macos.sh"; BUILD_ARGS="${VERSION%-psx}" ;;
+            *) BUILD_SCRIPT="gcc-$VERSION-macos.sh" ;;
+        esac ;;
     *)      BUILD_SCRIPT="" ;;
 esac
+
+# A period gas: binutils-<version> (macOS only; elsewhere take the
+# distribution's mipsel binutils or build it as in docs/toolchain.md).
+case "$VERSION" in
+    binutils-*)
+        BV="${VERSION#binutils-}"
+        if [ -n "$DRY_RUN" ]; then
+            echo "would run: bash patches/binutils-old-macos.sh $BV (OUTDIR toolchain/$VERSION)"; exit 0
+        fi
+        if [ "${GET_TOOLCHAIN_OS:-$(uname -s)}" != Darwin ]; then
+            echo "$VERSION: the build script is for macOS; see docs/toolchain.md" >&2; exit 1
+        fi
+        if [ ! -x "$ROOT/toolchain/$VERSION/bin/as" ]; then
+            OUTDIR="$ROOT/toolchain/$VERSION" bash "$ROOT/patches/binutils-old-macos.sh" "$BV"
+        fi
+        echo "as: $ROOT/toolchain/$VERSION/bin/as"
+        exit 0 ;;
+esac
+
+if [ -n "$DRY_RUN" ]; then
+    if [ -n "$BUILD_SCRIPT" ]; then
+        echo "would run: (in old-gcc) bash $BUILD_SCRIPT $BUILD_ARGS -> toolchain/gcc-$VERSION"
+    else
+        echo "would run: (in old-gcc) make VERSION=$VERSION -> toolchain/gcc-$VERSION"
+    fi
+    exit 0
+fi
 
 if [ -x "$DEST/cc1" ]; then
     echo "gcc-$VERSION already built at $DEST"
@@ -58,7 +102,8 @@ else
     fi
     if [ -n "$BUILD_SCRIPT" ] && [ -f "$SRC/$BUILD_SCRIPT" ]; then
         echo "building gcc-$VERSION natively"
-        ( cd "$SRC" && bash "$BUILD_SCRIPT" )
+        # shellcheck disable=SC2086  # BUILD_ARGS is empty or one word
+        ( cd "$SRC" && bash "$BUILD_SCRIPT" $BUILD_ARGS )
         mkdir -p "$DEST"
         cp "$SRC/build-gcc-$VERSION"/* "$DEST/"
     else

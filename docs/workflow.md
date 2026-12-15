@@ -618,7 +618,10 @@ commons.c)" where a `commons.c` is beside the unit). The tools that add a global
 name's users in the program's C files (`tools/decls.py`, `home`):
 
 - one file uses it: declared in that file;
-- more than one: in the header named for the part of the name before its
+- more than one: `integrate.py` still declares it in the function's own
+  file and edits no other unit (its notes name the others and any
+  declaration that differs); `--share-globals`, and the other tools, put
+  it in the header named for the part of the name before its
   first `_` (`hud_x`: `hud.h`), or the one the project file's
   `[programs.<name>.decl_headers]` gives the name or its longest prefix
   (`wpn = "obj.h"`, `cam_view = "menu.h"`); else the header the users' file
@@ -1876,6 +1879,16 @@ For a large function, aim it: wrap the part that differs in
 `PERM_RANDOMIZE( ... )` in a copy of the draft and pass that with `--draft`,
 so the permuter rewrites only there; for a run of hours add `--best-only`,
 or every tie is saved as a copy of the whole source.
+
+When the difference is the order of independent statements (loads before or
+after a store, two assignments), search that instead: `--reorder LINE`
+compiles every order of the statements of the innermost block that holds
+line LINE of the draft (declarations and statements that jump or are
+jumped to stay put) and reports the best; `--reorder all` does every block
+of the function with up to `--reorder-max` statements in a run (default 6,
+720 compiles), and works on a full candidate given with `--draft`. A block of
+more statements than that, with a LINE, is cut to that many round the marked
+statement. It replaces the scratch scripts that tried the orders by hand.
 
 Always give it `--time` and run it in the foreground: its worker processes
 survive a parent that stalls, and leftover ones have exhausted this machine's

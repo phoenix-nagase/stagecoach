@@ -6,4 +6,5 @@
 #   tools/showfn.sh 3610 func_801CB834
 #   tools/showfn.sh <program>/<unit> <function>
 #   tools/showfn.sh --size -p <program> <function>
+#   tools/trycc.py cand.c $(tools/showfn.sh --args <function>)
 exec python3 "$(dirname "$0")/showfn.py" "$@"

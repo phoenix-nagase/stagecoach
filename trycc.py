@@ -26,7 +26,8 @@ Makefile's lines): with that unit's compiler (`...: COMPILER := gcc-<version>`
 on its object, else the project file's `[build] compiler`, default
 gcc-2.7.2-psx; --gcc picks another build under tools/toolchain/) and the cpp
 defines it implies (`-D__GNUC_MINOR__=8` for 2.8.1), the project's cc1_flags
-and maspsx_flags, the unit's `-G` unless -G is given, and the unit's
+and maspsx_flags, the options the Makefile adds for the unit (`...: CC1FLAGS
++= -fno-common` on its object), the unit's `-G` unless -G is given, and the unit's
 assembler: maspsx and gas -O0, or, where the Makefile says `...: ASSEMBLER :=
 gas`, gas itself at -O2 after tools/gasprep.py (--as picks one). A game
 whose libraries were built by another compiler than its own code names them
@@ -71,13 +72,15 @@ def maspsx_cmd(g, expand_div=False, aspsx_version=None):
             + (["--expand-div"] if expand_div else []))
 
 
-def cc1_cmd(cc1, g, opt=None):
+def cc1_cmd(cc1, g, opt=None, extra=()):
     """cc1 as the Makefile runs it on a unit (the project's [build]
-    cc1_flags) with threshold g; opt (`2`) replaces the -O level."""
+    cc1_flags) with threshold g; opt (`2`) replaces the -O level; extra are
+    the unit's own options (batch.unit_cc1_flags), after -G as the Makefile's
+    `CC1FLAGS += ...` puts them."""
     flags = list(P.cc1_flags)
     if opt is not None:
         flags = [f for f in flags if not f.startswith("-O")] + ["-O" + opt]
-    return [cc1, "-quiet"] + flags + ["-G" + str(g)]
+    return [cc1, "-quiet"] + flags + ["-G" + str(g)] + list(extra)
 
 
 P = project.load()
@@ -211,12 +214,44 @@ def default_compiler(program, addr, region=REF):
     return batch.unit_compiler(program, unit) if unit else P.compiler
 
 
+def default_cc1_flags(program, addr, region=REF):
+    """The cc1 options the Makefile adds for the unit that holds addr
+    (tools/batch.py unit_cc1_flags), else none."""
+    import batch
+    unit = unit_of(program, addr, region)
+    return batch.unit_cc1_flags(program, unit) if unit else []
+
+
 def default_assembler(program, addr, region=REF):
     """"gas" or "maspsx": what assembles the unit that holds addr
     (tools/batch.py unit_assembler)."""
     import batch
     unit = unit_of(program, addr, region)
     return batch.unit_assembler(program, unit) if unit else "maspsx"
+
+
+_GAS_FLAGS = {}
+
+
+def _gas_flags():
+    """The Makefile's own options for gas on a unit it assembles with gas
+    itself (its GAS_CFLAGS), or None where it has none."""
+    if REPO not in _GAS_FLAGS:
+        _GAS_FLAGS[REPO] = project.make_var("GAS_CFLAGS", REF, REPO)
+    return _GAS_FLAGS[REPO]
+
+
+def gas_cmd():
+    """gas as the Makefile runs it on a unit with `ASSEMBLER := gas`: its
+    GAS_CFLAGS (run from the repository, which its -I options are relative to).
+    Without that variable, as for a unit through maspsx but at -O2; such a
+    unit's objects are not rounded up to a multiple of 16 bytes only if the
+    Makefile's options say -no-pad-sections, so none is passed by default
+    either way unless they do."""
+    flags = _gas_flags()
+    if flags:
+        return [CROSS + "as"] + flags
+    return [("-O2" if a == "-O0" else a) for a in AS_CMD if a != "-no-pad-sections"]
 
 
 def assemble(asm, obj, g, assembler="maspsx", expand_div=False, aspsx_version=None):
@@ -227,9 +262,9 @@ def assemble(asm, obj, g, assembler="maspsx", expand_div=False, aspsx_version=No
     if assembler == "gas":
         import gasprep
         mid = obj + ".gas.s"
-        with open(mid, "w") as out:
-            out.write(gasprep.prepare(open(asm).read()))
-        run([("-O2" if a == "-O0" else a) for a in AS_CMD] + ["-o", obj, mid])
+        with open(asm) as f, open(mid, "w") as out:
+            out.write(gasprep.prepare(f.read()))
+        run(gas_cmd() + ["-o", obj, mid], cwd=REPO if _gas_flags() else None)
         return
     mid = obj + ".masm"
     with open(mid, "w") as out:
@@ -620,9 +655,11 @@ def main():
         j = lambda n: os.path.join(tmp, n)
         # The release's macro, as the Makefile's REGION_DEF: a candidate for
         # France reads USA_FRG(...) and MENU_CAPTION as France's build does.
-        run([os.path.join(toolchain, "cpp"), "-lang-c", "-undef"] + list(defines) + [
+        run([os.path.join(toolchain, "cpp")] + list(project.cpp_flags(compiler)) + list(defines) + [
              region_def(args.region), "-I" + os.path.join(REPO, "include"), args.source, j("t.i")])
-        run(cc1_cmd(os.path.join(toolchain, "cc1"), args.G, args.O) + [j("t.i"), "-o", j("t.s")])
+        run(cc1_cmd(os.path.join(toolchain, "cc1"), args.G, args.O,
+                    default_cc1_flags(args.program, addr, args.region))
+            + [j("t.i"), "-o", j("t.s")])
         assemble(j("t.s"), j("t.o"), args.G, args.assembler, args.expand_div,
                  args.aspsx_version)
         run([CROSS + "objcopy", "-O", "binary", "--only-section=.text",

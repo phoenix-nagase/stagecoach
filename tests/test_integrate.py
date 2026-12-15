@@ -388,9 +388,58 @@ class Globals(unittest.TestCase):
     def read(self, rel):
         return open(os.path.join(self.dir.name, rel)).read()
 
-    def test_apply(self):
+    def test_other_units_are_not_edited_by_default(self):
         notes = []
         integrate.apply("func_80020000", self.cand, integrate.Files(), notes, "dat00")
+        # b.c, the header of globals and variables.h are as they were
+        self.assertEqual(self.read("src/dat00/b.c"), self.FILES["src/dat00/b.c"])
+        self.assertEqual(self.read("include/dat00/hud.h"),
+                         "#ifndef HUD_H\n#define HUD_H\nextern int hud_x;\n#endif\n")
+        a = self.read("src/dat00/a.c")
+        # the function's own unit declares what it alone adds, the shared one too
+        self.assertIn(integrate.twins.decls.HEADING + "\nextern int hud_shared;\nextern int lonely;\n", a)
+        self.assertTrue(any("hud_shared is used by b.c too: declared in this unit only" in n
+                            and "--share-globals" in n for n in notes), notes)
+
+    def test_other_units_declaration_with_another_type_is_named(self):
+        b = self.FILES["src/dat00/b.c"].replace("extern int hud_shared;", "extern short hud_shared;")
+        open(os.path.join(self.dir.name, "src/dat00/b.c"), "w").write(b)
+        notes = []
+        integrate.apply("func_80020000", self.cand, integrate.Files(), notes, "dat00")
+        self.assertEqual(self.read("src/dat00/b.c"), b)
+        self.assertTrue(any("src/dat00/b.c declares it `short hud_shared`" in n
+                            and "(candidate: `int hud_shared`)" in n for n in notes), notes)
+
+    def test_retyped_global_names_the_lines_that_depend_on_it(self):
+        open(self.cand, "w").write("extern unsigned char hud_x;\n\nint func_80020000(void)\n{\n"
+                                   "    int a = hud_x;   /* hud_x as a byte */\n"
+                                   "    return a + hud_x;\n}\n")
+        notes = []
+        integrate.apply("func_80020000", self.cand, integrate.Files(), notes, "dat00")
+        kept = [n for n in notes if "kept include/dat00/hud.h's" in n]
+        self.assertEqual(len(kept), 1, notes)
+        self.assertIn("written for the candidate's type: line 5: int a = hud_x;", kept[0])
+        self.assertIn("line 6: return a + hud_x;", kept[0])
+
+    def test_prototype_with_a_function_pointer_parameter_is_a_function(self):
+        twins = integrate.twins
+        self.assertEqual(twins.decl_name("void DecDCToutCallback(void (*func)());"), "DecDCToutCallback")
+        self.assertTrue(twins.is_function("void DecDCToutCallback(void (*func)());", "DecDCToutCallback"))
+        self.assertFalse(twins.is_function("void DecDCToutCallback(void (*func)());", "func"))
+        # a function-pointer variable is still the name in its first parentheses
+        self.assertEqual(twins.decl_name("extern void (*hook)(int);"), "hook")
+        self.assertFalse(twins.is_function("extern void (*hook)(int);", "hook"))
+        open(self.cand, "w").write("extern void DecDCToutCallback(void (*func)());\n\n"
+                                   "void func_80020000(void) { DecDCToutCallback(0); }\n")
+        integrate.apply("func_80020000", self.cand, integrate.Files(), [], "dat00")
+        self.assertIn("extern void DecDCToutCallback(void (*func)());", self.read("include/dat00/functions.h"))
+        self.assertNotIn("func)", self.read("src/dat00/a.c"))
+        self.assertNotIn("extern void (*func)", self.read("src/dat00/a.c"))
+
+    def test_apply(self):
+        notes = []
+        integrate.apply("func_80020000", self.cand, integrate.Files(), notes, "dat00",
+                        share_globals=True)
         a, b = self.read("src/dat00/a.c"), self.read("src/dat00/b.c")
         self.assertIn('#include "dat00/structs.h"\n#include "dat00/hud.h"\n#include "dat00/sys.h"\n', a)
         self.assertIn(integrate.twins.decls.HEADING + "\nextern int lonely;\n", a)
@@ -450,9 +499,12 @@ class Globals(unittest.TestCase):
         open(os.path.join(self.dir.name, "src/dat00/b.c"), "w").write(b)
         files = integrate.Files()
         with self.assertRaisesRegex(ValueError, "decl_headers"):
-            integrate.apply("func_80020000", self.cand, files, [], "dat00")
+            integrate.apply("func_80020000", self.cand, files, [], "dat00", share_globals=True)
         files.undo()
         self.assertEqual(self.read("src/dat00/b.c"), b)
+        # without sharing no header is needed: the unit declares it
+        integrate.apply("func_80020000", self.cand, integrate.Files(), [], "dat00")
+        self.assertIn("extern int D_80030000;", self.read("src/dat00/a.c"))
 
 
 if __name__ == "__main__":

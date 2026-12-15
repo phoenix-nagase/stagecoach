@@ -53,7 +53,7 @@ docstring at the top of each file describes it in full.
 
 | Area | Tool | What it does |
 |---|---|---|
-| Build | `get_toolchain.sh` | builds the project file's compiler (`[build] compiler`, GCC 2.7.2 by default) from source and checks out maspsx and decomp-permuter at pinned commits |
+| Build | `get_toolchain.sh` | builds the project file's compiler (`[build] compiler`, GCC 2.7.2 by default; other 2.7.x, 2.91.66, 2.95.2 and a period gas on macOS: `docs/toolchain.md`) from source and checks out maspsx and decomp-permuter at pinned commits |
 |  | `psxdisc.py` | reads a disc image: the volume id, date, files and boot header a new `stagecoach.toml` takes (`--mkiso` writes one) |
 |  | `extract.py` | the files the build needs from a disc image, into `disc/<release>/` |
 |  | `psxexe.py` | parses and rebuilds the PS-X EXE header |
@@ -64,13 +64,13 @@ docstring at the top of each file describes it in full.
 |  | `ungpopt.py` | puts back the function bodies cc1 defers to the end of its output under a non-zero `-G` |
 |  | `bininc.py` | a binary object's bytes as a generated initialiser list |
 |  | `ldalign.py` | the alignment of each C object's `.bss`, and of the cleared data's start and end, in a generated linker script |
-|  | `gasprep.py` | cc1's output prepared for gas itself (`move` as `addu`), for a unit the Makefile assembles without maspsx (`ASSEMBLER := gas`) |
+|  | `gasprep.py` | cc1's output prepared for gas itself (`move` as `addu`, `.rdata` as `.rodata`), for a unit the Makefile assembles without maspsx (`ASSEMBLER := gas`) |
 | Comparing | `trycc.py` | compiles one function as the Makefile compiles its unit (the unit's compiler, `-G` and assembler, else the project file's) and diffs it against retail, relocations resolved; the program is the one whose image holds the address |
 |  | `asmdiff.py` | retail and a candidate side by side, aligned (trycc's compiler and flags) |
 |  | `showfn.py`, `showfn.sh` | a function's assembly, one instruction per line, from the split or the built ELF |
 |  | `ccasm.sh` | what a candidate compiles to, with the project file's compiler |
 | Compiler internals | `ccdump.py` | cc1's RTL dumps (the project file's compiler), read for a register or scheduling difference |
-|  | `permute.py` | decomp-permuter on a close draft, with the unit's flags and the project file's compiler; `--time` is a hard limit on it and its workers |
+|  | `permute.py` | decomp-permuter on a close draft, built as `make` builds the unit (its compiler, cc1 options, assembler; GTE macros too), or `--reorder` to try every order of the statements of a block; `--time` is a hard limit on it and its workers |
 |  | `volsearch.py` | which globals a function treats as volatile |
 | Drafting | `autodraft.py` | m2c drafts (context: `ctx.c`, the boot program's headers) that already match, compiled as trycc does |
 |  | `idioms.py` | functions whose assembly is an unambiguous C idiom |
@@ -79,9 +79,9 @@ docstring at the top of each file describes it in full.
 |  | `twins.py` | the same function in another program, and the address map it implies |
 |  | `funcsig.py` | signatures from the calling convention; `--header` writes the boot program's `functions.h` |
 |  | `ghidra.py` | Ghidra's decompilation, a second opinion to m2c (`ghidra/`) |
-| Integrating | `integrate.py` | places matched candidates (and the `#include` of each header it adds to), building after each group |
+| Integrating | `integrate.py` | places matched candidates (and the `#include` of each header it adds to), building after each group; edits no unit but the function's own unless `--share-globals` |
 |  | `rehome.py` | moves each function into the C file of the unit that holds it |
-|  | `batch.py` | the next functions to convert, as a batch; each unit's `-G`, compiler and assembler and the unit at an address, for the other tools |
+|  | `batch.py` | the next functions to convert, as a batch (parked ones left out unless `--parked`; marks: `switch`, `own-strings`, `rodata-by-name`, ...); each unit's `-G`, compiler and assembler and the unit at an address, for the other tools |
 | Names and types | `rename.py` | renames a symbol in one program and its twins |
 |  | `renameunit.py` | renames a unit everywhere the tree names it |
 |  | `structs.py` | raw offsets to struct fields, field renames by type |
@@ -100,7 +100,7 @@ docstring at the top of each file describes it in full.
 |  | `tags.py` | the compiler-steering forms' tags, and their lint; `--perframe` the amounts per step a port with delta time converts, and the lines that look like one untagged |
 |  | `stubs.py` | the assembly stubs against the parked list |
 |  | `checkdrafts.py` | parked drafts that no longer compile (with the project file's compiler) |
-| Language models | `llmloop.py` | a model converts functions, with compiler feedback each round |
+| Language models | `llmloop.py` | a model converts functions, with compiler feedback each round; a match must also pass the build's own syntax check (else its error is the next round's feedback) |
 |  | `llmname.py` | names and struct fields from a model, by batch |
 |  | `llmcost.py` | prices, keys and an optional spending ledger |
 | Porting | `hostlint.py` | in a native port's 64-bit build, C that reaches into records by the console's offsets, strides or sizes |
@@ -142,7 +142,7 @@ there is no `drafts/parked.txt`.
 
 ## Licence
 
-MIT ([`LICENSE`](LICENSE)), except `patches/gcc-2.6.3-psx-macos.sh`, which is
+MIT ([`LICENSE`](LICENSE)), except the `patches/gcc-*-macos.sh` scripts, which are
 adapted from [old-gcc](https://github.com/decompals/old-gcc)'s build script
 and follows its terms. maspsx, decomp-permuter, the compiler and m2c are
 fetched separately and keep their own licences.
