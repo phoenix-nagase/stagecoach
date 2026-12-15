@@ -16,29 +16,21 @@ checks). A unit is assembled this way when the game's Makefile sets
 `ASSEMBLER := gas` for it (tools/batch.py unit_assembler reads the line;
 tools/trycc.py --as gas).
 
-Two spellings differ between the gas of the period and today's: `move` was
-`addu rd,rs,$0`, and is `or rd,rs,$0` now; and the read-only section the
-compiler asks for with `.rdata` (or `.section .rdata`) is `.rodata` in the
-objects the build links (and in the split data), where today's gas would make
-a section of another name. This filter writes each `move` as the `addu` and
-`.rdata` as `.section .rodata` (`.rodata` alone is not a directive), and
-changes nothing else.
+One spelling differs between the gas of the period and today's: `move` was
+`addu rd,rs,$0`, and is `or rd,rs,$0` now. This filter writes each `move` as
+the `addu` and changes nothing else. (`.rdata` stays `.rdata`: the linker
+script places it, and renaming it moves the data.)
 """
 import re
 import sys
 
 MOVE = re.compile(r"^(\s*)move(\s+)(\$\w+),(\$\w+)\s*$")
-RDATA = re.compile(r"^(\s*)(?:\.section\s+)?\.rdata\b")
 
 
 def prepare(text):
-    """cc1's assembly with every `move rd,rs` written as `addu rd,rs,$0` and
-    `.rdata` as `.rodata`."""
+    """cc1's assembly with every `move rd,rs` written as `addu rd,rs,$0`."""
     out = []
     for line in text.splitlines(keepends=True):
-        r = RDATA.match(line)
-        if r:
-            line = RDATA.sub(lambda m: m.group(1) + ".section .rodata", line, count=1)
         m = MOVE.match(line.rstrip("\n"))
         if m:
             line = f"{m.group(1)}addu{m.group(2)}{m.group(3)},{m.group(4)},$0\n"
