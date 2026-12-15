@@ -1877,6 +1877,16 @@ For a large function, aim it: wrap the part that differs in
 so the permuter rewrites only there; for a run of hours add `--best-only`,
 or every tie is saved as a copy of the whole source.
 
+When the difference is the order of independent statements (loads before or
+after a store, two assignments), search that instead: `--reorder LINE`
+compiles every order of the statements of the innermost block that holds
+line LINE of the draft (declarations and statements that jump or are
+jumped to stay put) and reports the best; `--reorder all` does every block
+of the function with up to `--reorder-max` statements in a run (default 6,
+720 compiles), and works on a full candidate given with `--draft`. A block of
+more statements than that, with a LINE, is cut to that many round the marked
+statement. It replaces the scratch scripts that tried the orders by hand.
+
 Always give it `--time` and run it in the foreground: its worker processes
 survive a parent that stalls, and leftover ones have exhausted this machine's
 memory. `--time` is a hard limit: `permute.py` runs the permuter in a process
