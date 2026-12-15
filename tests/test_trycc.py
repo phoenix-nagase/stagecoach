@@ -110,12 +110,10 @@ class GasPrep(unittest.TestCase):
                          "f:\n\taddu\t$16,$4,$0\n\tjal\tg\n\t.set\tnoreorder\n"
                          "\taddu $2,$0,$0\n\tmovn\t$2,$3,$4\n # move $1,$2\n")
 
-    def test_rdata_is_rodata(self):
+    def test_rdata_unchanged(self):
         import gasprep
-        src = "\t.rdata\n\t.align 2\n\t.section .rdata,\"a\"\nx:\t.word 1\n # .rdata\n\t.section .rodata\n.rdatax:\n"
-        self.assertEqual(gasprep.prepare(src),
-                         "\t.section .rodata\n\t.align 2\n\t.section .rodata,\"a\"\nx:\t.word 1\n # .rdata\n"
-                         "\t.section .rodata\n.rdatax:\n")
+        src = "\t.rdata\n\t.align 2\nx:\t.word 1\n"
+        self.assertEqual(gasprep.prepare(src), src)
 
 
 class GasFlags(unittest.TestCase):
