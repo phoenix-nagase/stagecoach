@@ -165,10 +165,12 @@ those objects' code is padded with nops to a multiple of 16 bytes from its
 start (LIBCD EVENT.OBJ's 0x144 bytes take 0x150), which is gas rounding
 the section, and a unit whose last function is C needs the same padding. `tools/batch.py` reads those lines (`unit_compiler`,
 `unit_assembler`), and `tools/trycc.py` compiles a candidate for an address
-with its unit's compiler and assembler (`--gcc` and `--as` override). The
-tools built on trycc's flags (`asmdiff.py`, `permute.py`, `autodraft.py`,
-`checkdrafts.py`, `ccasm.sh`, `ccdump.py`) still use the project's compiler
-and maspsx: for such a unit, compare with trycc or the build.
+with its unit's compiler and assembler (`--gcc` and `--as` override). So does
+`tools/permute.py` (its `compile.sh` runs the unit's cpp, compiler, assembler
+and `CC1FLAGS +=` options, `unit_cc1_flags`). The other tools built on
+trycc's flags (`asmdiff.py`, `autodraft.py`, `checkdrafts.py`, `ccasm.sh`,
+`ccdump.py`) still use the project's compiler and maspsx: for such a unit,
+compare with trycc or the build.
 
 **Later assemblers.** ASPSX 2.80 and later form the address of small data
 with `addiu r,$gp,%gp_rel(sym)` where 2.34 and the versions up to 2.79 gave

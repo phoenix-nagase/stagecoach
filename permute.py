@@ -18,8 +18,10 @@ Examples from Bellissima (programs main, dat00, dat01):
 
 It builds build/permute/<program>/<func>/ with what the permuter reads:
 base.c (the draft after the preprocessor), target.o (the function's split
-assembly, assembled), compile.sh (cc1, maspsx and as with the unit's flags;
-the compiler and its cpp defines are the project file's `[build] compiler`)
+assembly, assembled), compile.sh (cpp, cc1, the assembler and its flags as the Makefile
+builds the unit: its `COMPILER :=` (else the project file's `[build]
+compiler`), the cpp defines that compiler implies, its `CC1FLAGS +=`, and
+maspsx and gas -O0 or, for `ASSEMBLER := gas`, gas itself at -O2)
 and settings.toml, then runs tools/decomp-permuter/permuter.py on it for
 --time seconds. Each improvement lands in an output-<score>-<n>/ directory
 there, with the changed source and a diff.txt; score 0 is a match. The best
@@ -49,12 +51,17 @@ release drafts hold the function alone) is compiled inside its unit's C:
 base.c is the unit after the preprocessor with every other function's body
 taken out, then the draft.
 
+A draft with GTE code assembles: the compile step puts include/gte_macros.inc
+in front of cc1's output, because a game's include_asm.h leaves out under
+PERMUTER the `.include` that brings the macros (`dpcs`, `rtps`, ...).
+
 tools/decomp-permuter is cloned by tools/get_toolchain.sh.
 """
 import argparse
 import glob
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -80,35 +87,63 @@ def run(cmd, **kw):
     return r
 
 
-def compile_c(src, obj, g, expand_div):
-    """Preprocessed C -> object, the way the Makefile builds a unit."""
+def with_gte_macros(asm):
+    """cc1's output with the GTE instruction macros (include/gte_macros.inc)
+    in front, if the game has them. A game's include_asm.h leaves its
+    `.include "macro.inc"` out under PERMUTER (the permuter compiles no
+    assembly stubs), and that line is where a unit gets the macros that
+    stand for `dpcs`, `rtps` and the other cop2 opcodes; without them gas
+    answers `unrecognized opcode`."""
+    if os.path.exists(os.path.join(REPO, "include", "gte_macros.inc")):
+        return '.include "include/gte_macros.inc"\n' + asm
+    return asm
+
+
+def compile_c(src, obj, g, expand_div, compiler=None, assembler="maspsx", cc1_extra=()):
+    """Preprocessed C -> object, the way the Makefile builds the unit:
+    its compiler (default the project's), cc1 options and assembler."""
     import trycc
-    s, masm = obj + ".s", obj + ".masm"
-    r = subprocess.run(trycc.cc1_cmd(os.path.join(TOOLCHAIN, "cc1"), g) + [src, "-o", s],
-                       capture_output=True, text=True)
+    toolchain = P.toolchain(compiler) if compiler else TOOLCHAIN
+    s = obj + ".s"
+    r = subprocess.run(trycc.cc1_cmd(os.path.join(toolchain, "cc1"), g, extra=cc1_extra)
+                       + [src, "-o", s], capture_output=True, text=True)
     if r.returncode != 0:
         sys.stderr.write(r.stderr)
         return 1
-    with open(masm, "w") as out:
-        r = subprocess.run(trycc.maspsx_cmd(g, expand_div),
-                           stdin=open(s), stdout=out, stderr=subprocess.PIPE, text=True)
-    if r.returncode != 0:
-        sys.stderr.write(r.stderr)
-        return 1
-    r = subprocess.run(trycc.AS_CMD + ["-o", obj, masm], capture_output=True, text=True)
-    sys.stderr.write(r.stderr)
-    for f in (s, masm):
-        os.remove(f)
-    return r.returncode
+    try:
+        with open(s) as f:
+            asm = f.read()
+        with open(s, "w") as f:
+            f.write(with_gte_macros(asm))
+        try:
+            trycc.assemble(s, obj, g, assembler, expand_div)
+        except SystemExit as e:      # trycc's tools exit with the failing tool's message
+            sys.stderr.write(f"{e.code}\n" if isinstance(e.code, str) else "")
+            return 1
+    finally:
+        for f in (s, obj + ".masm", obj + ".gas.s"):
+            if os.path.exists(f):
+                os.remove(f)
+    return 0
 
 
 def unit_flags(program, unit):
+    """(-G, whether EXPAND_DIV lists the unit) as the Makefile builds it."""
     from batch import gp_units
     g = str(gp_units().get(f"{program}/{unit}", 0))
     mk = open(os.path.join(REPO, "Makefile")).read()
     m = re.search(r"^EXPAND_DIV\s*:=\s*(.*)$", mk, re.M)
     rel = os.path.join(P.program(program).sources, unit + ".c")
     return g, bool(m and rel in m.group(1).split())
+
+
+def unit_build(program, unit):
+    """(compiler, assembler, extra cc1 options) the Makefile gives a unit:
+    its `COMPILER :=`, `ASSEMBLER :=` and `CC1FLAGS +=` lines, else the
+    project's compiler, maspsx and none."""
+    import batch
+    return (batch.unit_compiler(program, unit), batch.unit_assembler(program, unit),
+            batch.unit_cc1_flags(program, unit))
 
 
 def unit_source(program, unit):
@@ -155,6 +190,8 @@ def prepare(program, func, draft, region=REF):
                  "(already in C, or run make split)")
     unit = os.path.basename(os.path.dirname(hits[0]))
     g, expand_div = unit_flags(program, unit)
+    compiler, assembler, cc1_extra = unit_build(program, unit)
+    toolchain = P.toolchain(compiler)
     parts = ["build", "permute"] + ([] if region == REF else [region]) + [program, func]
     d = os.path.join(REPO, *parts)
     for old in glob.glob(os.path.join(d, "output-*")):
@@ -169,7 +206,8 @@ def prepare(program, func, draft, region=REF):
         src = os.path.join(d, "draft_in_unit.c")
         with open(src, "w") as f:
             f.write(open(unit_source(program, unit)).read() + "\n" + open(draft).read())
-    cpp = [os.path.join(TOOLCHAIN, "cpp"), "-lang-c", "-undef", "-P"] + list(P.cpp_defines) + [
+    cpp = [os.path.join(toolchain, "cpp"), "-lang-c", "-undef", "-P"] + list(
+           project.implied_defines(compiler)) + [
            "-DPERMUTER", trycc.region_def(region), "-I" + os.path.join(REPO, "include")]
     base = os.path.join(d, "base.c")
     run(cpp + [src, base])
@@ -189,12 +227,14 @@ def prepare(program, func, draft, region=REF):
     with open(sh, "w") as f:
         f.write("#!/bin/sh\n"
                 f'exec "{sys.executable}" "{os.path.abspath(__file__)}" --cc "$1" "$3" '
-                f'-G {g}{" --expand-div" if expand_div else ""}\n')
+                f'-G {g}{" --expand-div" if expand_div else ""} --gcc {compiler} '
+                f'--as {assembler}'
+                + "".join(f" --cc1-flag={shlex.quote(f)}" for f in cc1_extra) + "\n")
     os.chmod(sh, 0o755)
     with open(os.path.join(d, "settings.toml"), "w") as f:
         f.write(f'func_name = "{func}"\ncompiler_type = "gcc"\n'
                 f'objdump_command = "{CROSS}objdump -drz"\n')
-    return d, unit, g, expand_div
+    return d, unit, g, expand_div, compiler, assembler
 
 
 def best(d):
@@ -222,10 +262,14 @@ def main():
     ap.add_argument("--cc", nargs=2, metavar=("IN", "OUT"), help=argparse.SUPPRESS)
     ap.add_argument("-G", default="0", help=argparse.SUPPRESS)
     ap.add_argument("--expand-div", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--gcc", help=argparse.SUPPRESS)
+    ap.add_argument("--as", dest="assembler", default="maspsx", help=argparse.SUPPRESS)
+    ap.add_argument("--cc1-flag", action="append", default=[], help=argparse.SUPPRESS)
     args = ap.parse_args()
 
     if args.cc:
-        sys.exit(compile_c(args.cc[0], args.cc[1], args.G, args.expand_div))
+        sys.exit(compile_c(args.cc[0], args.cc[1], args.G, args.expand_div, args.gcc,
+                           args.assembler, args.cc1_flag))
     if not (args.program and args.func):
         ap.error("program and function are required")
     if not os.path.isdir(PERMUTER):
@@ -236,9 +280,10 @@ def main():
     if not os.path.exists(draft):
         alt = os.path.join(REPO, "drafts", f"{args.func}.{args.program}.c")
         draft = alt if os.path.exists(alt) else sys.exit(f"no draft at {draft}")
-    d, unit, g, expand_div = prepare(args.program, args.func, draft, args.region)
-    print(f"{args.func}: unit {unit}, -G{g}{', --expand-div' if expand_div else ''}; "
-          f"{os.path.relpath(d, REPO)}")
+    d, unit, g, expand_div, compiler, assembler = prepare(args.program, args.func, draft,
+                                                          args.region)
+    print(f"{args.func}: unit {unit}, -G{g}{', --expand-div' if expand_div else ''}, "
+          f"{compiler}, {assembler}; {os.path.relpath(d, REPO)}")
     if args.prepare:
         return
     cmd = [sys.executable, os.path.join(PERMUTER, "permuter.py"), d,

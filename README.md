@@ -70,7 +70,7 @@ docstring at the top of each file describes it in full.
 |  | `showfn.py`, `showfn.sh` | a function's assembly, one instruction per line, from the split or the built ELF |
 |  | `ccasm.sh` | what a candidate compiles to, with the project file's compiler |
 | Compiler internals | `ccdump.py` | cc1's RTL dumps (the project file's compiler), read for a register or scheduling difference |
-|  | `permute.py` | decomp-permuter on a close draft, with the unit's flags and the project file's compiler; `--time` is a hard limit on it and its workers |
+|  | `permute.py` | decomp-permuter on a close draft, built as `make` builds the unit (its compiler, cc1 options, assembler; GTE macros too); `--time` is a hard limit on it and its workers |
 |  | `volsearch.py` | which globals a function treats as volatile |
 | Drafting | `autodraft.py` | m2c drafts (context: `ctx.c`, the boot program's headers) that already match, compiled as trycc does |
 |  | `idioms.py` | functions whose assembly is an unambiguous C idiom |

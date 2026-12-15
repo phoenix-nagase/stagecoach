@@ -26,7 +26,8 @@ Makefile's lines): with that unit's compiler (`...: COMPILER := gcc-<version>`
 on its object, else the project file's `[build] compiler`, default
 gcc-2.7.2-psx; --gcc picks another build under tools/toolchain/) and the cpp
 defines it implies (`-D__GNUC_MINOR__=8` for 2.8.1), the project's cc1_flags
-and maspsx_flags, the unit's `-G` unless -G is given, and the unit's
+and maspsx_flags, the options the Makefile adds for the unit (`...: CC1FLAGS
++= -fno-common` on its object), the unit's `-G` unless -G is given, and the unit's
 assembler: maspsx and gas -O0, or, where the Makefile says `...: ASSEMBLER :=
 gas`, gas itself at -O2 after tools/gasprep.py (--as picks one). A game
 whose libraries were built by another compiler than its own code names them
@@ -71,13 +72,15 @@ def maspsx_cmd(g, expand_div=False, aspsx_version=None):
             + (["--expand-div"] if expand_div else []))
 
 
-def cc1_cmd(cc1, g, opt=None):
+def cc1_cmd(cc1, g, opt=None, extra=()):
     """cc1 as the Makefile runs it on a unit (the project's [build]
-    cc1_flags) with threshold g; opt (`2`) replaces the -O level."""
+    cc1_flags) with threshold g; opt (`2`) replaces the -O level; extra are
+    the unit's own options (batch.unit_cc1_flags), after -G as the Makefile's
+    `CC1FLAGS += ...` puts them."""
     flags = list(P.cc1_flags)
     if opt is not None:
         flags = [f for f in flags if not f.startswith("-O")] + ["-O" + opt]
-    return [cc1, "-quiet"] + flags + ["-G" + str(g)]
+    return [cc1, "-quiet"] + flags + ["-G" + str(g)] + list(extra)
 
 
 P = project.load()
@@ -209,6 +212,14 @@ def default_compiler(program, addr, region=REF):
     import batch
     unit = unit_of(program, addr, region)
     return batch.unit_compiler(program, unit) if unit else P.compiler
+
+
+def default_cc1_flags(program, addr, region=REF):
+    """The cc1 options the Makefile adds for the unit that holds addr
+    (tools/batch.py unit_cc1_flags), else none."""
+    import batch
+    unit = unit_of(program, addr, region)
+    return batch.unit_cc1_flags(program, unit) if unit else []
 
 
 def default_assembler(program, addr, region=REF):
@@ -622,7 +633,9 @@ def main():
         # France reads USA_FRG(...) and MENU_CAPTION as France's build does.
         run([os.path.join(toolchain, "cpp"), "-lang-c", "-undef"] + list(defines) + [
              region_def(args.region), "-I" + os.path.join(REPO, "include"), args.source, j("t.i")])
-        run(cc1_cmd(os.path.join(toolchain, "cc1"), args.G, args.O) + [j("t.i"), "-o", j("t.s")])
+        run(cc1_cmd(os.path.join(toolchain, "cc1"), args.G, args.O,
+                    default_cc1_flags(args.program, addr, args.region))
+            + [j("t.i"), "-o", j("t.s")])
         assemble(j("t.s"), j("t.o"), args.G, args.assembler, args.expand_div,
                  args.aspsx_version)
         run([CROSS + "objcopy", "-O", "binary", "--only-section=.text",

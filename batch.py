@@ -100,23 +100,28 @@ def _expand_lists(text, lists):
     return re.sub(r"\$\((\w+)\)", lambda m: lists.get(m.group(1), m.group(0)), text)
 
 
-def unit_settings(name):
+def unit_settings(name, append=False):
     """{program/unit: value} for the C units the Makefile gives their own
-    value of a variable, on `<objects>: NAME := <value>` lines. The objects
-    are written out (`$(BUILD)/src/<program>/<unit>.c.o`) or come from lists
+    value of a variable, on `<objects>: NAME := <value>` lines (with append,
+    on `<objects>: NAME += <rest of the line>` lines, the values of a unit's
+    lines joined by a space). The objects are written out
+    (`$(BUILD)/src/<program>/<unit>.c.o`) or come from lists
     (`$(LIST:%=$(BUILD)/src/%.c.o)`, or a variable holding such). Used for a
-    unit's compiler (COMPILER) and assembler (ASSEMBLER); -G has gp_units."""
+    unit's compiler (COMPILER), assembler (ASSEMBLER) and extra cc1 options
+    (CC1FLAGS +=); -G has gp_units."""
     path = os.path.join(REPO, "Makefile")
     if not os.path.exists(path):
         return {}
     text = open(path).read().replace("\\\n", " ")
     lists = _makefile_lists(text)
     units = {}
+    op = r"\+=\s*([^#]*?)\s*(?:#.*)?$" if append else r":=\s*(\S+)"
     for line in text.splitlines():
-        m = re.match(r"([^#:=]+):\s*%s\s*:=\s*(\S+)" % re.escape(name), line)
+        m = re.match(r"([^#:=+]+):\s*%s\s*%s" % (re.escape(name), op), line)
         if m:
             for o in re.findall(r"src/(?:(\w+)/)?(\w+)\.c\.o", _expand_lists(m.group(1), lists)):
-                units[f"{o[0] or P.boot.name}/{o[1]}"] = m.group(2)
+                key = f"{o[0] or P.boot.name}/{o[1]}"
+                units[key] = (units[key] + " " + m.group(2)) if append and key in units else m.group(2)
     return units
 
 
@@ -124,6 +129,15 @@ def unit_compiler(program, unit):
     """The compiler build the Makefile builds a unit with (`...: COMPILER :=
     gcc-<version>` on its object), else the project's ([build] compiler)."""
     return unit_settings("COMPILER").get(f"{program}/{unit}", P.compiler)
+
+
+def unit_cc1_flags(program, unit):
+    """The cc1 options the Makefile adds for a unit beyond the project's
+    ([build] cc1_flags): `...: CC1FLAGS += -fno-common` on its object. Words
+    that name a make variable are left out."""
+    import shlex
+    return [w for w in shlex.split(unit_settings("CC1FLAGS", append=True)
+                                   .get(f"{program}/{unit}", "")) if "$" not in w]
 
 
 def unit_assembler(program, unit):
