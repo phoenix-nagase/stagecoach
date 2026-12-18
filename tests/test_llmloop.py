@@ -118,12 +118,12 @@ class HostCheck(unittest.TestCase):
         self.assertEqual(rec["history"][1], "MATCH  8 bytes")
         self.assertIn("What the build's check says about it:", prompts[1])
         self.assertIn("call to undeclared function 'g'", prompts[1])
-        self.assertTrue(os.path.exists(os.path.join(out, "f.c")))
+        self.assertTrue(os.path.exists(os.path.join(out, "dat00", "80020000", "f.c")))
         self.assertFalse(os.path.exists(os.path.join(out, "rejected")))
 
     def test_a_function_that_stays_rejected_is_kept_apart(self):
         def ask(key, args, system, user):
-            return {"usage": {}, "choices": [{"message": {"content": "```c\n" + BAD + "```"}}]}
+            return {"usage": {"cost": 0}, "choices": [{"message": {"content": "```c\n" + BAD + "```"}}]}
 
         args = argparse.Namespace(model="m", rounds=2, patience=0)
         out = os.path.join(self.dir.name, "out")
@@ -135,8 +135,8 @@ class HostCheck(unittest.TestCase):
         self.assertFalse(rec["matched"])
         self.assertIn("call to undeclared function 'g'", rec["rejected"])
         self.assertEqual(rec["rejections"], 2)
-        self.assertFalse(os.path.exists(os.path.join(out, "f.c")))
-        self.assertTrue(os.path.exists(os.path.join(out, "rejected", "f.c")))
+        self.assertFalse(os.path.exists(os.path.join(out, "dat00", "80020000", "f.c")))
+        self.assertTrue(os.path.exists(os.path.join(out, "rejected", "dat00", "80020000", "f.c")))
 
 
 if __name__ == "__main__":

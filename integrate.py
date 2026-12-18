@@ -71,6 +71,7 @@ declarations in the unit or the headers, `#include` lines) is listed at the
 end, one line each: `placed  #define SETBOX at src/<program>/<unit>.c:743`.
 """
 import argparse
+import looprun
 import os
 import re
 import subprocess
@@ -1029,7 +1030,7 @@ def record(dirs):
                 rows[key] = [r["prog"], r["unit"], r["func"], r["model"], str(r["rounds"]),
                              re.sub(r"\s+", " ", hist[k])[:80]]
                 added += 1
-            work = os.path.join(d, "work", r["func"])
+            work = os.path.join(d, "work", looprun.directory(r) or r["func"])
             cand = next((c for c in (os.path.join(work, f"r{k + 1}_full.c"),
                                      os.path.join(work, f"r{k + 1}.c")) if os.path.exists(c)), None)
             if cand and distance(hist[k]) < min(before, 10 ** 6):
@@ -1099,6 +1100,33 @@ def build():
     return False, build_failure(out)
 
 
+def candidates(inputs):
+    cands = []
+    progs = {}      # candidate path -> program, from a loop directory's results
+    for i in inputs:
+        if os.path.isdir(i):
+            cands += sorted(os.path.join(i, f) for f in os.listdir(i)
+                            if re.fullmatch(r"[A-Za-z_]\w*\.c", f))
+            res = os.path.join(i, "results.jsonl")
+            if os.path.exists(res):
+                import json
+                for line in open(res):
+                    r = json.loads(line)
+                    if r.get("prog"):
+                        scope = looprun.directory(r)
+                        path = os.path.join(i, scope, r["func"] + ".c")
+                        if scope and r.get("matched"):
+                            if not os.path.isfile(path):
+                                raise ValueError("missing match " + path)
+                            cands.append(path)
+                        if path in progs and progs[path] != r["prog"]:
+                            raise ValueError("ambiguous program for " + path)
+                        progs[path] = r["prog"]
+        else:
+            cands.append(i)
+    return list(dict.fromkeys(cands)), progs
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("inputs", nargs="+", help="output directories or <func>.c files")
@@ -1119,21 +1147,7 @@ def main():
     if args.record_only:
         print(f"recorded {record(args.inputs)} unmatched in drafts/tried.tsv")
         return 0
-    cands = []
-    progs = {}      # candidate path -> program, from a loop directory's results
-    for i in args.inputs:
-        if os.path.isdir(i):
-            cands += sorted(os.path.join(i, f) for f in os.listdir(i)
-                            if re.fullmatch(r"[A-Za-z_]\w*\.c", f))
-            res = os.path.join(i, "results.jsonl")
-            if os.path.exists(res):
-                import json
-                for line in open(res):
-                    r = json.loads(line)
-                    if r.get("prog"):
-                        progs[os.path.join(i, r["func"] + ".c")] = r["prog"]
-        else:
-            cands.append(i)
+    cands, progs = candidates(args.inputs)
     ok, failed, notes = [], [], []
     done = []       # (program, function) of what was integrated
 

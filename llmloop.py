@@ -28,12 +28,12 @@ fails it is a "matched but rejected" round: its status is `MATCH, rejected by
 the host check: <first error>`, the check's errors go back to the model as the
 next round's feedback (add the missing prototype or the cast), and a function
 whose rounds end that way has `rejected` (the errors) in its results.jsonl
-line and its last such candidate in <out>/rejected/<func>.c. The check is
+line and its last such candidate in <out>/rejected/<program>/<address>/<func>.c. The check is
 left out where the Makefile has no SYNTAX_CHECK.
 
-Matches are written to <out>/<func>.c (the model's code, ready to integrate by
+Matches are written to <out>/<program>/<address>/<func>.c (the model's code, ready to integrate by
 hand), every function gets a JSON line in <out>/results.jsonl, and each
-round's candidate and feedback are kept in <out>/work/<func>/. Nothing is
+round's candidate and feedback are kept in <out>/work/<program>/<address>/. Nothing is
 written into src/.
 
 The key is read from openrouter.key in $LLM_KEYS (default ~/.config/stagecoach/)
@@ -54,7 +54,6 @@ Only that path needs the anthropic SDK (in .venv); the rest is standard
 library.
 """
 import argparse
-import http.client
 import difflib
 import json
 import glob
@@ -65,12 +64,13 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tools"))
+import looprun
+from looprun import Spend
 import batch  # noqa: E402  (gp_units, parked list)
 import project  # noqa: E402
 import twins  # noqa: E402  (syntax_check)
@@ -468,6 +468,8 @@ def host_check(fn, cand):
     cmd = twins.syntax_check(fn.get("region", REF))
     if not cmd:
         return True, ""
+    if "-fsyntax-only" in cmd:
+        cmd = cmd + ["-Werror=return-type"]
     r = subprocess.run(cmd + [cand], cwd=REPO, capture_output=True, text=True, errors="replace")
     if r.returncode == 0:
         return True, ""
@@ -617,19 +619,6 @@ def feedback_for(fn, cand):
 
 # ---------------------------------------------------------------- API
 
-class Spend:
-    def __init__(self, budget):
-        self.budget, self.total, self.lock = budget, 0.0, threading.Lock()
-
-    def add(self, c):
-        with self.lock:
-            self.total += c
-
-    def over(self):
-        with self.lock:
-            return self.budget is not None and self.total >= self.budget
-
-
 def ask_claude(key, args, system, user):
     """One request to the Claude API, returned in the OpenRouter shape the
     loop reads (choices, usage with cost, provider)."""
@@ -637,7 +626,7 @@ def ask_claude(key, args, system, user):
     # With no key file, the SDK finds credentials itself: ANTHROPIC_API_KEY, or
     # the profile `ant auth login` stores under ~/.config/anthropic/.
     extra = {"api_key": key} if key else {}
-    client = anthropic.Anthropic(timeout=args.timeout, max_retries=6, **extra)
+    client = anthropic.Anthropic(timeout=args.timeout, max_retries=0, **extra)
     kw = dict(model=args.model, max_tokens=args.max_tokens,
               # The digest is the same in every request: cache it.
               system=[{"type": "text", "text": system,
@@ -663,7 +652,7 @@ def ask_claude(key, args, system, user):
     u = msg.usage
     cr = getattr(u, "cache_read_input_tokens", 0) or 0
     cw = getattr(u, "cache_creation_input_tokens", 0) or 0
-    pi, po, pr, pw = CLAUDE_PRICES.get(args.model, CLAUDE_PRICES["claude-opus-5-5"])
+    pi, po, pr, pw = CLAUDE_PRICES[args.model]
     cost = (u.input_tokens * pi + u.output_tokens * po + cr * pr + cw * pw) / 1e6
     finish = {"max_tokens": "length", "end_turn": "stop"}.get(msg.stop_reason, msg.stop_reason)
     return {"provider": "anthropic", "choices": [{"message": {"content": text},
@@ -703,40 +692,25 @@ def ask(key, args, system, user):
     elif args.effort:
         body["reasoning"] = {"effort": args.effort}
     data = json.dumps(body).encode()
-    tries = 8
-    for attempt in range(tries):
-        req = urllib.request.Request(API, data=data, headers={
-            "Authorization": "Bearer " + key, "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(req, timeout=args.timeout) as r:
-                resp = json.load(r)
-            if "error" in resp and not resp.get("choices"):
-                raise RuntimeError(str(resp["error"])[:300])
-            return resp
-        except urllib.error.HTTPError as e:
-            msg = e.read().decode(errors="replace")[:300]
-            if e.code in (408, 429, 500, 502, 503, 504) and attempt < tries - 1:
-                time.sleep(min(60, 5 * 2 ** attempt))
-                continue
-            raise RuntimeError(f"HTTP {e.code}: {msg}")
-        # A cut-off or non-JSON body (a provider's error page, a dropped stream)
-        # is as transient as a dropped connection; it used to end the whole run.
-        except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError,
-                http.client.HTTPException) as e:
-            if attempt < tries - 1:
-                time.sleep(min(60, 5 * 2 ** attempt))
-                continue
-            raise RuntimeError(f"network: {e}")
+    # A lost response can still be billed. Leave the request pending.
+    req = urllib.request.Request(API, data=data, headers={
+        "Authorization": "Bearer " + key, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=args.timeout) as r:
+        resp = json.load(r)
+    if "error" in resp and not resp.get("choices"):
+        raise RuntimeError(str(resp["error"])[:300])
+    return resp
 
 
 # ---------------------------------------------------------------- loop
 
 def convert(fn, key, args, system, spend, out_dir, log):
-    work = os.path.join(out_dir, "work", fn["func"])
+    scope = looprun.identity(fn)
+    work = os.path.join(out_dir, "work", scope)
     os.makedirs(work, exist_ok=True)
     decls = gather_decls(fn)
     asm = show_asm(fn["asm_path"])
-    rec = dict(func=fn["func"], prog=fn["prog"], unit=fn["unit"],
+    rec = dict(layout=2, region=fn.get("region", REF), func=fn["func"], prog=fn["prog"], unit=fn["unit"],
                addr=f"0x{fn['addr']:08X}", size=fn["size"], G=fn["G"],
                model=args.model, rounds=0, matched=False, prompt_tokens=0,
                completion_tokens=0, cost=0.0, history=[])
@@ -744,18 +718,14 @@ def convert(fn, key, args, system, spend, out_dir, log):
     prev = feedback = rejected_code = None
     best, stale = None, 0
     for rnd in range(1, args.rounds + 1):
-        if spend.over():
+        user = build_prompt(fn, decls, asm, prev, feedback)
+        resp = spend.request(os.path.join(work, f"r{rnd}.receipt"), system, user,
+                             lambda: ask(key, args, system, user))
+        if resp is None:
             rec["stopped"] = "budget"
             break
-        user = build_prompt(fn, decls, asm, prev, feedback)
-        try:
-            resp = ask(key, args, system, user)
-        except RuntimeError as e:
-            rec["stopped"] = f"api: {e}"
-            break
-        u = resp.get("usage") or {}
-        cost = float(u.get("cost") or 0)
-        spend.add(cost)
+        u = resp["usage"]
+        cost = float(u["cost"])
         rec["rounds"] = rnd
         rec["prompt_tokens"] += u.get("prompt_tokens") or 0
         rec["completion_tokens"] += u.get("completion_tokens") or 0
@@ -763,9 +733,8 @@ def convert(fn, key, args, system, spend, out_dir, log):
         choice = (resp.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         code = extract_c(msg.get("content"))
-        open(os.path.join(work, f"r{rnd}.c"), "w").write(code)
-        reasoning = (u.get("completion_tokens_details") or {}).get("reasoning_tokens")
-        open(os.path.join(work, f"r{rnd}.json"), "w").write(json.dumps(dict(
+        looprun.atomic(os.path.join(work, f"r{rnd}.c"), code)
+        looprun.atomic(os.path.join(work, f"r{rnd}.json"), json.dumps(dict(
             provider=resp.get("provider"), finish=choice.get("finish_reason"),
             usage=u), indent=1))
         if not code.strip() and choice.get("finish_reason") == "length":
@@ -779,15 +748,15 @@ def convert(fn, key, args, system, spend, out_dir, log):
                 "Inline assembly is not allowed; write the function in C.")
         else:
             cand = os.path.join(work, f"r{rnd}_full.c")
-            open(cand, "w").write(decls[0] + "\n" + code)
+            looprun.atomic(cand, decls[0] + "\n" + code)
             matched, status, fb = feedback_for(fn, cand)
-        open(os.path.join(work, f"r{rnd}.txt"), "w").write(status + "\n" + fb)
+        looprun.atomic(os.path.join(work, f"r{rnd}.txt"), status + "\n" + fb)
         rec["history"].append(status)
         log(f"{args.model} {fn['func']} r{rnd}: {status}  ${rec['cost']:.4f}")
         if matched:
             rec["matched"] = True
             rec.pop("rejected", None)
-            open(os.path.join(out_dir, fn["func"] + ".c"), "w").write(code)
+            looprun.atomic(os.path.join(out_dir, scope, fn["func"] + ".c"), code)
             break
         if status.startswith("MATCH, rejected"):
             # Matched under the period compiler, not integrable as it stands:
@@ -806,9 +775,7 @@ def convert(fn, key, args, system, spend, out_dir, log):
             break
     if rec.get("rejected") and not rec["matched"]:
         # Kept apart from the matches: it needs a prototype or a cast by hand.
-        os.makedirs(os.path.join(out_dir, "rejected"), exist_ok=True)
-        with open(os.path.join(out_dir, "rejected", fn["func"] + ".c"), "w") as f:
-            f.write(rejected_code)
+        looprun.atomic(os.path.join(out_dir, "rejected", scope, fn["func"] + ".c"), rejected_code)
     rec["seconds"] = round(time.time() - t0, 1)
     rec["cost"] = round(rec["cost"], 6)
     return rec
@@ -857,7 +824,9 @@ def main():
                     help="stop a function after this many rounds without getting closer "
                          "(size gap, then differing words); 0 never (default 3)")
     ap.add_argument("-j", "--jobs", type=int, default=1, help="functions in parallel")
-    ap.add_argument("--budget", type=float, help="stop starting rounds past this many dollars")
+    ap.add_argument("--budget", type=float, help="cumulative USD limit including earlier rounds")
+    ap.add_argument("--reserve-usd", type=float, help="upper estimate per request, required with --budget")
+    ap.add_argument("--resume", action="store_true", help="continue the same batch in a journaled directory")
     ap.add_argument("--max-tokens", type=int, default=6000,
                     help="per answer, reasoning included (default 6000)")
     ap.add_argument("--temperature", type=float, default=0.3)
@@ -901,6 +870,7 @@ def main():
     for src in args.inputs or ([] if args.region_stubs else ["-"]):
         lines += (sys.stdin if src == "-" else open(src)).read().splitlines()
     funcs = [f for f in (parse_line(l, asm_root, gp, notes, args.region) for l in lines) if f]
+    funcs = looprun.batch(funcs)
     system = open(DIGEST).read()
 
     if args.dry_run:
@@ -914,36 +884,63 @@ def main():
     if not args.dry_run and not os.path.exists(kf) and kf == KEY_FILE:
         sys.exit(f"no key in {kf}")
     key = open(kf).read().strip() if os.path.exists(kf) else ""
-    os.makedirs(args.out, exist_ok=True)
-    spend = Spend(args.budget)
+    if args.model.startswith("claude-") and args.model not in CLAUDE_PRICES:
+        ap.error("unknown Claude prices")
+    if args.rounds < 1 or args.max_tokens < 1:
+        ap.error("rounds and max-tokens must be positive")
+    manifest = {k: vars(args)[k] for k in ("region", "model", "provider", "effort",
+                "reasoning_tokens", "max_tokens", "temperature", "rounds", "patience", "no_notes")}
+    manifest["layout"] = 2
+    manifest["budgeted"] = args.budget is not None
+    manifest["batch"] = [{k: f[k] for k in ("prog", "unit", "func", "addr", "size", "G")}
+                         for f in funcs]
+    with looprun.run(args.out, args.resume, manifest) as root:
+        return execute(root, funcs, args, system, key)
+
+
+def execute(root, funcs, args, system, key):
+    spend = Spend(args.budget, args.reserve_usd, root)
+    results = root / "results.jsonl"
+    records = {}
+    for fn in funcs:
+        task = looprun.identity(fn)
+        checkpoint = root / "work" / task / "result.json"
+        if checkpoint.exists():
+            records[task] = json.loads(checkpoint.read_text())
+
+    def export():
+        looprun.atomic(results, "".join(json.dumps(records[k]) + "\n" for k in sorted(records)))
+
+    todo = [fn for fn in funcs if looprun.identity(fn) not in records or
+            records[looprun.identity(fn)].get("stopped") == "budget"]
     lock = threading.Lock()
-
-    def log(s):
-        with lock:
-            print(s, flush=True)
-
-    results = os.path.join(args.out, "results.jsonl")
+    completed = 0
 
     def one(fn):
-        rec = convert(fn, key, args, system, spend, args.out, log)
+        nonlocal completed
+        rec = convert(fn, key, args, system, spend, str(root), lambda s: print(s, flush=True))
+        task = looprun.identity(fn)
+        looprun.atomic(root / "work" / task / "result.json", json.dumps(rec))
         with lock:
-            with open(results, "a") as f:
-                f.write(json.dumps(rec) + "\n")
-        return rec
+            records[task] = rec
+            completed += 1
+            if completed % 25 == 0:
+                export()
 
-    with ThreadPoolExecutor(max(1, args.jobs)) as ex:
-        recs = list(ex.map(one, funcs))
-    n = sum(r["matched"] for r in recs)
-    rej = sum(1 for r in recs if r.get("rejected") and not r["matched"])
-    print(f"{args.model}: {n}/{len(recs)} matched"
-          + (f", {rej} matched but rejected by the host check ({os.path.join(args.out, 'rejected')}/)"
-             if rej else "") + f", ${spend.total:.4f} spent")
-    if args.model.startswith("claude-") and spend.total:
-        # One ledger row per run, if there is a ledger (tools/llmcost.py).
-        progs = "+".join(sorted({f["prog"] for f in funcs}))
-        llmcost.record(args.model, progs, f"{len(recs)} functions", f"matched {n}",
-                        spend.total, note=f"llmloop {args.region} -o {args.out}",
-                        turns=sum(r.get("rounds", 0) for r in recs))
+    try:
+        with ThreadPoolExecutor(max(1, args.jobs)) as ex:
+            list(ex.map(one, todo))
+    finally:
+        export()
+        if args.model.startswith("claude-") and spend.calls:
+            progs = "+".join(sorted({f["prog"] for f in funcs}))
+            llmcost.record(args.model, progs, f"{spend.calls} requests", "loop",
+                           spend.total - spend.initial, note=f"llmloop {args.region} -o {args.out}",
+                           turns=spend.calls)
+    n = sum(r["matched"] for r in records.values())
+    paused = sum(r.get("stopped") == "budget" for r in records.values())
+    print(f"{args.model}: {n}/{len(records)} matched, {paused} budget-paused, "
+          f"{spend.calls} new requests, ${spend.total:.6f} cumulative")
     return 0
 
 
