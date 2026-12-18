@@ -364,6 +364,17 @@ def earlier_draft(fn):
     return None
 
 
+def unit_prompt(fn):
+    """Use the same per-object settings as the candidate compiler."""
+    unit = fn["prog"], fn["unit"]
+    compiler = batch.unit_compiler(*unit)
+    flags = [*P.cc1_flags, *batch.unit_cc1_flags(*unit), f"-G{fn['G']}"]
+    assembler = batch.unit_assembler(*unit)
+    if assembler == "maspsx":
+        assembler = " ".join([assembler, *P.maspsx_flags])
+    return f"Compiler {compiler} {' '.join(flags)}. Assembler {assembler}."
+
+
 def build_prompt(fn, decls, asm, prev=None, feedback=None):
     prelude, in_scope, suggested, tdefs = decls
     region = fn.get("region", REF)
@@ -371,7 +382,7 @@ def build_prompt(fn, decls, asm, prev=None, feedback=None):
          f"{fn['size']} bytes at 0x{fn['addr']:08X}, compiled at -G{fn['G']}."
          + (f" This is the {region} release's version, built with -DREGION_{region.upper()}."
             if region != REF else ""), ""]
-    s += ["Headers included before your code:", "```c", prelude.rstrip(), "```"]
+    s += [unit_prompt(fn), "", "Headers included before your code:", "```c", prelude.rstrip(), "```"]
     if tdefs:
         s += ["", "Types from those headers that the declarations use:", "```c",
               "\n\n".join(tdefs), "```"]
@@ -386,12 +397,16 @@ def build_prompt(fn, decls, asm, prev=None, feedback=None):
         s += ["", f"An earlier attempt was set aside with this note: {fn['note']}"]
     ro = rodata_notes(fn, asm)
     if ro:
-        s += ["", "Read-only data this function uses. It stays assembly: reach each by "
-              "name (`extern char D_X[];`), never as a literal:"] + ["- " + r for r in ro]
+        labels = set(re.findall(r"^dlabel\s+(\w+)", asm.split(".section .text", 1)[0], re.M))
+        s += ["", "Read-only data references"]
+        for item in ro:
+            owned = item.split(":", 1)[0] in labels and ": the string " in item
+            rule = "owned string, use a literal" if owned else "reference by symbol"
+            s.append(f"- {item} ({rule})")
     s += ["", "Target assembly:", "```", asm, "```"]
     lead = usa_lead(fn)
     if lead:
-        s += ["", "The C the source has for this function, which matches the USA "
+        s += ["", f"The C the source has for this function, which matches the {REF} "
               "release (and any release its #if branches cover). The target above is "
               f"the {region} release's: write the {region} version, changing only "
               "what its assembly shows is different:", "```c", lead, "```"]

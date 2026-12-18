@@ -5,23 +5,19 @@ Correct behaviour is not enough; the bytes must be identical.
 
 ## The toolchain
 
-- GCC 2.7.2 (`cc1 -O2`), K&R-era C89 with GNU extensions. No `//` comments in
+- Use the unit's specified compiler and flags. Write C89 with GNU extensions. No `//` comments in
   declarations that matter, no C99 features (no mixed declarations and code,
   no `for (int i ...)`, no `bool`, no `inline`, no designated initialisers).
 - R3000, little-endian, o32 ABI: arguments in `$a0`-`$a3`, then the stack at
   `16($sp)` up; result in `$v0`; `$s0`-`$s7` and `$ra` saved by the callee.
-- The compiler fills branch delay slots; the assembler (ASPSX 2.34,
-  emulated) only adds a `nop` where the compiler left one empty, and after a
-  load whose result the next instruction uses. A `nop` in a branch delay slot
-  therefore comes from the C: `bgez r; nop; negu r` (or `bgez r; move d,r;
-  negu d`) is `abs()`; a `nop` before the exit where the next instruction
-  sets `$v0` means the function is declared `int` and returns no value there.
+- For maspsx the compiler schedules branch delay slots. With direct gas
+  the assembler may also schedule instructions. Check the unit settings.
 - `-G0` or `-G8` (the small-data threshold) is given with each function. At
   `-G8`, a global of 8 bytes or less is reached with one `$gp`-relative
   instruction (`lw $v0, %gp_rel(D_X)($gp)`); everything else, and every global
   at `-G0`, is `lui` + `lw`/`sw` with `%hi`/`%lo`.
 - `jal`, `j` and the `%hi`/`%lo` halves of a global's address are filled in
-  by the linker, so they are not compared. Getting the symbol right is enough.
+  by the linker. Use the correct symbol and offset for each relocation.
 
 ## What you are given
 
@@ -61,11 +57,9 @@ Keep the function's name exactly as given. Use `int`, `short`, `char`,
   `sra` with a preceding `bgez`/`addiu` correction: signed division by a power
   of two. `srl`: unsigned.
 - `sltiu x, 1` / `sltu x, $zero, y`: `!x` / `y != 0` used as a value.
-- A `D_` symbol the task marks as read-only data (a string, a table of
-  constants) is still assembly, so reach it by its name and never write it as
-  a literal: `extern char D_80018F60[];` and `func(D_80018F60)`, not
-  `func("...")`. A literal would be emitted a second time and the build would
-  grow. Declare it as an unsized array, `[]`, so its address is `lui`+`addiu`.
+- Use literals only for strings the task identifies as owned by this
+  function. For external read-only symbols use declarations such as
+  `extern char D_80018F60[];` to avoid emitting a second copy.
 
 ## Habits of this compiler that decide a match
 
