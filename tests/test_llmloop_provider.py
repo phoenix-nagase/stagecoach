@@ -19,6 +19,19 @@ def args(**kw):
     return types.SimpleNamespace(**a)
 
 
+class UnitContext(unittest.TestCase):
+    def test_object_settings(self):
+        fn = dict(prog="main", unit="lib", G=0)
+        with mock.patch.object(llmloop.batch, "unit_compiler", return_value="gcc-2.7.2-cdk"), \
+                mock.patch.object(llmloop.batch, "unit_cc1_flags", return_value=["-mmips-as"]), \
+                mock.patch.object(llmloop.batch, "unit_assembler", return_value="gas"):
+            line = llmloop.unit_prompt(fn)
+            self.assertIn("gcc-2.7.2-cdk", line)
+            self.assertIn("-mmips-as -G0", line)
+            self.assertIn("Assembler gas.", line)
+            self.assertNotIn("maspsx", line)
+
+
 class Provider(unittest.TestCase):
     def body(self, a):
         sent = {}
