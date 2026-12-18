@@ -15,7 +15,7 @@ that use objdiff count when they compare the matching build with itself
   defines go into a unit `<program>/asm`;
 - a function is matched (fuzzy match 100) when it is written in C, and
   unmatched (0) while the file includes it as assembly (`INCLUDE_ASM`, read
-  from the file's preprocessed `.masm`, so a release's own assembly under
+  from the file's selected assembler input, so a release's own assembly under
   `#if` counts for that release only);
 - except that assembly which was never C counts as matched, as splat's
   `hasm` (hand-written assembly) segments do in those projects: Sony's
@@ -24,8 +24,9 @@ that use objdiff count when they compare the matching build with itself
   `INCLUDE_ASM(...); /* HASM: hand-written assembly */`;
 - data is the allocated, non-code sections of each object, cleared ones
   (`.sbss`, `.bss`, NOBITS) included, as objdiff's report counts them
-  (`SectionKind::Data | SectionKind::Bss`). A C file's data is
-  matched; the raw data splits that splat still emits as assembly
+  (`SectionKind::Data | SectionKind::Bss`). Compiler data counts as matched.
+  Nonmatching symbols identify included assembly in C objects.
+  The raw data splits that splat still emits as assembly
   (`asm/<region>/<program>/data/*.s`, not yet owned by a C file) are units of
   their own, `<program>/data/<name>`, and count as unmatched data, except a
   split the splat config marks `# HASM(data): ...` above its line (the tables
@@ -36,6 +37,7 @@ that use objdiff count when they compare the matching build with itself
 Needs a build of the release (`make REGION=<region>`); readelf from the
 MIPS binutils must be in PATH. The numbers agree with tools/progress.py.
 """
+from collections import Counter
 import argparse
 import glob
 import json
@@ -48,6 +50,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from progress import CROSS, PROGRAMS  # noqa: E402
 
+import batch  # noqa: E402
 import project  # noqa: E402
 
 P = project.load()
@@ -78,18 +81,71 @@ def hasm_data(yaml_text):
 INCLUDE = re.compile(r'^\s*\.include\s+"asm/[^"]*/nonmatchings/[^"]*/(\w+)\.s"', re.M)
 
 
-def symbols(path):
+def symbols(path, raw=None):
     """[(name, address, size)] of the FUNC symbols an object or ELF defines."""
     r = subprocess.run([CROSS + "readelf", "-sW", path], capture_output=True, text=True)
     if r.returncode != 0:
         sys.exit(r.stderr)
     out = []
+    if raw is not None:
+        raw.update(raw_sizes(r.stdout))
     for line in r.stdout.splitlines():
         cols = line.split()
         if len(cols) < 8 or cols[3] != "FUNC" or cols[6] == "UND":
             continue
         out.append((cols[7], int(cols[1], 16), int(cols[2], 0)))
     return out
+
+
+def raw_sizes(table):
+    """Count assembly-owned data from object symbols, including tables inside stubs."""
+    sections, marks, objects = {}, {}, {}
+    for line in table.splitlines():
+        c = line.split()
+        if len(c) < 8 or not c[0].endswith(":") or not c[6].isdigit():
+            continue
+        name, section = c[7], c[6]
+        if c[3] == 'SECTION':
+            sections[section] = name
+        if c[3] == 'OBJECT':
+            if name.endswith('.NON_MATCHING'):
+                marks[name.removesuffix('.NON_MATCHING')] = (section, int(c[1], 16))
+            else:
+                objects[name] = (section, int(c[1], 16), int(c[2], 0))
+    raw = Counter()
+    ends = {}
+    for name, (section, start) in sorted(marks.items(), key=lambda pair: pair[1]):
+        key = sections[section]
+        if key == '.text':
+            continue
+        if name not in objects:
+            raise ValueError(f"missing assembly data symbol for {name}")
+        sec, pos, size = objects[name]
+        if (section, start) != (sec, pos) or size <= 0 or start < ends.get(section, 0):
+            raise ValueError(f"invalid assembly data extent for {name}")
+        ends[section] = start + size
+        raw[key] += size
+    return raw
+
+
+def owned_data(sections, raw):
+    """Separate assembly byte ranges from the C portion of each unit."""
+    unknown = set(raw) - {section for section, _ in sections}
+    if unknown:
+        raise ValueError(f"unknown data sections: {sorted(unknown)}")
+    for section, size in sections:
+        included = raw.get(section, 0)
+        if included > size:
+            raise ValueError(f"assembly data exceeds {section}")
+        if size > included:
+            yield section, size - included, True
+        if included:
+            yield section + " (assembly)", included, False
+
+
+def assembler_input(base, prog, stem):
+    """Follow the active unit rule even if both intermediates are on disk."""
+    return base + (".gas.s" if batch.unit_assembler(prog, stem) == "gas" else ".masm")
 
 
 def data_sections(path):
@@ -122,7 +178,7 @@ def unit_files(build, sources, prog=None):
         stem = os.path.basename(rel)[:-len(".c")]
         name = f"{prog}/{stem}"
         base = os.path.join(build, os.path.dirname(rel), stem)
-        out.append((name, rel, base + ".c.o", base + ".masm"))
+        out.append((name, rel, base + ".c.o", assembler_input(base, prog, stem)))
     return out
 
 
@@ -177,15 +233,19 @@ def program_units(build, prog, text, sources):
     for unit, src, obj, masm in unit_files(build, sources, prog):
         if not os.path.exists(obj):
             sys.exit("no object %s; run make first" % os.path.relpath(obj, REPO))
-        asm = set(INCLUDE.findall(open(masm).read())) if os.path.exists(masm) else set()
+        if not os.path.isfile(masm):
+            sys.exit(f"missing assembler input {os.path.relpath(masm, REPO)}; rebuild first")
+        with open(masm) as stream:
+            asm = set(INCLUDE.findall(stream.read()))
         hasm = set(HASM.findall(open(os.path.join(REPO, src)).read()))
         funcs = []
-        for name, _, _ in symbols(obj):
+        raw = Counter()
+        for name, _, _ in symbols(obj, raw):
             if name in by_name and by_name[name][0] not in seen:
                 addr, size = by_name[name]
                 seen.add(addr)
                 funcs.append((name, addr, size, name not in asm or name in hasm))
-        data = [(s, n, True) for s, n in data_sections(obj)]
+        data = list(owned_data(data_sections(obj), raw))
         if funcs or data:
             units.append((unit, src, sorted(funcs, key=lambda f: f[1]), data))
     rest = sorted((addr, name, size) for addr, (name, size) in linked.items() if addr not in seen)

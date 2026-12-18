@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 os.environ["STAGECOACH_PROJECT"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "stagecoach.toml")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -87,6 +88,26 @@ class Parsing(unittest.TestCase):
         self.assertEqual(od.image_data(text),
                          [(".rodata", 0x24), (".sbss", 4), (".bss", 0x10000), (".sdata", 8)])
 
+    def test_assembler_source(self):
+        for mode, suffix in [("gas", ".gas.s"), ("maspsx", ".masm")]:
+            with patch.object(od.batch, "unit_assembler", return_value=mode):
+                self.assertEqual(od.assembler_input("unit", "main", "unit"), "unit" + suffix)
+
+    def test_assembly_data_size_comes_from_real_object(self):
+        table = """1: 0000 0 SECTION LOCAL DEFAULT 1 .text
+2: 0000 0 SECTION LOCAL DEFAULT 4 .rodata
+3: 0000 1 OBJECT GLOBAL DEFAULT 4 msg.NON_MATCHING
+4: 0000 8 OBJECT GLOBAL DEFAULT 4 msg
+5: 0000 16 OBJECT GLOBAL DEFAULT 1 fun.NON_MATCHING
+6: 0000 16 FUNC GLOBAL DEFAULT 1 fun"""
+        raw = od.raw_sizes(table)
+        self.assertEqual(raw, {".rodata": 8})
+        self.assertEqual(od.measures([], list(od.owned_data([(".rodata", 12)], raw)))["matched_data"], 4)
+        with self.assertRaises(ValueError):
+            list(od.owned_data([(".rodata", 4)], raw))
+        with self.assertRaises(ValueError):
+            od.raw_sizes(table.replace("4 msg\n", "4 other\n"))
+
     def test_include_lines(self):
         masm = ('.include "include/macro.inc"\n'
                 '.include "asm/usa/dat00/nonmatchings/3F24/_start.s"\n'
@@ -97,7 +118,9 @@ class Parsing(unittest.TestCase):
         units = od.unit_files("/b", "src/*.c")
         for name, src, obj, masm in units:
             self.assertTrue(name.startswith("main/"), name)
-            self.assertTrue(obj.endswith(".c.o") and masm.endswith(".masm"))
+            self.assertTrue(obj.endswith(".c.o"))
+            kind = od.batch.unit_assembler(*name.split("/"))
+            self.assertTrue(masm.endswith(".gas.s" if kind == "gas" else ".masm"))
         units = od.unit_files("/b", "src/dat00/*.c")
         self.assertTrue(all(n.startswith("dat00/") for n, *_ in units))
 

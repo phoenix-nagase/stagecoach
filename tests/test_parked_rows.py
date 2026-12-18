@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ["STAGECOACH_PROJECT"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "stagecoach.toml")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -39,9 +40,10 @@ class Parked(unittest.TestCase):
     @unittest.skipUnless(os.path.exists(os.path.join(tags.REPO, "drafts", "parked.txt")),
                          "no drafts/parked.txt in this checkout")
     def test_real_file_rows_are_well_formed(self):
-        with open(os.path.join(tags.REPO, "drafts", "parked.txt")) as f:
+        actual = batch.project.load(os.path.join(tags.REPO, "stagecoach.toml"))
+        with patch.object(batch, "P", actual), open(os.path.join(tags.REPO, "drafts", "parked.txt")) as f:
             for prog, func, tg, line in tags.parked_rows(f.read()):
-                self.assertIn(prog, ("main", "dat00", "dat01"), line)
+                self.assertIn(prog, actual.program_names(), line)
                 self.assertRegex(func, r"^\w+$")
                 for t in tg:
                     self.assertRegex(t, r"^(pass:(fable|opus-structure|opus-registers|opus-dumps|sonnet|sonnet-lead)|"
