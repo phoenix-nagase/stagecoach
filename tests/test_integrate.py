@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Checks of tools/integrate.py that need no build:  python3 tools/tests/test_integrate.py"""
+import json
+from pathlib import Path
 import os
 import sys
 import tempfile
@@ -12,6 +14,22 @@ import rename  # noqa: E402
 
 
 class Integrate(unittest.TestCase):
+    def test_legacy_and_scoped_matches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = [dict(func="f", prog="main", matched=True)]
+            paths = [root / "f.c"]
+            for prog in ("a", "b"):
+                rows.append(dict(func="f", prog=prog, matched=True, layout=2, addr="0x1234"))
+                paths.append(root / prog / "00001234/f.c")
+            for path in paths:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            (root / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            files, programs = integrate.candidates([tmp, tmp])
+            self.assertEqual(files, list(map(str, paths)))
+            self.assertEqual([programs[f] for f in files], ["main", "a", "b"])
+
     def test_comment_above_is_carried(self):
         with tempfile.TemporaryDirectory() as d:
             c = os.path.join(d, "func_80000000.c")

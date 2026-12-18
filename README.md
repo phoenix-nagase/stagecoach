@@ -100,7 +100,7 @@ docstring at the top of each file describes it in full.
 |  | `tags.py` | the compiler-steering forms' tags, and their lint; `--perframe` the amounts per step a port with delta time converts, and the lines that look like one untagged |
 |  | `stubs.py` | the assembly stubs against the parked list |
 |  | `checkdrafts.py` | parked drafts that no longer compile (with the project file's compiler) |
-| Language models | `llmloop.py` | a model converts functions, with compiler feedback each round; a match must also pass the build's own syntax check (else its error is the next round's feedback) |
+| Language models | `llmloop.py` | a model converts functions in [resumable runs](docs/loop-runs.md), with compiler feedback each round; a match must also pass the build's own syntax check (else its error is the next round's feedback) |
 |  | `llmname.py` | names and struct fields from a model, by batch |
 |  | `llmcost.py` | prices, keys and an optional spending ledger |
 | Porting | `hostlint.py` | in a native port's 64-bit build, C that reaches into records by the console's offsets, strides or sizes |
