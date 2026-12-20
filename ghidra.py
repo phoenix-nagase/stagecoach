@@ -12,10 +12,10 @@ ends. Its output is for reading, not for matching.
     tools/ghidra.py <program> --force          # analyse again (after renames or new symbols)
     tools/ghidra.py <program> --check-protos   # where Ghidra and functions.h disagree
 
-It imports the linked ELF (build/<region>/<program>.elf), which carries every
-function and global by name, sets $gp, runs Ghidra's analysis headless and
+It imports a temporary copy of build/<region>/<program>.elf without the
+.NON_MATCHING markers over code, sets $gp, runs Ghidra headless and
 writes build/ghidra/<program>/<name>.c. The analysis takes a few minutes per
-program and is kept until --force.
+program. Changing the ELF, region, $gp or data islands refreshes the cache.
 
 --check-protos lists the functions whose prototype in the program's
 functions.h says `void` where Ghidra sees a value returned, or has fewer
@@ -29,11 +29,13 @@ GHIDRA_HOME and JAVA_HOME.
 """
 import argparse
 import glob
+import hashlib
 import os
 import re
-import shutil
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -67,6 +69,11 @@ def java_env():
     return env
 
 
+def exported_paths(out):
+    # DecompExport adds an address suffix for collisions on case-insensitive volumes.
+    return {re.sub(r"@0x[0-9a-f]+$", "", p.stem): p for p in Path(out).glob("*.c")}
+
+
 def check_protos(program, out):
     own = P.own_include(program)
     hdr = os.path.join(REPO, own, "functions.h") if own else ""
@@ -84,8 +91,7 @@ def check_protos(program, out):
     stubs = set()
     for path in glob.glob(os.path.join(REPO, src)):
         stubs |= set(re.findall(r'INCLUDE_ASM\("[^"]+",\s*(\w+)\)', open(path).read()))
-    for path in sorted(glob.glob(os.path.join(out, "*.c"))):
-        name = os.path.basename(path)[:-2]
+    for name, path in sorted(exported_paths(out).items()):
         if name not in protos:
             continue
         m = re.search(r"^(\w[\w\s\*]*?)\s+" + re.escape(name) + r"\(([^)]*)\)", open(path).read(), re.M)
@@ -101,6 +107,97 @@ def check_protos(program, out):
             print(f"{name}\t{where}\theader {n} parameters, Ghidra sees {seen}")
 
 
+def data_islands(program):
+    """Some embedded data carries a function symbol for the matching build."""
+    parked = Path(REPO, "drafts", "parked.txt")
+    if not parked.is_file():
+        return set()
+    import tags
+    return {name for prog, name, labels, _ in tags.parked_rows(parked.read_text())
+            if prog == program and "asm:data" in labels}
+
+
+def analysis_elf(elf, directory, data):
+    """Remove conflicting names only in the copy imported by Ghidra."""
+    table = subprocess.check_output(["mipsel-linux-gnu-readelf", "-sW", elf], text=True)
+    functions = set()
+    markers = set()
+    for line in table.splitlines():
+        cols = line.split()
+        if len(cols) < 8 or not cols[6].isdigit():
+            continue
+        name = cols[7]
+        if cols[3] == "FUNC" and not name.endswith(".NON_MATCHING"):
+            functions.add(name)
+        elif name.endswith(".NON_MATCHING"):
+            markers.add(name)
+    islands = functions & data
+    functions -= islands
+    # Marker objects hide functions. Compiler and linker labels can also
+    # become primary names, causing distinct exports to overwrite each other.
+    skip = {"gcc2_compiled.", "__gnu_compiled_c", elf.stem + "_TEXT_START",
+            elf.stem + "_RODATA_END"}
+    skip.update(markers & {name + ".NON_MATCHING" for name in functions})
+    # Data embedded in code keeps its OBJECT marker instead of the FUNC alias.
+    skip.update(name for name in islands if name + ".NON_MATCHING" in markers)
+    target = directory / elf.name
+    if target.resolve() == elf.resolve():
+        raise ValueError("analysis copy must be separate from the build ELF")
+    subprocess.run(["mipsel-linux-gnu-objcopy",
+                    *("--strip-symbol=" + name for name in sorted(skip)), elf, target],
+                   check=True)
+    return target, functions
+
+
+def export(program, region, force=False):
+    elf = Path(REPO, "build", region, program + ".elf")
+    if not elf.is_file():
+        sys.exit(f"no {elf.relative_to(REPO)}; run make first")
+    root = Path(REPO, "build", "ghidra")
+    out = root / program
+    gp = f"{GP_VALUE[program]:x}"
+    data = data_islands(program)
+    key = f"v1 {region} {gp} {sorted(data)} {hashlib.sha256(elf.read_bytes()).hexdigest()}"
+    stamp = out / ".source"
+    if not force and stamp.is_file() and stamp.read_text() == key and any(out.glob("*.c")):
+        return out
+
+    proj = root / "project"
+    proj.mkdir(parents=True, exist_ok=True)
+    log = root / (program + ".log")
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        clean, expected = analysis_elf(elf, Path(tmp), data)
+        staged = Path(tmp, "exports")
+        cmd = [find_headless(), proj, program, "-import", clean, "-overwrite",
+               "-scriptPath", Path(REPO, "tools", "ghidra"),
+               "-preScript", "DecompSetGp.java", gp,
+               "-postScript", "DecompExport.java", staged]
+        with log.open("w") as f:
+            r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, env=java_env())
+        tail = [line for line in log.read_text(errors="replace").splitlines()
+                if "exported" in line or "ERROR" in line]
+        print("\n".join(tail[-5:]) or f"see {log.relative_to(REPO)}")
+        exported = exported_paths(staged)
+        if r.returncode or not exported or not any("exported " in line for line in tail):
+            sys.exit(f"Ghidra failed; see {log.relative_to(REPO)}")
+        missing = sorted(expected - exported.keys())
+        print(f"{len(expected) - len(missing)}/{len(expected)} named ELF functions exported")
+        if missing:
+            print("warning: missing exports: " + ", ".join(missing[:10]), file=sys.stderr)
+            (staged / "missing.txt").write_text("\n".join(missing) + "\n")
+        (staged / ".source").write_text(key)
+        previous = Path(tmp, "previous")
+        if out.exists():
+            out.rename(previous)
+        try:
+            staged.rename(out)
+        except OSError:
+            if previous.exists():
+                previous.rename(out)
+            raise
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("program", choices=sorted(GP_VALUE))
@@ -111,34 +208,16 @@ def main():
                     help="list prototypes Ghidra's reading disagrees with")
     args = ap.parse_args()
 
-    out = os.path.join(REPO, "build", "ghidra", args.program)
-    if args.force or not glob.glob(os.path.join(out, "*.c")):
-        elf = os.path.join(REPO, "build", args.region, f"{args.program}.elf")
-        if not os.path.exists(elf):
-            sys.exit(f"no {os.path.relpath(elf, REPO)}; run make first")
-        proj = os.path.join(REPO, "build", "ghidra", "project")
-        os.makedirs(proj, exist_ok=True)
-        shutil.rmtree(out, ignore_errors=True)
-        cmd = [find_headless(), proj, args.program, "-import", elf, "-overwrite",
-               "-scriptPath", os.path.join(REPO, "tools", "ghidra"),
-               "-preScript", "DecompSetGp.java", f"{GP_VALUE[args.program]:x}",
-               "-postScript", "DecompExport.java", out]
-        log = os.path.join(REPO, "build", "ghidra", f"{args.program}.log")
-        with open(log, "w") as f:
-            r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, env=java_env())
-        tail = [l for l in open(log, errors="replace") if "exported" in l or "ERROR" in l]
-        print("".join(tail[-5:]).strip() or f"see {os.path.relpath(log, REPO)}")
-        if r.returncode != 0 or not glob.glob(os.path.join(out, "*.c")):
-            sys.exit(f"Ghidra failed; see {os.path.relpath(log, REPO)}")
+    out = export(args.program, args.region, args.force)
     if args.check_protos:
         check_protos(args.program, out)
     elif args.func:
-        path = os.path.join(out, args.func + ".c")
-        if not os.path.exists(path):
+        path = exported_paths(out).get(args.func)
+        if path is None:
             sys.exit(f"no decompilation for {args.func} (try --force after a rename)")
-        sys.stdout.write(open(path).read())
+        sys.stdout.write(path.read_text())
     else:
-        print(f"{len(glob.glob(os.path.join(out, '*.c')))} functions in {os.path.relpath(out, REPO)}")
+        print(f"{len(exported_paths(out))} functions in {os.path.relpath(out, REPO)}")
 
 
 if __name__ == "__main__":
