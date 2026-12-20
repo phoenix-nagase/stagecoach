@@ -290,6 +290,8 @@ class Project:
                               macros=tuple(r.get("macros", [])), pieces=r.get("pieces", 0))
             except KeyError as e:
                 raise ProjectError(f"{path}: a [[releases]] has no {e.args[0]}") from None
+            if rel.tag in self.releases:
+                raise ProjectError(f"{path}: duplicate release {rel.tag!r}")
             self.releases[rel.tag] = rel
         self.reference = game.get("reference") or next(iter(self.releases), "")
         if self.reference and self.releases and self.reference not in self.releases:
@@ -384,6 +386,23 @@ class Project:
         return out
 
     # -- releases
+    def region_gp(self, name, region, *, root=None):
+        """Return a release override, or None to use the project's gp."""
+        if region == self.reference:
+            return None
+        boot = self.program(name).boot
+        path = os.path.join(root or self.root, "config", region,
+                            "gp.ld" if boot else name + ".yaml")
+        if not os.path.isfile(path):
+            return None
+        with open(path) as f:
+            text = f.read()
+        if boot:
+            text = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
+        key = r"\b_gp\s*=" if boot else r"^\s*gp_value:"
+        m = re.search(key + r"\s*(0[xX][\da-fA-F]+|\d+)\b", text, re.M)
+        return int(m[1], 0) if m else None
+
     def release(self, tag):
         try:
             return self.releases[tag]

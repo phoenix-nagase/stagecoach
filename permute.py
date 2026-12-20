@@ -227,7 +227,7 @@ def preprocess(draft, d, program, unit, func, region, compiler, name="base.c", q
             f.write(unit_text + "\n" + text)
     cpp = [os.path.join(toolchain, "cpp"), *project.cpp_flags(compiler), "-P"] + list(
            project.implied_defines(compiler)) + [
-           "-DPERMUTER", trycc.region_def(region), "-I" + os.path.join(REPO, "include"),
+           "-DPERMUTER", trycc.region_def(region), "-I" + os.path.join(REPO, P.include_root),
            "-I" + os.path.dirname(os.path.abspath(draft))]
     base = os.path.join(d, name)
     if quiet:

@@ -69,7 +69,10 @@ $(addprefix $(BUILD)/,$(addsuffix .o,$(C_FILES))): $(HEADERS) $(STUB_ASM)
 # tools/stale.py removes what could be stale (not in a dry run).
 ifneq ($(filter all verify,$(or $(MAKECMDGOALS),all)),)
 ifeq ($(findstring n,$(firstword -$(MAKEFLAGS))),)
-STALE := $(shell $(PYTHON) tools/stale.py $(REGION))
+STALE := $(shell $(PYTHON) tools/stale.py $(REGION) >/dev/null || echo failed)
+ifneq ($(STALE),)
+$(error stale.py failed for $(REGION))
+endif
 endif
 endif
 

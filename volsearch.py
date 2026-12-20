@@ -32,10 +32,16 @@ def main():
     ap.add_argument("source")
     ap.add_argument("addr")
     ap.add_argument("size")
-    ap.add_argument("-G", default="0")
+    ap.add_argument("-G", help="override the unit's small-data threshold")
+    ap.add_argument("-p", "--program", help="program for overlapping overlays")
+    ap.add_argument("--region", help="release to compare against")
     ap.add_argument("--max", type=int, default=4, help="largest subset to try")
     args = ap.parse_args()
 
+    options = []
+    for flag, value in (("-G", args.G), ("-p", args.program), ("--region", args.region)):
+        if value is not None:
+            options.extend([flag, value])
     text = open(args.source).read()
     decls = [(m.start(), m.end(), (m.group(1) or "") + m.group(2), m.group(3))
              for m in DECL.finditer(text) if "(" not in m.group(0)]
@@ -52,15 +58,16 @@ def main():
                 s, e, typ, name = decls[i]
                 ext, _, base = typ.rpartition("extern ")
                 out = out[:s] + f"{'extern ' if _ else ''}volatile {base} {name};" + out[e:]
-            with tempfile.NamedTemporaryFile("w", suffix=".c", delete=False) as f:
+            with tempfile.NamedTemporaryFile("w", suffix=".c") as f:
                 f.write(out)
-                path = f.name
-            r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "trycc.py"),
-                                path, args.addr, args.size, "-G", args.G],
-                               capture_output=True, text=True).stdout
-            os.unlink(path)
+                f.flush()
+                r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "trycc.py"),
+                                    f.name, args.addr, args.size, *options],
+                                   capture_output=True, text=True)
             tried += 1
-            if "MATCH" in r or ("only" in r and "relocated" in r):
+            if r.returncode == 0:
+                if "MATCH except" in r.stdout:
+                    print(r.stdout.strip())
                 chosen = [names[i] for i in subset]
                 print(f"match after {tried} tries, volatile: {', '.join(chosen) or 'none'}")
                 return 0

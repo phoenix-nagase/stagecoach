@@ -75,13 +75,17 @@ README_ROWS = {p.name: p.description for p in P.programs.values()}
 PROGRAMS = [(p.name, p.text, p.source_glob) for p in P.programs.values()]
 
 
-def functions(elf, text):
-    """name -> size for every function symbol in the code region."""
+def symbol_lines(elf):
     r = subprocess.run([CROSS + "readelf", "-sW", elf], capture_output=True, text=True)
     if r.returncode != 0:
         sys.exit(r.stderr)
+    return r.stdout.splitlines()
+
+
+def functions(elf, text, lines=None):
+    """name -> size for every function symbol in the code region."""
     out = {}
-    for line in r.stdout.splitlines():
+    for line in symbol_lines(elf) if lines is None else lines:
         cols = line.split()
         # Num: Value Size Type Bind Vis Ndx Name
         if len(cols) < 8 or cols[3] != "FUNC":
@@ -94,11 +98,10 @@ def functions(elf, text):
     return out
 
 
-def data_symbols(elf, text):
+def data_symbols(elf, text, lines=None):
     """(data addresses, named ones) in the linked ELF, outside the code."""
-    r = subprocess.run([CROSS + "readelf", "-sW", elf], capture_output=True, text=True)
     by = {}
-    for line in r.stdout.splitlines():
+    for line in symbol_lines(elf) if lines is None else lines:
         c = line.split()
         if len(c) < 8 or c[3] not in ("OBJECT", "NOTYPE") or c[6] in ("UND", "ABS"):
             continue
@@ -284,6 +287,7 @@ def main():
 
     print(f"{BOLD}{P.name} [{args.region}]{RESET}")
     done, stats, extra = {}, {}, {}
+    asm = None if args.brief else parked_asm()
     for prog, text, sources in PROGRAMS:
         elf = os.path.join(REPO, "build", args.region, f"{prog}.elf")
         if not os.path.exists(elf):
@@ -291,11 +295,14 @@ def main():
                 sys.exit(f"{YELLOW}no linked ELF at {os.path.relpath(elf, REPO)}; "
                          f"run `make` first{RESET}")
             continue
-        sizes = functions(elf, text)
+        lines = symbol_lines(elf)
+        sizes = functions(elf, text, lines)
+        if not sizes:
+            sys.exit(f"{prog}: no sized functions in the configured text range of {elf}")
         names = converted(sources)
         mine = {n: s for n, s in sizes.items() if n in names}
-        if P.program(prog).boot:
-            done = mine
+        if args.list:
+            done[prog] = mine
         total_fn, total_by = len(sizes), sum(sizes.values())
         done_fn, done_by = len(mine), sum(mine.values())
         label = "" if P.program(prog).boot else f"{prog}  "
@@ -307,11 +314,12 @@ def main():
         print(f"  {label}named      {named_fn:>5} / {total_fn:<5} "
               f"{GREEN}{100 * named_fn / total_fn:5.1f}%{RESET}")
         stats[prog] = (done_fn, total_fn, done_by, total_by, named_fn)
-        asm = parked_asm()
+        if args.brief:
+            continue
         stubs = [n for n in sizes if n not in names]
         extra[prog] = {
             "left": None if asm is None else sum(1 for n in stubs if (prog, n) not in asm),
-            "data": data_symbols(elf, text),
+            "data": data_symbols(elf, text, lines),
             "raw": raw_offsets(sources),
         }
     if not args.brief:
@@ -319,8 +327,10 @@ def main():
     if args.readme:
         write_readme(stats)
     if args.list:
-        for name in sorted(done, key=lambda n: -done[n]):
-            print(f"    {name:<24} {done[name]:>6} bytes")
+        for prog, mine in done.items():
+            prefix = "" if P.program(prog).boot else prog + "/"
+            for name in sorted(mine, key=lambda n: -mine[n]):
+                print(f"    {prefix + name:<24} {mine[name]:>6} bytes")
 
 
 if __name__ == "__main__":

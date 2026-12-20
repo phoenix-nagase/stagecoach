@@ -18,7 +18,8 @@ word, reported with the symbol, the addend and the address retail has there.
 A symbol with no known address (a reference to the candidate's own .rodata,
 such as a jump table or a string, or to a static) stays masked: only the
 opcode and registers of that word are compared, and the verdict says how many
-were left unchecked.
+were left unchecked. Both MATCH and MATCH except unchecked relocations
+exit zero. Only a verified build confirms the integrated result.
 
 The candidate is compiled as the Makefile compiles the unit that holds the
 address (the unit the split config places there; tools/batch.py reads the
@@ -50,6 +51,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import project  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+P = project.load()
+REF = P.reference
 CROSS = "mipsel-linux-gnu-"
 # The maspsx checkout: the Makefile's MASPSX_DIR, which an environment variable
 # of the same name overrides for both (a path relative to the repository).
@@ -57,7 +60,7 @@ MASPSX_DIR = os.path.join(REPO, os.environ.get("MASPSX_DIR") or os.path.join("to
 # gas on a C unit, as the Makefile's ASFLAGS: always -G0, maspsx alone decides
 # what is reached through $gp.
 AS_CMD = [CROSS + "as", "-EL", "-march=r3000", "-mabi=32", "-I" + REPO,
-          "-I" + os.path.join(REPO, "include"), "-no-pad-sections", "-O0", "-G0"]
+          "-I" + os.path.join(REPO, P.include_root), "-no-pad-sections", "-O0", "-G0"]
 
 
 def maspsx_cmd(g, expand_div=False, aspsx_version=None):
@@ -83,8 +86,6 @@ def cc1_cmd(cc1, g, opt=None, extra=()):
     return [cc1, "-quiet"] + flags + ["-G" + str(g)] + list(extra)
 
 
-P = project.load()
-REF = P.reference
 # The compiler the Makefile runs ([build] compiler) and the -D options its cpp
 # gets; asmdiff.py and the tools built on trycc use them too.
 TOOLCHAIN = P.toolchain()
@@ -298,7 +299,7 @@ def host_check(source, region=REF):
     """cc1 crashes rather than reporting an undeclared name or a conflicting
     declaration; the host compiler says what is wrong. Errors stop the tool;
     an implicit function declaration is printed as a warning and goes on."""
-    r = subprocess.run(HOST_CHECK + [region_def(region), "-I" + os.path.join(REPO, "include"), source],
+    r = subprocess.run(HOST_CHECK + [region_def(region), "-I" + os.path.join(REPO, P.include_root), source],
                        capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         sys.stderr.write(r.stdout + r.stderr)
@@ -439,14 +440,24 @@ def next_function(addr, elf_syms):
 def gp_value(program, region=REF):
     """The program's $gp in a release: config/<region>/gp.ld for the boot
     module, the split file's gp_value for the others."""
-    if region == REF:
-        return GP_VALUE[program]
-    if P.program(program).boot:
-        path, pat = os.path.join(REPO, "config", region, "gp.ld"), r"_gp\s*=\s*(0x[0-9A-Fa-f]+)"
-    else:
-        path, pat = os.path.join(REPO, "config", region, f"{program}.yaml"), r"gp_value:\s*(0x[0-9A-Fa-f]+)"
-    m = re.search(pat, open(path).read()) if os.path.exists(path) else None
-    return int(m.group(1), 16) if m else GP_VALUE[program]
+    override = P.region_gp(program, region, root=REPO)
+    return GP_VALUE[program] if override is None else override
+
+
+def retail_bytes(program, region, addr, size):
+    """Read exactly the requested instructions. Never slice from the end."""
+    off = addr - PROGRAMS[program]
+    if off < 0 or addr % 4 or size <= 0 or size % 4:
+        sys.exit(f"invalid instruction range 0x{addr:08X}+{size} for {program}")
+    target = os.path.join(REPO, "disc", region, program + ".text")
+    if not os.path.isfile(target):
+        sys.exit("no extracted image; run `make setup DISC=...` first")
+    with open(target, "rb") as image:
+        image.seek(off)
+        want = image.read(size)
+    if len(want) != size:
+        sys.exit(f"0x{addr:08X}+{size} runs past the end of the image")
+    return want
 
 
 def check_relocs(obj, want, got, addr, program, table, resolved=None, region=REF):
@@ -637,17 +648,9 @@ def main():
     if not os.path.exists(os.path.join(toolchain, "cc1")):
         sys.exit(f"no {os.path.relpath(toolchain, REPO)}/cc1; run tools/get_toolchain.sh "
                  f"{compiler[len('gcc-'):]}")
-    target = os.path.join(REPO, "disc", args.region, args.program + ".text")
-    if not os.path.exists(target):
-        sys.exit("no extracted image; run `make setup DISC=...` first")
-
-    addr = int(args.addr, 0)
+    want = retail_bytes(args.program, args.region, addr, args.size)
     if args.G is None:
         args.G = str(default_g(args.program, addr, args.region))
-    off = addr - PROGRAMS[args.program]
-    want = open(target, "rb").read()[off:off + args.size]
-    if len(want) != args.size:
-        sys.exit(f"0x{addr:08X}+{args.size} runs past the end of the image")
 
     host_check(args.source, args.region)
 
@@ -656,7 +659,7 @@ def main():
         # The release's macro, as the Makefile's REGION_DEF: a candidate for
         # France reads USA_FRG(...) and MENU_CAPTION as France's build does.
         run([os.path.join(toolchain, "cpp")] + list(project.cpp_flags(compiler)) + list(defines) + [
-             region_def(args.region), "-I" + os.path.join(REPO, "include"), args.source, j("t.i")])
+             region_def(args.region), "-I" + os.path.join(REPO, P.include_root), args.source, j("t.i")])
         run(cc1_cmd(os.path.join(toolchain, "cc1"), args.G, args.O,
                     default_cc1_flags(args.program, addr, args.region))
             + [j("t.i"), "-o", j("t.s")])
@@ -676,7 +679,7 @@ def main():
     nxt = next_function(addr, elf_syms)
     pad = nxt - (addr + args.size) if nxt else 0
     if 0 < pad <= 64:
-        want += open(target, "rb").read()[off + args.size:off + args.size + pad]
+        want = retail_bytes(args.program, args.region, addr, args.size + pad)
     else:
         pad = 0
     if inline_asm:

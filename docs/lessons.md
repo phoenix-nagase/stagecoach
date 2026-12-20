@@ -598,7 +598,7 @@ draft is the one that reproduces retail.
 Give every callee its real return type from the start. `printf` declared
 `void` (no caller used the value) kept one function parked through two
 attempts, and Ghidra's list of void prototypes on functions that set `$v0`
-(`tools/ghidra.py --check-protos`) is the place to look for more.
+(`tools/ghidra.py <program> --check-protos`) is the place to look for more.
 
 Run the permuter on every parked draft that compiles before another attempt
 by hand or by a model. Two ten-minute sweeps cost no model time and gave five

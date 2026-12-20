@@ -12,15 +12,17 @@
 # The compiler is the project file's (`[build] compiler`, default
 # gcc-2.7.2-psx), and cpp gets the defines it implies (tools/project.py
 # compiler prints both).
+case "$1" in -h|--help) sed -n '2,14p' "$0" | sed 's/^# *//'; exit 0;; esac
 R="$(cd "$(dirname "$0")/.." && pwd)"
 cc=$(python3 "$R/tools/project.py" compiler) || exit 1
 T=$R/tools/toolchain/${cc%% *}; cppopts=$(python3 "$R/tools/project.py" cpp) || exit 1
-show=0; args=""
+show=0
 for a in "$@"; do
-    if [ "$a" = "--warnings" ]; then show=1; else args="$args $a"; fi
+    shift
+    if [ "$a" = "--warnings" ]; then show=1; else set -- "$@" "$a"; fi
 done
-set -- $args
-tmp=$(mktemp -d)
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then echo "usage: ccasm.sh candidate.c [G] [--warnings]" >&2; exit 1; fi
+tmp=$(mktemp -d) || exit 1
 # stderr without the warnings (and their `In file included from` context) that
 # come from include/; everything else, errors included, stays.
 quiet() {

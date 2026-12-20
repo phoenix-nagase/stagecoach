@@ -1,9 +1,9 @@
 # Decompiling a function
 
-The build is byte-identical at all times and stays that way by construction:
-every function not yet written in C is included as its original assembly. A
-green build therefore proves nothing on its own. Progress is measured by
-counting how many assembly stubs remain.
+The goal is a byte-identical rebuild after each change. A function can
+still match because its stub includes the original assembly. Check both the
+build verdict and how much of the linked code has a C definition. For a
+short command sequence see [the agent guide](agents.md).
 
 ```sh
 make progress
@@ -35,10 +35,10 @@ tools/trycc.py candidate.c 0x801D2A74 20
 ```
 
 It takes the function's address and size (`tools/showfn.sh --size <func>`
-prints them, with the unit) and reports a per-word diff. It compiles with the
-project file's compiler (`[build] compiler`; `--gcc` tries another) and, unless
-`-G` is given, at the threshold of the unit the split configuration places at
-that address, as the Makefile's per-unit lines give it (`tools/batch.py`).
+prints them, with the unit) and reports a per-word diff. It uses the unit’s compiler, extra cc1 options, assembler and
+small-data threshold from the Makefile, falling back to the project defaults.
+Use `--gcc`, `--as` or `-G` to override them. Use `--expand-div` for a unit
+that requires the divide-by-zero check.
 
 For the two `ACE2.DAT` programs add `-p dat00` or `-p dat01`.
 `tools/showfn.sh func_8005A394`
@@ -1787,8 +1787,10 @@ tools/autodraft.py --min 128 --max 400 --limit 30   # report
 tools/autodraft.py --min 128 --max 400 --apply      # write the matches
 ```
 
-It drafts each function, compiles the draft and compares the bytes, and keeps
-only what reproduces them. Expect that to be almost nothing: across 30
+It drafts boot functions and compares them via trycc. Both exact matches
+and candidates with unchecked relocations are eligible for `--apply`. The
+command edits sources and leaves verification to you. Run `make` afterwards.
+In one sample of 30
 mid-sized functions, none matched verbatim. Its real use is the closeness
 report, which tells you which drafts are a few words away and therefore worth
 finishing by hand.
@@ -1822,7 +1824,15 @@ evidence about compiler flags than any single function.
 Two free sources help before a model is asked to write or retry a function.
 
 `tools/ghidra.py <program>` imports a temporary copy of the linked ELF into
-Ghidra headless with `$gp` set. The copy drops progress markers that overlap
+Ghidra headless with `$gp` set. Run `make` first. For another release, use
+`make REGION=<tag>` and `tools/ghidra.py <program> --region <tag>`. Both
+Ghidra and trycc read that release’s `gp.ld` for the boot program and
+`gp_value` in the program YAML for overlays. Without an override they use
+the project value. Check the `initialized gp` line in
+`build/ghidra/<program>.log` when investigating a bad global reference.
+The export requires confirmation that the pre-script ran.
+
+The copy drops progress markers that overlap
 functions and compiler labels that can hide their names. Keep data embedded
 in code tagged `[asm:data]` in `drafts/parked.txt` so it stays data. The
 build ELF and its progress symbols are unchanged.
@@ -1832,7 +1842,12 @@ missing names in `build/ghidra/<program>/missing.txt`. A new ELF, region,
 `$gp` or data-island list triggers a fresh export. Use `--force` to refresh
 after changing Ghidra itself. A failed run leaves the last export available.
 On case-insensitive filesystems, names that collide get an address suffix.
-Look up either function by its exact symbol name.
+Look up either function by its exact symbol name. For repeated identical
+local names, use the suffixed filename stem for additional copies. Coverage
+counts distinct names. A missing or extra export filename invalidates the
+cache. Each program has one cached release, so finish reading it before
+switching releases. Analysis messages go to stderr. A partial export can
+succeed, so check `missing.txt` and the log for failed decompilations.
 
 The script writes the decompilation
 of each function to `build/ghidra/<program>/<name>.c` (about a minute for
@@ -1840,7 +1855,10 @@ dat00); `tools/ghidra.py dat00 func_X` prints one. m2c stays the starting
 point for a matching draft, since its C follows the assembly. Ghidra follows
 values through the whole function, so read it for what a large function does:
 how many arguments it uses, whether it returns a value, where a loop ends,
-which stack words form one array. `--check-protos` lists the functions whose
+which stack words might form one array. Treat these as hypotheses.
+`--check-protos` compares simple one-line declarations in the program’s
+`functions.h` with available exports. It can miss multiline declarations
+and complex declarators. It lists the functions whose
 header prototype says `void` where Ghidra sees a value returned, or has fewer
 parameters than Ghidra sees used. Each line is a lead to check in the
 assembly: a callee declared `void` that returns a value changes how its

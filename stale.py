@@ -49,7 +49,8 @@ def stale(build, root, include):
             continue
         made = second(obj)
         if second(src) >= made or (src.endswith(".c") and newest_header >= made):
-            out.append(obj)
+            if os.path.dirname(obj) != build:
+                out.append(obj)
     return out
 
 
@@ -58,7 +59,11 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("regions", nargs="*", help="releases (default: the reference)")
     args = ap.parse_args(argv)
-    for region in args.regions or [P.reference]:
+    regions = args.regions or [P.reference]
+    for region in regions:
+        if region not in P.release_tags() or region in ("", ".", "..") or "/" in region:
+            ap.error(f"invalid release {region!r}")
+    for region in regions:
         build = os.path.join(REPO, "build", region)
         if not os.path.isdir(build):
             continue

@@ -20,6 +20,26 @@ dat00 B  g9  gone, no draft
 
 
 class Classify(unittest.TestCase):
+    def test_address_draft_needs_one_parked_owner(self):
+        rows = stubs.find_rows("func_80020000 dat00: still has a draft\n")
+        with tempfile.TemporaryDirectory() as root:
+            os.mkdir(os.path.join(root, "drafts"))
+            for name in ("func_80020000.c", "update.main.c"):
+                open(os.path.join(root, "drafts", name), "w").close()
+            self.assertEqual(stubs.draft_names(root, rows),
+                             {("dat00", "func_80020000"), ("main", "update")})
+            rows.append(("dat01", "func_80020000", None))
+            self.assertEqual(stubs.draft_names(root, rows), {("main", "update")})
+
+    def test_short_rows_use_the_program_after_the_function(self):
+        rows = stubs.find_rows("f1 main: BIOS call [asm:handwritten]\n"
+                               "f1 dat00: 2 words off\n"
+                               "dat00 B f1 second attempt\n")
+        res = stubs.classify({"main": ["f1"], "dat00": ["f1"]}, rows)
+        self.assertEqual(res["main"]["handwritten"], ["f1"])
+        self.assertEqual(res["dat00"]["candidate"], ["f1"])
+        self.assertEqual(res["dat00"]["dup"], ["f1"])
+
     def test_counts_and_problems(self):
         stubs_ = {"main": ["f1", "f2", "f3", "f4"], "dat00": ["g1"], "dat01": []}
         res = stubs.classify(stubs_, stubs.find_rows(ROWS))

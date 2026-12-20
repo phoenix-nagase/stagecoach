@@ -16,12 +16,15 @@ public class DecompExport extends GhidraScript {
         DecompInterface ifc = new DecompInterface();
         int n = 0, failed = 0;
         try {
-            ifc.openProgram(currentProgram);
+            if (!ifc.openProgram(currentProgram)) {
+                throw new IllegalStateException(ifc.getLastMessage());
+            }
             for (Function f : currentProgram.getFunctionManager().getFunctions(true)) {
                 monitor.checkCancelled();
                 DecompileResults res = ifc.decompileFunction(f, 120, monitor);
-                if (res == null || !res.decompileCompleted()) { failed++; continue; }
+                if (res == null || !res.decompileCompleted() || res.getDecompiledFunction() == null) { failed++; continue; }
                 String name = f.getName();
+                if (name.contains("/") || name.contains("\\")) { failed++; continue; }
                 if (new File(out, name + ".c").exists()) {
                     name += "@0x" + Long.toHexString(f.getEntryPoint().getOffset());
                 }

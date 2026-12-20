@@ -17,5 +17,6 @@ public class DecompSetGp extends GhidraScript {
             currentProgram.getProgramContext().setRegisterValue(
                 b.getStart(), b.getEnd(), new RegisterValue(reg, gp));
         }
+        println("initialized gp 0x" + gp.toString(16));
     }
 }

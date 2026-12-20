@@ -446,7 +446,7 @@ def disasm(hexwords):
     with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as f:
         f.write(data)
     try:
-        r = subprocess.run([OBJDUMP, "-D", "-b", "binary", "-m", "mips:3000", "-EL",
+        r = subprocess.run([OBJDUMP, "-D", "-z", "-b", "binary", "-m", "mips:3000", "-EL",
                             f.name], capture_output=True, text=True)
     finally:
         os.unlink(f.name)

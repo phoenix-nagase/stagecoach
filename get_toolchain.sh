@@ -20,6 +20,7 @@
 #   tools/get_toolchain.sh --dry-run <version>   # say what would be built, build nothing
 set -euo pipefail
 
+case "${1:-}" in -h|--help) sed -n '2,20p' "$0" | sed 's/^# *//'; exit 0;; esac
 DRY_RUN=""
 if [ "${1:-}" = "--dry-run" ]; then DRY_RUN=1; shift; fi
 

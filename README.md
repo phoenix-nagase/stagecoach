@@ -11,7 +11,7 @@ apply to any game built with the same toolchain; what the tools know of one
 game (its programs, addresses, releases and disc) is in the game repository's
 `stagecoach.toml` ([the project file](docs/project-file.md)).
 
-The tools and documentation were written with Anthropic's Claude models
+The tools and documentation were originally written with Anthropic's Claude models
 under human direction.
 
 ## Setup
@@ -26,12 +26,19 @@ bash tools/get_toolchain.sh   # the game's GCC (2.7.2 unless stagecoach.toml nam
 
 Building the compiler needs `clang` on macOS or Docker on Linux; the build
 needs GNU binutils for `mipsel-linux-gnu`. The game repository provides a
-`.venv/` with splat, spimdisasm and rabbitizer, a splat-based `Makefile`,
+`.venv/` with splat, spimdisasm, rabbitizer and PyYAML, a splat-based `Makefile`,
 `config/<region>/` (splat configuration, symbol files, `gp.ld`), `src/` and
 `include/` per program, and `stagecoach.toml`. `asm/`, `build/` and `disc/`
 are generated locally. The tools need Python 3.11 or later (`tomllib`;
-make the `.venv` with one, `python3.12 -m venv .venv`); run through their
-shebang, they start again under the repository's `.venv`.
+make the `.venv` with one, `python3.12 -m venv .venv`); use the
+game environment for consistent dependencies. Several tools re-execute
+under the game’s `.venv` automatically. For scripts and agents, activate it
+first with `source .venv/bin/activate` or run `.venv/bin/python tools/<tool>.py`.
+
+## Quick start for agents
+
+See [the agent guide](docs/agents.md) for a short matching loop, exit
+statuses, commands that edit files and the limits of Ghidra exports.
 
 ## Starting a new game
 
@@ -47,9 +54,9 @@ project file, `stagecoach.toml`, through which every tool reads the game.
 
 ## Tools
 
-Every Python tool prints its usage with `--help` (`psxexe.py` and `_venv.py`
-are modules the others import), each shell script in its header comment; the
-docstring at the top of each file describes it in full.
+Run executable tools with `--help` from the configured game root.
+`psxexe.py`, `looprun.py` and `_venv.py` are support modules. See
+[analysis/README.md](analysis/README.md) before using the historical scripts.
 
 | Area | Tool | What it does |
 |---|---|---|
@@ -64,15 +71,15 @@ docstring at the top of each file describes it in full.
 |  | `ungpopt.py` | puts back the function bodies cc1 defers to the end of its output under a non-zero `-G` |
 |  | `bininc.py` | a binary object's bytes as a generated initialiser list |
 |  | `ldalign.py` | the alignment of each C object's `.bss`, and of the cleared data's start and end, in a generated linker script |
-|  | `gasprep.py` | cc1's output prepared for gas itself (`move` as `addu`, `.rdata` as `.rodata`), for a unit the Makefile assembles without maspsx (`ASSEMBLER := gas`) |
+|  | `gasprep.py` | cc1's output prepared for gas itself (`move` as `addu`, `.rdata` preserved), for a unit the Makefile assembles without maspsx (`ASSEMBLER := gas`) |
 | Comparing | `trycc.py` | compiles one function as the Makefile compiles its unit (the unit's compiler, `-G` and assembler, else the project file's) and diffs it against retail, relocations resolved; the program is the one whose image holds the address |
 |  | `asmdiff.py` | retail and a candidate side by side, aligned (trycc's compiler and flags) |
 |  | `showfn.py`, `showfn.sh` | a function's assembly, one instruction per line, from the split or the built ELF |
 |  | `ccasm.sh` | what a candidate compiles to, with the project file's compiler |
 | Compiler internals | `ccdump.py` | cc1's RTL dumps (the project file's compiler), read for a register or scheduling difference |
 |  | `permute.py` | decomp-permuter on a close draft, built as `make` builds the unit (its compiler, cc1 options, assembler; GTE macros too), or `--reorder` to try every order of the statements of a block; `--time` is a hard limit on it and its workers |
-|  | `volsearch.py` | which globals a function treats as volatile |
-| Drafting | `autodraft.py` | m2c drafts (context: `ctx.c`, the boot program's headers) that already match, compiled as trycc does |
+|  | `volsearch.py` | tries subsets of volatile globals against the compiled bytes |
+| Drafting | `autodraft.py` | m2c drafts (context: `ctx.c`, the boot program's headers) compared by trycc, with unchecked relocations reported separately |
 |  | `idioms.py` | functions whose assembly is an unambiguous C idiom |
 |  | `families.py` | functions grouped by instruction shape, for batches |
 |  | `siblings.py` | the converted functions most like one still in assembly |
@@ -92,7 +99,7 @@ docstring at the top of each file describes it in full.
 |  | `commons.py` | the definitions that place a program's commons where retail has them |
 |  | `datacheck.sh` | the checks after each unit's data move |
 | Releases | `regionmap.py` | another release's configuration from the reference one |
-|  | `allregions.sh` | splits and builds every release, stale files removed first |
+|  | `allregions.sh` | maps, splits and verifies selected releases, failing on missing extractions or build errors |
 | Project | `project.py` | the game's `stagecoach.toml`, read once for every tool; the compiler and the cpp defines it implies |
 |  | `_venv.py` | runs a tool again under the repository's `.venv` when started by another Python |
 | Progress | `progress.py` | `make progress`: functions, bytes and names in C, and the other measures |
@@ -133,6 +140,7 @@ docstring at the top of each file describes it in full.
 ## Tests
 
 ```sh
+python3 -m pip install PyYAML   # in a Python 3.11+ virtual environment
 python3 -m unittest discover -s tests -p "test_*.py"   # Python 3.11 or later
 ```
 
@@ -142,9 +150,18 @@ game data or project file is needed (the tests read
 compiler skip without it, and the check of the game's parked list skips where
 there is no `drafts/parked.txt`.
 
+To exercise the Java scripts against a synthetic MIPS ELF, install Ghidra
+and MIPS binutils and run the following from the Stagecoach checkout.
+Set `GHIDRA_HOME` to the directory containing `support/analyzeHeadless`
+if Ghidra is outside the usual Homebrew paths.
+
+```sh
+STAGECOACH_TEST_GHIDRA=1 python3 -m unittest discover -s tests -p test_ghidra.py
+```
+
 ## Licence
 
 MIT ([`LICENSE`](LICENSE)), except the `patches/gcc-*-macos.sh` scripts, which are
 adapted from [old-gcc](https://github.com/decompals/old-gcc)'s build script
-and follows its terms. maspsx, decomp-permuter, the compiler and m2c are
+and follow its terms. maspsx, decomp-permuter, the compiler and m2c are
 fetched separately and keep their own licences.
