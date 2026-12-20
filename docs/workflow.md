@@ -1821,8 +1821,20 @@ evidence about compiler flags than any single function.
 
 Two free sources help before a model is asked to write or retry a function.
 
-`tools/ghidra.py <program>` imports the linked ELF into Ghidra headless, with
-every function and global by name and `$gp` set, and writes its decompilation
+`tools/ghidra.py <program>` imports a temporary copy of the linked ELF into
+Ghidra headless with `$gp` set. The copy drops progress markers that overlap
+functions and compiler labels that can hide their names. Keep data embedded
+in code tagged `[asm:data]` in `drafts/parked.txt` so it stays data. The
+build ELF and its progress symbols are unchanged.
+
+The script reports coverage against the named ELF functions and lists any
+missing names in `build/ghidra/<program>/missing.txt`. A new ELF, region,
+`$gp` or data-island list triggers a fresh export. Use `--force` to refresh
+after changing Ghidra itself. A failed run leaves the last export available.
+On case-insensitive filesystems, names that collide get an address suffix.
+Look up either function by its exact symbol name.
+
+The script writes the decompilation
 of each function to `build/ghidra/<program>/<name>.c` (about a minute for
 dat00); `tools/ghidra.py dat00 func_X` prints one. m2c stays the starting
 point for a matching draft, since its C follows the assembly. Ghidra follows

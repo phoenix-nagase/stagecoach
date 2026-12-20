@@ -5,7 +5,8 @@ import ghidra.app.decompiler.DecompileResults;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.listing.Function;
 import java.io.File;
-import java.io.PrintWriter;
+import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 
 public class DecompExport extends GhidraScript {
     @Override
@@ -13,16 +14,23 @@ public class DecompExport extends GhidraScript {
         File out = new File(getScriptArgs()[0]);
         out.mkdirs();
         DecompInterface ifc = new DecompInterface();
-        ifc.openProgram(currentProgram);
         int n = 0, failed = 0;
-        for (Function f : currentProgram.getFunctionManager().getFunctions(true)) {
-            if (monitor.isCancelled()) break;
-            DecompileResults res = ifc.decompileFunction(f, 120, monitor);
-            if (res == null || !res.decompileCompleted()) { failed++; continue; }
-            try (PrintWriter w = new PrintWriter(new File(out, f.getName() + ".c"))) {
-                w.print(res.getDecompiledFunction().getC());
+        try {
+            ifc.openProgram(currentProgram);
+            for (Function f : currentProgram.getFunctionManager().getFunctions(true)) {
+                monitor.checkCancelled();
+                DecompileResults res = ifc.decompileFunction(f, 120, monitor);
+                if (res == null || !res.decompileCompleted()) { failed++; continue; }
+                String name = f.getName();
+                if (new File(out, name + ".c").exists()) {
+                    name += "@0x" + Long.toHexString(f.getEntryPoint().getOffset());
+                }
+                Files.writeString(new File(out, name + ".c").toPath(),
+                    res.getDecompiledFunction().getC(), StandardOpenOption.CREATE_NEW);
+                n++;
             }
-            n++;
+        } finally {
+            ifc.dispose();
         }
         println("exported " + n + " functions, " + failed + " failed");
     }
