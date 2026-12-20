@@ -26,7 +26,7 @@ emulates. Check that first, from the binary
 
 - A git repository with Stagecoach as the `tools/` submodule and the
   toolchain built (README, "Setup").
-- `.venv/` with splat, spimdisasm and rabbitizer, from a Python of 3.11 or
+- `.venv/` with splat, spimdisasm, rabbitizer and PyYAML, from a Python of 3.11 or
   later (the tools read `stagecoach.toml` with `tomllib`; macOS's
   `python3` is 3.9): copy `requirements.txt`, then
   `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
@@ -181,8 +181,12 @@ measures. A candidate is named after its stub: `drafts/func_80010100.c`
 defines `func_80010100`, which is how `integrate.py` finds the stub it
 replaces; `rename.py` gives it a real name afterwards. Parked functions go
 in `drafts/parked.txt` (`<program> <unit> <function> <what differs>`, or
-`<function> <program>: <what differs>`; the formats `stubs.py` and `batch.py` read) and drafts in `drafts/`; a game
-with no parked list yet has nothing for `stubs.py` to check. Run
+`<function> <program>: <what differs>`) and drafts in `drafts/`. Both
+`stubs.py` and `batch.py` read either row format. Once a parked list exists,
+`stubs.py` checks every stub against it. A missing row can mean the function
+has yet to be tried. A converted function may keep its row while it has a
+`<function>.<program>.c` draft or a `func_XXXXXXXX.c` draft whose parked
+rows identify a single program. Run
 `tools/tags.py --lint` and `tools/audit.py . tools` before each push.
 
 ## 6. Other releases

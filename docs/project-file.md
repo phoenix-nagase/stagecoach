@@ -1,8 +1,8 @@
 # The project file
 
-Every tool reads the game through `project.py`, from `stagecoach.toml` at
+Project-aware tools read the game through `project.py`, from `stagecoach.toml` at
 the game repository's root (the directory above `tools/`; the environment
-variable `STAGECOACH_PROJECT` names another file). `tools/project.py show`
+variable `STAGECOACH_PROJECT` selects another TOML file, leaving the game root unchanged). `tools/project.py show`
 prints what the tools read. Addresses are the reference release's; a range is
 `[start, end]`, end exclusive.
 
@@ -29,7 +29,7 @@ prints what the tools read. Addresses are the reference release's; a range is
 | `sdata_g` | the `-G` most of its units are built with (the Makefile's per-unit lines decide each unit's: `batch.py`, `gp_units`; `trycc.py` uses that of the unit holding the address) |
 | `[programs.<name>.decl_headers]` | `prefix = "<header>.h"`: for a program whose shared declarations are split by subsystem, the header a new declaration several units use goes in when no header is named for its prefix; a whole name as key overrides its prefix's (`decls.py`, `home`) |
 | `doc`, `description`, `category` | its document, its row in README.md's Status table (`progress.py --readme`), its category in an objdiff report |
-| `[[releases]]` | one per release, in build order |
+| `[[releases]]` | one per release with a unique tag, in build order |
 | `tag`, `boot` | its short name (`config/<tag>/`, `disc/<tag>/`) and the boot file `SYSTEM.CNF` names |
 | `date` | the volume's creation date, `YYYYMMDD`, for a release that keeps another's boot file name |
 | `version` | the version name a progress tracker shows (default: the boot file) |
@@ -40,7 +40,9 @@ The conventions the file does not state: a program's image is
 `disc/<release>/<name>.text` and its link `build/<release>/<name>.elf`, its
 splat configuration `config/<release>/<name>.yaml` and linker script
 `<name>.ld`; the boot program's `$gp` in another release is in
-`config/<release>/gp.ld`, the others' in their yaml's `gp_value`.
+`config/<release>/gp.ld`, the others' in their yaml's `gp_value`. Use literal integer values.
+`trycc.py` and `ghidra.py` fall back to the project’s `gp` when no override
+is found.
 
 Hooks are Python files in the game repository that the project file names;
 `project.load().hook(key)` imports one. There is one:

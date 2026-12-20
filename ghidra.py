@@ -9,7 +9,7 @@ ends. Its output is for reading, not for matching.
 
     tools/ghidra.py <program>                  # analyse the program, export every function
     tools/ghidra.py <program> <function>       # print one function's decompilation
-    tools/ghidra.py <program> --force          # analyse again (after renames or new symbols)
+    tools/ghidra.py <program> --force          # analyse again (after upgrading Ghidra)
     tools/ghidra.py <program> --check-protos   # where Ghidra and functions.h disagree
 
 It imports a temporary copy of build/<region>/<program>.elf without the
@@ -51,7 +51,7 @@ def find_headless():
     cands = [os.path.join(home, "support", "analyzeHeadless")] if home else []
     cands += ["/usr/local/opt/ghidra/libexec/support/analyzeHeadless",
               "/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless"]
-    for c in reversed(cands):
+    for c in cands:
         if os.path.exists(c):
             return c
     sys.exit("Ghidra not found: brew install ghidra, or set GHIDRA_HOME")
@@ -71,16 +71,20 @@ def java_env():
 
 def exported_paths(out):
     # DecompExport adds an address suffix for collisions on case-insensitive volumes.
-    return {re.sub(r"@0x[0-9a-f]+$", "", p.stem): p for p in Path(out).glob("*.c")}
+    paths = {}
+    for path in sorted(Path(out).glob("*.c")):
+        name = re.sub(r"@0x[0-9a-f]+$", "", path.stem)
+        # Distinct local functions may have exactly the same spelling.
+        paths[path.stem if name in paths else name] = path
+    return paths
 
 
 def check_protos(program, out):
-    own = P.own_include(program)
-    hdr = os.path.join(REPO, own, "functions.h") if own else ""
+    hdr = os.path.join(REPO, P.program(program).functions)
     if not os.path.exists(hdr):
-        sys.exit(f"{program} has no include/{program}/functions.h")
+        sys.exit(f"{program} has no {P.program(program).functions}")
     protos = {}
-    for line in open(hdr):
+    for line in Path(hdr).read_text().splitlines():
         m = re.match(r"\s*(?:extern\s+)?([\w\s\*]+?)\s*\b(\w+)\s*\(([^)]*)\)\s*;", line)
         if not m:
             continue
@@ -90,11 +94,11 @@ def check_protos(program, out):
     src = P.program(program).source_glob
     stubs = set()
     for path in glob.glob(os.path.join(REPO, src)):
-        stubs |= set(re.findall(r'INCLUDE_ASM\("[^"]+",\s*(\w+)\)', open(path).read()))
+        stubs |= set(re.findall(r'INCLUDE_ASM\("[^"]+",\s*(\w+)\)', Path(path).read_text()))
     for name, path in sorted(exported_paths(out).items()):
         if name not in protos:
             continue
-        m = re.search(r"^(\w[\w\s\*]*?)\s+" + re.escape(name) + r"\(([^)]*)\)", open(path).read(), re.M)
+        m = re.search(r"^[ \t]*(\w[\w \t\*]*?)\b" + re.escape(name) + r"\(([^)]*)\)", path.read_text(), re.M)
         if not m:
             continue
         args = m.group(2).strip()
@@ -139,7 +143,7 @@ def analysis_elf(elf, directory, data):
             elf.stem + "_RODATA_END"}
     skip.update(markers & {name + ".NON_MATCHING" for name in functions})
     # Data embedded in code keeps its OBJECT marker instead of the FUNC alias.
-    skip.update(name for name in islands if name + ".NON_MATCHING" in markers)
+    skip.update(islands)
     target = directory / elf.name
     if target.resolve() == elf.resolve():
         raise ValueError("analysis copy must be separate from the build ELF")
@@ -149,18 +153,29 @@ def analysis_elf(elf, directory, data):
     return target, functions
 
 
+def export_index(out):
+    """Detect removed or replaced filenames without reading every C file."""
+    return "\n".join(sorted(p.name for p in Path(out).glob("*.c")))
+
+
 def export(program, region, force=False):
     elf = Path(REPO, "build", region, program + ".elf")
     if not elf.is_file():
         sys.exit(f"no {elf.relative_to(REPO)}; run make first")
     root = Path(REPO, "build", "ghidra")
     out = root / program
-    gp = f"{GP_VALUE[program]:x}"
+    override = P.region_gp(program, region, root=REPO)
+    gp = f"{GP_VALUE[program] if override is None else override:x}"
     data = data_islands(program)
-    key = f"v1 {region} {gp} {sorted(data)} {hashlib.sha256(elf.read_bytes()).hexdigest()}"
+    key = f"v2 {region} {gp} {sorted(data)} {hashlib.sha256(elf.read_bytes()).hexdigest()}"
     stamp = out / ".source"
-    if not force and stamp.is_file() and stamp.read_text() == key and any(out.glob("*.c")):
-        return out
+    if not force and stamp.is_file():
+        source, _, index = stamp.read_text().partition("\n")
+        if source == key and index and index == export_index(out):
+            missing = out / "missing.txt"
+            if missing.is_file():
+                print(f"warning: incomplete export; see {missing.relative_to(REPO)}", file=sys.stderr)
+            return out
 
     proj = root / "project"
     proj.mkdir(parents=True, exist_ok=True)
@@ -174,18 +189,22 @@ def export(program, region, force=False):
                "-postScript", "DecompExport.java", staged]
         with log.open("w") as f:
             r = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, env=java_env())
-        tail = [line for line in log.read_text(errors="replace").splitlines()
+        report = log.read_text(errors="replace")
+        tail = [line for line in report.splitlines()
                 if "exported" in line or "ERROR" in line]
-        print("\n".join(tail[-5:]) or f"see {log.relative_to(REPO)}")
+        print("\n".join(tail[-5:]) or f"see {log.relative_to(REPO)}", file=sys.stderr)
         exported = exported_paths(staged)
-        if r.returncode or not exported or not any("exported " in line for line in tail):
+        summary = re.search(r"exported (\d+) functions, (\d+) failed", report)
+        if (r.returncode or not exported or not summary
+                or not re.search(rf"initialized gp 0x{gp}\b", report)
+                or int(summary[1]) != len(exported)):
             sys.exit(f"Ghidra failed; see {log.relative_to(REPO)}")
         missing = sorted(expected - exported.keys())
-        print(f"{len(expected) - len(missing)}/{len(expected)} named ELF functions exported")
+        print(f"{len(expected) - len(missing)}/{len(expected)} named ELF functions exported", file=sys.stderr)
         if missing:
             print("warning: missing exports: " + ", ".join(missing[:10]), file=sys.stderr)
             (staged / "missing.txt").write_text("\n".join(missing) + "\n")
-        (staged / ".source").write_text(key)
+        (staged / ".source").write_text(f"{key}\n{export_index(staged)}")
         previous = Path(tmp, "previous")
         if out.exists():
             out.rename(previous)
@@ -202,12 +221,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("program", choices=sorted(GP_VALUE))
     ap.add_argument("func", nargs="?")
-    ap.add_argument("--region", default=P.reference)
+    ap.add_argument("--region", choices=P.release_tags(), default=P.reference)
     ap.add_argument("--force", action="store_true", help="analyse and export again")
     ap.add_argument("--check-protos", action="store_true",
                     help="list prototypes Ghidra's reading disagrees with")
     args = ap.parse_args()
 
+    if args.func and args.check_protos:
+        ap.error("choose one function or --check-protos")
     out = export(args.program, args.region, args.force)
     if args.check_protos:
         check_protos(args.program, out)

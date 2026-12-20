@@ -26,7 +26,7 @@ P = project.load()
 GCC = P.toolchain()           # the project file's [build] compiler
 # The same check as the build and tools/trycc.py.
 CLANG = ["clang", "--target=mipsel-unknown-none-elf", "-std=gnu89", "-fsyntax-only",
-         "-I" + os.path.join(REPO, "include"), "-D__GNUC__=2", "-Wno-everything",
+         "-I" + os.path.join(REPO, P.include_root), "-DREGION_" + P.reference.upper(), "-D__GNUC__=2", "-Wno-everything",
          "-Werror=implicit-function-declaration", "-Werror=implicit-int",
          "-Werror=incompatible-pointer-types", "-Werror=int-conversion"]
 
@@ -35,12 +35,12 @@ def errors(draft):
     """The draft's error lines, host compiler first, then the period one."""
     r = subprocess.run(CLANG + [draft], capture_output=True, text=True)
     errs = [re.sub(r"^.*?error: ", "", l) for l in r.stderr.splitlines() if "error:" in l]
-    if errs:
-        return errs
+    if r.returncode or errs:
+        return errs or [f"clang exited with status {r.returncode}"]
     with tempfile.TemporaryDirectory() as tmp:
         i = os.path.join(tmp, "t.i")
         r = subprocess.run([os.path.join(GCC, "cpp")] + list(P.cpp_flags) + list(P.cpp_defines)
-                           + ["-I" + os.path.join(REPO, "include"), draft, i],
+                           + ["-DREGION_" + P.reference.upper(), "-I" + os.path.join(REPO, P.include_root), draft, i],
                            capture_output=True, text=True)
         if r.returncode:
             return r.stderr.strip().splitlines()[-1:] or ["cpp failed"]

@@ -4,7 +4,7 @@
 Written for Ace Combat 2 (Bellissima): it knows dat00's layout and addresses;
 adapt it for another game.
 
-    tools/analysis/units.py [--bss] [--modes] [-v]
+    tools/analysis/units.py [--bss] [--data] [--plan] [-v]
 
 Combines every constraint docs/dat00.md describes and prints, for each
 separation (two functions that cannot share an object), the positions left

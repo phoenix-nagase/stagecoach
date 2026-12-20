@@ -9,6 +9,7 @@ tool with a shebang.
 python3 tools/tests/test_new_game.py"""
 import importlib.util
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -78,6 +79,23 @@ class Executable(unittest.TestCase):
                         missing.append(f)
         self.assertEqual(missing, [])
 
+    def test_help_works_without_a_build(self):
+        env = dict(os.environ, STAGECOACH_PROJECT=os.path.join(HERE, "fixtures", "stagecoach.toml"),
+                   TOOLS_VENV_REEXEC="1")
+        for directory in (Path(TOOLS), Path(TOOLS, "analysis")):
+            for script in sorted(directory.iterdir()):
+                if script.suffix not in (".py", ".sh") or not script.read_bytes().startswith(b"#!"):
+                    continue
+                with self.subTest(script=script.name):
+                    self.assertTrue(os.access(script, os.X_OK))
+                    cmd = [str(script), "--help"]
+                    if script.suffix == ".py":
+                        cmd.insert(0, sys.executable)
+                    result = subprocess.run(cmd, env=env, text=True, capture_output=True,
+                                            stdin=subprocess.DEVNULL, timeout=15)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertTrue(result.stdout.strip())
+
 
 def toolchain_missing():
     need = [os.path.join(TOOLS, "toolchain", "gcc-2.7.2-psx", "cc1"),
@@ -133,8 +151,13 @@ class NewGame(unittest.TestCase):
         os.makedirs(os.path.join(self.game, "drafts"))
         with open(os.path.join(self.game, "drafts", "func_80010100.c"), "w") as f:
             f.write(CANDIDATE)
-        self.assertIn("MATCH", self.tool("tools/trycc.py", "drafts/func_80010100.c",
-                                         "0x80010100", "0x44"))
+        target = self.tool("tools/showfn.sh", "--args", "-p", "main", "func_80010100").split()
+        self.assertEqual(target, ["0x80010100", "0x44", "-p", "main"])
+        candidate = "drafts/func_80010100.c"
+        self.assertIn("MATCH", self.tool("tools/trycc.py", candidate, *target))
+        diff = self.tool("tools/asmdiff.py", candidate, *target, "--diff")
+        self.assertIn("summary: 0 word(s) differing", diff)
+        self.assertIn("retail 17, built 17", diff)
         self.assertIn("integrated 1 of 1", self.tool("tools/integrate.py",
                                                      "drafts/func_80010100.c"))
         self.assertIn("rebuilds byte-identical", self.tool("make"))
@@ -142,6 +165,7 @@ class NewGame(unittest.TestCase):
         self.assertRegex(progress, r"functions\s+1 / 9")
         self.tool("tools/tags.py", "--lint")
         self.tool("tools/stubs.py")
+        self.assertIn("rebuilds byte-identical", self.tool("tools/allregions.sh", "--no-map"))
 
 
 if __name__ == "__main__":

@@ -4,3 +4,4 @@ rabbitizer==1.16.2
 n64img
 pygfxd
 toml
+PyYAML

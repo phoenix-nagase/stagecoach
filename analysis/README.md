@@ -1,5 +1,10 @@
 # Unit-boundary analysis scripts
 
+Run the executable scripts from the game root with the game’s virtual
+environment active. Use `tools/analysis/<script>.py --help` to inspect
+arguments. Check which scripts assume Ace Combat 2 before using their
+results for another game.
+
 One-off scripts written while splitting Ace Combat 2's dat00 into
 translation units (Bellissima's docs/dat00.md). They are kept as a starting
 point for finding the remaining boundaries and for the next game, not

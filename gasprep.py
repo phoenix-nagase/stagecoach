@@ -39,6 +39,11 @@ def prepare(text):
 
 
 def main():
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
+    if len(sys.argv) != 1:
+        sys.exit("usage: gasprep.py < in.s > out.s")
     sys.stdout.write(prepare(sys.stdin.read()))
 
 

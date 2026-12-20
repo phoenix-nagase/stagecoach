@@ -6,6 +6,7 @@
     tools/stubs.py --list     # the names in each class
     tools/stubs.py --program <program>
 
+Accepts both "program unit function note" and "function program: note".
 Exit status 1 if a stub has no row or a row names a function that is no
 longer a stub (a stale row) or is listed twice, or if a stub's `/* HASM: */`
 marker disagrees with its row: a stub is marked exactly when its row says
@@ -25,6 +26,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import batch  # noqa: E402
 import project  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -56,21 +58,28 @@ def find_stubs(root=REPO, marked=False, region=False):
 def find_rows(text):
     """[(program, function, asm class or None)] per row of parked.txt."""
     rows = []
-    for l in text.split("\n"):
-        t = l.split(None, 3)
-        if len(t) >= 3 and not l.startswith("#"):
-            m = ASM_TAG.search(l)
-            rows.append((t[0], t[2], m.group(1) if m else None))
+    for line in text.splitlines():
+        row = batch.parked_row(line)
+        if row:
+            program, function, note = row
+            m = ASM_TAG.search(note)
+            rows.append((program, function, m.group(1) if m else None))
     return rows
 
 
-def draft_names(root=REPO):
-    """(program, function) with a draft in drafts/ (name.program.c)."""
+def draft_names(root=REPO, rows=()):
+    """Recognize named drafts and address drafts with an unambiguous parked row."""
+    owners = {}
+    for program, function, _ in rows:
+        owners.setdefault(function, set()).add(program)
     out = set()
     for path in glob.glob(os.path.join(root, "drafts", "*.c")):
-        m = re.match(r"(\w+)\.(%s)\.c$" % "|".join(PROGRAMS), os.path.basename(path))
-        if m:
-            out.add((m.group(2), m.group(1)))
+        name = os.path.basename(path)[:-2]
+        function, _, program = name.rpartition(".")
+        if function and program in PROGRAMS:
+            out.add((program, function))
+        elif re.fullmatch(r"func_[0-9a-fA-F]{8}", name) and len(owners.get(name, ())) == 1:
+            out.add((next(iter(owners[name])), name))
     return out
 
 
@@ -135,7 +144,7 @@ def run(program=None, show_list=False, root=REPO, out=sys.stdout):
         return 0
     with open(path) as f:
         rows = find_rows(f.read())
-    res = classify(find_stubs(root), rows, draft_names(root), find_stubs(root, marked=True),
+    res = classify(find_stubs(root), rows, draft_names(root, rows), find_stubs(root, marked=True),
                    find_stubs(root, region=True))
     progs = (program,) if program else PROGRAMS
     return 1 if report(res, show_list, progs, out) else 0

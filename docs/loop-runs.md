@@ -35,3 +35,7 @@ directory is a separate run and has no knowledge of earlier charges.
   After a hard kill resume before integrating. Pass the run directory
   to `integrate.py` to resolve scoped matches. Legacy flat directories
   remain readable for integration and cannot be resumed.
+
+A matched checkpoint means trycc returned zero and any configured host
+check passed. It can still contain unchecked relocations. Inspect the
+status and verify the integrated build before reporting a byte match.

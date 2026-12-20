@@ -76,6 +76,9 @@ def plain_data_switch(lines):
 
 
 def main():
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
     if len(sys.argv) != 3:
         sys.exit("usage: ungpopt.py in.s out.s")
     lines = plain_data_switch(open(sys.argv[1]).read().splitlines(keepends=True))

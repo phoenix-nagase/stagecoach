@@ -8,14 +8,10 @@ right first time, though, and those are free. This finds them.
     tools/autodraft.py --max 256 --limit 40     # report what would match
     tools/autodraft.py --max 256 --apply        # write the matches
 
-A draft is kept only if the function's bytes are reproduced. Where the only
-differences are relocations, which a standalone object cannot resolve, it is
-treated as a candidate and proved by the real build instead: `--apply` runs the
-build at the end and tells you to check it.
-
-Drafts are compiled by tools/trycc.py at their unit's -G, with the project
-file's compiler (`[build] compiler`), whose cpp also preprocesses m2c's
-context.
+Exact matches and candidates with unchecked relocations are counted
+separately. --apply writes both to the boot program's sources. Run make
+afterwards to verify them. trycc chooses the unit's build settings. The
+project's cpp preprocesses the m2c context for the requested release.
 """
 import argparse
 import glob
@@ -27,7 +23,7 @@ import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import batch  # noqa: E402
+import showfn  # noqa: E402
 import project  # noqa: E402
 
 P = project.load()
@@ -49,11 +45,11 @@ SKIP_UNITS = set()
 BAD = ("Decompilation failure", "unable to decompile", "GLOBAL_ASM")
 
 
-def build_context():
-    out = os.path.join(tempfile.gettempdir(), "autodraft_ctx.i")
+def build_context(directory, region):
+    out = os.path.join(directory, "autodraft_ctx.i")
     r = subprocess.run(
         [os.path.join(TOOLCHAIN, "cpp")] + list(P.cpp_flags) + list(P.cpp_defines) + [
-         "-DM2CTX", "-I" + os.path.join(REPO, P.include_root), CTX_SRC, out],
+         "-DM2CTX", "-DREGION_" + region.upper(), "-I" + os.path.join(REPO, P.include_root), CTX_SRC, out],
         capture_output=True, text=True)
     if r.returncode != 0:
         sys.exit("could not preprocess the context: " + r.stderr)
@@ -74,23 +70,17 @@ def unconverted(region):
     pattern = os.path.join(REPO, "asm", region, BOOT.name, "nonmatchings", "**", "*.s")
     for path in glob.glob(pattern, recursive=True):
         text = open(path).read()
-        m = re.search(r"^nonmatching (\S+), 0x([0-9A-Fa-f]+)", text, re.M)
-        if not m:
+        name = os.path.splitext(os.path.basename(path))[0]
+        head = showfn.split_header(text.splitlines(), name)
+        if not head:
             continue
-        name, size = m.group(1), int(m.group(2), 16)
+        addr, size = int(head[0], 16), head[1]
         unit = os.path.basename(os.path.dirname(path))
         if name in done or unit in SKIP_UNITS:
             continue
         # Hand-written library assembly must stay assembly.
         if "syscall" in text or "handwritten" in text:
             continue
-        # The address from the assembly, not the name: a named function
-        # (printf, SetPolyF3) is listed like any other.
-        code = text[text.index(".section .text"):] if ".section .text" in text else text
-        m = re.search(r"/\* [0-9A-F]+ ([0-9A-F]{8}) ", code)
-        if not m:
-            continue
-        addr = int(m.group(1), 16)
         out.append((size, name, unit, addr, path))
     return sorted(out)
 
@@ -137,7 +127,11 @@ def main():
     ap.add_argument("--apply", action="store_true")
     args = ap.parse_args()
 
-    ctx = build_context()
+    with tempfile.TemporaryDirectory() as directory:
+        return run(args, build_context(directory, args.region))
+
+
+def run(args, ctx):
     todo = [t for t in unconverted(args.region) if args.min <= t[0] <= args.max]
     if args.limit:
         todo = todo[:args.limit]
@@ -147,9 +141,6 @@ def main():
     print(f"{BOLD}drafting {len(todo)} function(s){RESET}")
     keep, close = [], []
     stats = {"match": 0, "reloc": 0, "differs": 0, "nodraft": 0}
-    # The -G of each unit built with a non-zero small-data threshold (the Makefile).
-    small_data = batch.gp_units()
-
     for size, name, unit, addr, asm_path in todo:
         text = draft(ctx, asm_path, name)
         if not text or any(b in text for b in BAD):
@@ -164,16 +155,16 @@ def main():
                 f.write("\n".join(decls) + "\n\n" + body + "\n")
             r = subprocess.run(
                 [PYTHON, os.path.join(REPO, "tools", "trycc.py"),
-                 cand, hex(addr), str(size), "-G", str(small_data.get(f"{BOOT.name}/{unit}", 0))],
+                 cand, hex(addr), str(size), "-p", BOOT.name, "--region", args.region],
                 capture_output=True, text=True)
         out = r.stdout
-        if "MATCH" in out:
+        if r.returncode == 0 and "MATCH except" not in out:
             stats["match"] += 1
             print(f"  {GREEN}{name:<20} {size:>4}b  match{RESET}")
             keep.append((name, unit, decls, body))
-        elif "only" in out and "relocated" in out:
+        elif r.returncode == 0:
             stats["reloc"] += 1
-            print(f"  {YELLOW}{name:<20} {size:>4}b  relocations only{RESET}")
+            print(f"  {YELLOW}{name:<20} {size:>4}b  unchecked relocations{RESET}")
             keep.append((name, unit, decls, body))
         else:
             stats["differs"] += 1
@@ -189,7 +180,7 @@ def main():
             close.append((int(m.group(1)) if m else 999, name, size, note))
             print(f"  {DIM}{name:<20} {size:>4}b  {note}{RESET}")
 
-    print(f"\n{BOLD}{stats['match']} exact, {stats['reloc']} relocation-only, "
+    print(f"\n{BOLD}{stats['match']} exact, {stats['reloc']} with unchecked relocations, "
           f"{stats['differs']} differ, {stats['nodraft']} undraftable{RESET}")
     if close:
         close.sort()
@@ -211,7 +202,7 @@ def main():
         src = os.path.join(REPO, BOOT.sources, f"{unit}.c")
         text = open(src).read()
         for name, decls, body in items:
-            stub = f'INCLUDE_ASM("asm/{args.region}/main/nonmatchings/{unit}", {name});'
+            stub = f'INCLUDE_ASM("asm/{args.region}/{BOOT.name}/nonmatchings/{unit}", {name});'
             if stub not in text:
                 print(f"  {YELLOW}no stub for {name}{RESET}")
                 continue

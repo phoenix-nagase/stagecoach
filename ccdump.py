@@ -160,7 +160,7 @@ def run_quiet(cmd, **kw):
 def compile_dumps(src, g, out, flags=FLAGS):
     i = os.path.join(out, "t.i")
     run_quiet([os.path.join(TC, "cpp")] + CPP_FLAGS + CPP_DEFINES
-              + ["-I" + os.path.join(REPO, "include"), src, i])
+              + ["-I" + os.path.join(REPO, project.load().include_root), src, i])
     run_quiet([os.path.join(TC, "cc1"), "-quiet"] + CC1_FLAGS + ["-G" + g] + flags
               + ["t.i", "-o", "t.s"], cwd=out)
 
@@ -418,6 +418,9 @@ def raw(src, g, letter, limit=None):
 
 
 def main():
+    if sys.argv[1:] in (["-h"], ["--help"]):
+        print(__doc__)
+        return 0
     a = sys.argv[1:]
     g = "0"
     for opt in ("-p", "--program"):

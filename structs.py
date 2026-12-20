@@ -1540,7 +1540,7 @@ def cmd_rename_field(args):
     # a file is read only if it spells one of the old names, or a header
     # #define does (a macro can reach a field from any file)
     macro_use = False
-    for dirpath, _, files in os.walk(os.path.join(REPO, "include")):
+    for dirpath, _, files in os.walk(os.path.join(REPO, P.include_root)):
         for fname in files:
             if fname.endswith(".h"):
                 with open(os.path.join(dirpath, fname), encoding="latin-1") as f:

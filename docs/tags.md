@@ -57,7 +57,10 @@ INCLUDE_ASM("asm/usa/main/nonmatchings/libgpu", gte_ps_stamp); /* HASM: data in 
 It changes nothing in the build. `tools/objdiff_report.py` counts these
 functions as matched, as projects that split hand-written assembly into
 `hasm` segments do; every other `INCLUDE_ASM` is code still to convert. It is
-not a steering tag and `tools/tags.py` does not list it.
+not a steering tag and `tools/tags.py` does not list it. Also mark embedded
+data with `[asm:data]` on its row in `drafts/parked.txt`. Ghidra uses that
+row to exclude the function alias. The HASM comment alone has no effect
+on the analysis ELF.
 
 ## Data that is not C, or not in every release: `HASM(data)`, `REGION(data)`
 

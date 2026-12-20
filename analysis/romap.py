@@ -9,6 +9,10 @@ a table its address mod 8 and whether a zero word precedes it. Self-contained:
 needs only `make` to have run (linked ELF and the extracted image).
 """
 import collections, os, struct, sys
+
+if __name__ == "__main__" and sys.argv[1:] in (["-h"], ["--help"]):
+    print(__doc__)
+    sys.exit(0)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import twins
 

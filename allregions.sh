@@ -19,19 +19,28 @@
 # --no-map skips regionmap.py and the splits (the C changed, no yaml did).
 # With regions named, only those (the reference is always first).
 export PATH=/opt/homebrew/opt/mipsel-linux-gnu-binutils/bin:$PATH
-cd "$(dirname "$0")/.." || exit 1
 case "$1" in -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0;; esac
+cd "$(dirname "$0")/.." || exit 1
 map=1
 if [ "$1" = "--no-map" ]; then map=0; shift; fi
-ref=$(./.venv/bin/python tools/project.py releases | head -1)
+releases=$(./.venv/bin/python tools/project.py releases) || exit 1
+ref=$(printf '%s\n' "$releases" | head -1)
 [ -n "$ref" ] || { echo "no releases in stagecoach.toml"; exit 1; }
-regions=${*:-$(./.venv/bin/python tools/project.py regions | tr '\n' ' ')}
-log=${TMPDIR:-/tmp}/allregions.$$.log
+regions=${*:-$releases}
+set -f
+for r in $regions; do
+    if ! printf '%s\n' "$releases" | grep -Fxq -- "$r"; then
+        echo "unknown release: $r" >&2
+        exit 1
+    fi
+done
+log=$(mktemp "${TMPDIR:-/tmp}/allregions.XXXXXXXX") || exit 1
+trap 'rm -f "$log"' EXIT
 fail=0
 for r in $ref $regions; do
     [ "$r" = "$ref" ] && [ "$seen_ref" = 1 ] && continue
     [ "$r" = "$ref" ] && seen_ref=1
-    [ -d "disc/$r" ] || { echo "$r: not extracted (tools/extract.py --region $r)"; continue; }
+    [ -d "disc/$r" ] || { echo "$r: not extracted (tools/extract.py --region $r)"; fail=1; continue; }
     if [ $map = 1 ]; then
         if [ "$r" != "$ref" ]; then
             from=$(sed -n 's/^names-from[[:space:]]*\([a-z0-9]*\).*/\1/p' "config/$r/regionmap.txt" 2>/dev/null)
@@ -44,14 +53,13 @@ for r in $ref $regions; do
         make split REGION="$r" > "$log" 2>&1 || { echo "$r: make split failed"; tail -3 "$log"; fail=1; continue; }
     fi
     split="$split $r"
-    ./.venv/bin/python tools/stale.py "$r" > /dev/null
-    make -j4 REGION="$r" > "$log" 2>&1
+    ./.venv/bin/python tools/stale.py "$r" > /dev/null || { echo "$r: stale.py failed"; fail=1; continue; }
+    make -j4 REGION="$r" > "$log" 2>&1 || { echo "$r: make failed"; tail -8 "$log"; fail=1; continue; }
     last=$(grep -a "byte-identical\|differ" "$log" | tail -1 | sed 's/\x1b\[[0-9;]*m//g')
-    if echo "$last" | grep -q "rebuilds byte-identical"; then
+    if echo "$last" | grep -Fq "rebuilds byte-identical"; then
         echo "$r: $last"
     else
         echo "$r: FAILED"; grep -a -i "error\|multiple definition\|undefined reference\|differ" "$log" | head -8; fail=1
     fi
 done
-rm -f "$log"
 exit $fail

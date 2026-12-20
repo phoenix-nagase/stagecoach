@@ -185,6 +185,18 @@ class Defaults(unittest.TestCase):
 
 
 class Errors(unittest.TestCase):
+    def test_duplicate_releases(self):
+        with self.assertRaisesRegex(project.ProjectError, "duplicate release"):
+            project.Project(tomllib.loads(SMALL.replace('tag = "jp"', 'tag = "us"')), "game.toml")
+
+    def test_overlay_region_gp(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "config/jp"))
+            with open(os.path.join(root, "config/jp/ov1.yaml"), "w") as f:
+                f.write("# gp_value: 0xdead\noptions:\n  gp_value: 0x0\n")
+            self.assertEqual(small(root).region_gp("ov1", "jp"), 0)
+            self.assertIsNone(small(root).region_gp("ov1", "us"))
+
     def test_bad_perframe(self):
         for v in ('counts = "frame_count"', 'random = ["rand()"]'):
             bad = SMALL.replace("[programs.boot]", f"[perframe]\n{v}\n\n[programs.boot]")

@@ -28,6 +28,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import project  # noqa: E402
 
+if __name__ == "__main__" and ("--help" in sys.argv or "-h" in sys.argv):
+    print(__doc__.strip())
+    sys.exit(0)
+
 P = project.load()
 REF = P.reference
 PROGS = P.program_names()
@@ -92,8 +96,7 @@ def elf_symbols(prog):
     elf = f"{REPO}/build/{REF}/{prog}.elf"
     if not os.path.exists(elf):
         return []
-    out = subprocess.run([CROSS + "nm", "-S", "-n", elf], capture_output=True,
-                         text=True).stdout
+    out = subprocess.check_output([CROSS + "nm", "-S", "-n", elf], text=True)
     syms = []
     for l in out.splitlines():
         p = l.split()
@@ -130,10 +133,10 @@ def show_built(prog, func, size_only):
     print(header(f"0x{a:08X}", sz, prog, "" if ARGS else unit_of(prog, func)))
     if size_only:
         return True
-    out = subprocess.run([CROSS + "objdump", "-d", "--no-show-raw-insn",
+    out = subprocess.run([CROSS + "objdump", "-d", "-z", "--no-show-raw-insn",
                           f"--start-address=0x{a:x}", f"--stop-address=0x{a + sz:x}",
-                          f"{REPO}/build/{REF}/{prog}.elf"], capture_output=True,
-                         text=True).stdout
+                          f"{REPO}/build/{REF}/{prog}.elf"], stdout=subprocess.PIPE,
+                         text=True, check=True).stdout
     for l in out.splitlines():
         m = re.match(r"\s*([0-9a-f]+):\t(\S+)(?:\t(.*))?$", l)
         if m:
@@ -147,9 +150,6 @@ def main():
 
 
 def main_with(a):
-    if "-h" in a or "--help" in a:
-        print(__doc__.strip())
-        return
     global ARGS
     ARGS = "--args" in a
     size_only = "--size" in a or ARGS

@@ -41,13 +41,19 @@ sys.path.insert(0, REPO+"/tools")
 import _venv
 _venv.reexec()
 import trycc
+if "--help" in sys.argv or "-h" in sys.argv:
+    print(__doc__)
+    sys.exit(0)
 argv = sys.argv[:]
 diff_only = "--diff" in argv
 if diff_only:
     argv.remove("--diff")
 region = trycc.REF
 if "--region" in argv:
-    i = argv.index("--region"); region = argv[i + 1]; del argv[i:i + 2]
+    i = argv.index("--region")
+    if i + 1 >= len(argv):
+        sys.exit("--region takes a value")
+    region = argv[i + 1]; del argv[i:i + 2]
 prog_opt = None
 if "-p" in argv:
     i = argv.index("-p")
@@ -63,7 +69,7 @@ for flag in ("--gcc", "--as"):
         overrides[flag] = argv[i + 1]; del argv[i:i + 2]
 if "--warnings" in argv:
     argv.remove("--warnings"); trycc.SHOW_WARNINGS = True
-if len(argv) < 4:
+if not 4 <= len(argv) <= 6:
     sys.exit(__doc__)
 src, addr, size = argv[1], int(argv[2],0), int(argv[3],0)
 G = argv[4] if len(argv)>4 else None
@@ -71,6 +77,10 @@ try:
     prog = prog_opt or (argv[5] if len(argv)>5 else trycc.program_at(addr))
 except ValueError as e:
     sys.exit(str(e))
+if prog not in trycc.PROGRAMS:
+    sys.exit(f"unknown program {prog}")
+if overrides.get("--as", "gas") not in ("maspsx", "gas"):
+    sys.exit("--as takes maspsx or gas")
 if G is None:
     G = str(trycc.default_g(prog, addr, region))   # the unit's, as trycc's
 # The unit's compiler, cc1 options and assembler, as the Makefile builds it
@@ -82,13 +92,13 @@ toolchain = trycc.P.toolchain(compiler)
 if not os.path.exists(os.path.join(toolchain, "cc1")):
     sys.exit(f"no {os.path.relpath(toolchain, REPO)}/cc1; run tools/get_toolchain.sh {compiler[len('gcc-'):]}")
 CROSS=trycc.CROSS
-want=open(f"{REPO}/disc/{region}/{prog}.text","rb").read()[addr-trycc.PROGRAMS[prog]:][:size]
+want=trycc.retail_bytes(prog,region,addr,size)
 def dis(b, tmp, name, wrong=()):
     """Normalised instructions: branch targets masked, j/jal keep their target
     (so calls to different functions are different lines), a word relocated to
     the wrong address marked."""
     p=os.path.join(tmp,name); open(p,"wb").write(b)
-    out=subprocess.run([CROSS+"objdump","-D","-b","binary","-mmips:3000","-EL","-M","gpr-names=32",p],capture_output=True,text=True).stdout
+    out=subprocess.run([CROSS+"objdump","-D","-z","-b","binary","-mmips:3000","-EL","-M","gpr-names=32",p],stdout=subprocess.PIPE,text=True,check=True).stdout
     res=[]
     for l in out.splitlines():
         m=re.match(r"\s*([0-9a-f]+):\s+[0-9a-f]{8}\s+(.*)",l)
@@ -106,7 +116,7 @@ def shape(ins):
 trycc.host_check(src, region)
 with tempfile.TemporaryDirectory() as tmp:
     j=lambda n: os.path.join(tmp,n)
-    trycc.run([os.path.join(toolchain,"cpp")]+list(trycc.project.cpp_flags(compiler))+list(trycc.project.implied_defines(compiler))+[trycc.region_def(region),"-I"+REPO+"/include",src,j("t.i")])
+    trycc.run([os.path.join(toolchain,"cpp")]+list(trycc.project.cpp_flags(compiler))+list(trycc.project.implied_defines(compiler))+[trycc.region_def(region),"-I"+os.path.join(REPO,trycc.P.include_root),src,j("t.i")])
     trycc.run(trycc.cc1_cmd(os.path.join(toolchain,"cc1"),G,extra=trycc.default_cc1_flags(prog, addr, region))+[j("t.i"),"-o",j("t.s")])
     trycc.assemble(j("t.s"), j("t.o"), G, assembler, bool(os.environ.get("EXPAND_DIV")))
     trycc.run([CROSS+"objcopy","-O","binary","--only-section=.text",j("t.o"),j("t.bin")])
@@ -118,7 +128,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # Like trycc.py, count the alignment padding retail has after the function.
     nxt=trycc.next_function(addr,elf); pad=nxt-(addr+size) if nxt else 0
     full=want
-    if 0<pad<=64: full=open(f"{REPO}/disc/{region}/{prog}.text","rb").read()[addr-trycc.PROGRAMS[prog]:][:size+pad]
+    if 0<pad<=64: full=trycc.retail_bytes(prog,region,addr,size+pad)
     rows,bad,wrongn,checked,unchecked=trycc.compare_words(full,got,rel)
     g=bytearray(got); wrong=set()
     for off,w,gw,kind,status,detail in rows:
@@ -128,7 +138,7 @@ with tempfile.TemporaryDirectory() as tmp:
         elif status in ("reloc","unchecked"):
             g[off:off+4]=w        # resolves to retail's word, or has no address: not a difference
     got=bytes(g)
-    a=dis(want,tmp,"w"); b=dis(got,tmp,"g",wrong)
+    a=dis(full,tmp,"w"); b=dis(got,tmp,"g",wrong)
 sm=difflib.SequenceMatcher(None,a,b,autojunk=False)
 out=[]; nd=0; regonly=0
 for op,i1,i2,j1,j2 in sm.get_opcodes():
