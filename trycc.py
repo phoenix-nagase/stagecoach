@@ -41,6 +41,7 @@ default_program; where overlays share the address, -p names it.
 import argparse
 import os
 import re
+import shlex
 import signal
 import struct
 import subprocess
@@ -242,20 +243,55 @@ def _gas_flags():
     return _GAS_FLAGS[REPO]
 
 
-def gas_cmd():
+def gas_settings(program, unit, region=REF):
+    """Read the expanded flags in the object's Make context, without building it."""
+    if not unit or not os.path.isfile(os.path.join(REPO, "Makefile")):
+        return None
+    src = os.path.join(P.program(program).sources, unit + ".c.o")
+    if not re.fullmatch(r"[A-Za-z0-9_./-]+", src) or not re.fullmatch(r"[\w.-]+", region):
+        raise ValueError("Invalid object name or region")
+    # Override the implicit build recipe only for this dry run. Make applies
+    # target-specific :=, += and filter-out just as in the actual build.
+    rule = (f"_stagecoach_obj := $(BUILD)/{src}\n"
+            ".PHONY: _stagecoach_probe $(_stagecoach_obj)\n"
+            "_stagecoach_probe: $(_stagecoach_obj)\n"
+            "$(_stagecoach_obj): ; @echo stagecoach-gas $(GAS_CFLAGS) "
+            "__stagecoach_prep__ $(GASPREPFLAGS) __stagecoach_align__ $(GAS_TEXT_ALIGN)\n")
+    proc = subprocess.run(["make", "-n", "--no-print-directory", "-f", "Makefile",
+                           "-f", "-", "_stagecoach_probe", "REGION=" + region],
+                          input=rule, cwd=REPO, capture_output=True, text=True)
+    prefix = "echo stagecoach-gas "
+    rows = [line[len(prefix):] for line in proc.stdout.splitlines() if line.startswith(prefix)]
+    if proc.returncode or len(rows) != 1 or "__stagecoach_prep__" not in rows[0]:
+        sys.exit(f"Could not read assembler settings for {src}: {proc.stderr.strip()}")
+    flags, opts = rows[0].split("__stagecoach_prep__", 1)
+    prep, separator, align = opts.partition("__stagecoach_align__")
+    align = align.strip()
+    if not separator or (align and not align.isdecimal()):
+        sys.exit(f"Invalid GAS_TEXT_ALIGN for {src}")
+    return shlex.split(flags), shlex.split(prep), align
+
+
+def probe_settings(program, addr, region, assembler):
+    if assembler == "gas":
+        return gas_settings(program, unit_of(program, addr, region), region)
+
+
+def gas_cmd(settings=None):
     """gas as the Makefile runs it on a unit with `ASSEMBLER := gas`: its
     GAS_CFLAGS (run from the repository, which its -I options are relative to).
     Without that variable, as for a unit through maspsx but at -O2; such a
     unit's objects are not rounded up to a multiple of 16 bytes only if the
     Makefile's options say -no-pad-sections, so none is passed by default
     either way unless they do."""
-    flags = _gas_flags()
+    flags = settings[0] if settings is not None else _gas_flags()
     if flags:
         return [CROSS + "as"] + flags
     return [("-O2" if a == "-O0" else a) for a in AS_CMD if a != "-no-pad-sections"]
 
 
-def assemble(asm, obj, g, assembler="maspsx", expand_div=False, aspsx_version=None):
+def assemble(asm, obj, g, assembler="maspsx", expand_div=False, aspsx_version=None,
+             gas_settings=None):
     """Assemble cc1's output file `asm` into `obj` as the Makefile does for a
     unit of that assembler: through maspsx and gas -O0, or ("gas") through
     tools/gasprep.py and gas -O2. The intermediate file is written beside
@@ -264,9 +300,12 @@ def assemble(asm, obj, g, assembler="maspsx", expand_div=False, aspsx_version=No
         import gasprep
         mid = obj + ".gas.s"
         with open(asm) as f, open(mid, "w") as out:
-            opts = project.make_var("GASPREPFLAGS", REF, REPO) or []
+            opts = (gas_settings[1] if gas_settings is not None else
+                    project.make_var("GASPREPFLAGS", REF, REPO) or [])
             out.write(gasprep.prepare(f.read(), opts))
-        run(gas_cmd() + ["-o", obj, mid], cwd=REPO if _gas_flags() else None)
+            if gas_settings and gas_settings[2]:
+                out.write(f"\n.text\n.balign {int(gas_settings[2])}\n")
+        run(gas_cmd(gas_settings) + ["-o", os.path.abspath(obj), os.path.abspath(mid)], cwd=REPO)
         return
     mid = obj + ".masm"
     with open(mid, "w") as out:
@@ -665,7 +704,7 @@ def main():
                     default_cc1_flags(args.program, addr, args.region))
             + [j("t.i"), "-o", j("t.s")])
         assemble(j("t.s"), j("t.o"), args.G, args.assembler, args.expand_div,
-                 args.aspsx_version)
+                 args.aspsx_version, probe_settings(args.program, addr, args.region, args.assembler))
         run([CROSS + "objcopy", "-O", "binary", "--only-section=.text",
              j("t.o"), j("t.bin")])
         got = open(j("t.bin"), "rb").read()

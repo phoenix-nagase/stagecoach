@@ -157,6 +157,31 @@ class GasFlags(unittest.TestCase):
     """What gas gets on a unit the Makefile assembles with gas itself: the
     Makefile's own GAS_CFLAGS, so no -no-pad-sections where it has none."""
 
+    def test_object_gas_settings(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(trycc, "REPO", root):
+            with open(os.path.join(root, "Makefile"), "w") as f:
+                f.write("""BUILD := build/$(REGION)
+GAS_CFLAGS := -EL -O2 -G0
+GASPREPFLAGS := --base
+$(BUILD)/src/dat00/div.c.o: GAS_CFLAGS := $(filter-out -O2,$(GAS_CFLAGS)) -O1
+$(BUILD)/src/dat00/div.c.o: GAS_CFLAGS += -no-pad-sections
+$(BUILD)/src/dat00/div.c.o: GASPREPFLAGS += --$(REGION)
+$(BUILD)/src/dat00/div.c.o: GAS_TEXT_ALIGN := 16
+""")
+            flags = trycc.gas_settings("dat00", "div", "test")
+            self.assertEqual(flags, (["-EL", "-G0", "-O1", "-no-pad-sections"],
+                                     ["--base", "--test"], "16"))
+            self.assertEqual(trycc.gas_cmd(flags)[1:], flags[0])
+            self.assertEqual(trycc.gas_settings("main", "div")[0], ["-EL", "-O2", "-G0"])
+            self.assertIsNone(trycc.probe_settings("main", 0, "test", "maspsx"))
+            with self.assertRaises(ValueError):
+                trycc.gas_settings("main", "bad: target")
+            with open(os.path.join(root, "Makefile"), "a") as f:
+                f.write("$(error broken settings)\n")
+            with self.assertRaises(SystemExit):
+                trycc.gas_settings("main", "div")
+
     def test_the_makefiles_flags_else_none_to_pad_sections(self):
         import tempfile
         from unittest import mock
