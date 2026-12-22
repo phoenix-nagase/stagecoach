@@ -71,7 +71,7 @@ Run executable tools with `--help` from the configured game root.
 |  | `ungpopt.py` | puts back the function bodies cc1 defers to the end of its output under a non-zero `-G` |
 |  | `bininc.py` | a binary object's bytes as a generated initialiser list |
 |  | `ldalign.py` | the alignment of each C object's `.bss`, and of the cleared data's start and end, in a generated linker script |
-|  | `gasprep.py` | cc1's output prepared for gas itself (`move` as `addu`, `.rdata` preserved), for a unit the Makefile assembles without maspsx (`ASSEMBLER := gas`) |
+|  | `gasprep.py` | cc1's output prepared for gas itself (`move` as `addu`, `.rdata` preserved, optional binutils 2.8.1 division checks), for a unit the Makefile assembles without maspsx (`ASSEMBLER := gas`) |
 | Comparing | `trycc.py` | compiles one function as the Makefile compiles its unit (the unit's compiler, `-G` and assembler, else the project file's) and diffs it against retail, relocations resolved; the program is the one whose image holds the address |
 |  | `asmdiff.py` | retail and a candidate side by side, aligned (trycc's compiler and flags) |
 |  | `showfn.py`, `showfn.sh` | a function's assembly, one instruction per line, from the split or the built ELF |

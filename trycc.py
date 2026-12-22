@@ -264,7 +264,8 @@ def assemble(asm, obj, g, assembler="maspsx", expand_div=False, aspsx_version=No
         import gasprep
         mid = obj + ".gas.s"
         with open(asm) as f, open(mid, "w") as out:
-            out.write(gasprep.prepare(f.read()))
+            opts = project.make_var("GASPREPFLAGS", REF, REPO) or []
+            out.write(gasprep.prepare(f.read(), opts))
         run(gas_cmd() + ["-o", obj, mid], cwd=REPO if _gas_flags() else None)
         return
     mid = obj + ".masm"

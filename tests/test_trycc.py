@@ -100,7 +100,7 @@ class DefaultG(unittest.TestCase):
 
 
 class GasPrep(unittest.TestCase):
-    """tools/gasprep.py: `move` as the period's `addu`, nothing else."""
+    """tools/gasprep.py: `move` as the period's `addu` and optional division checks."""
 
     def test_move_only(self):
         import gasprep
@@ -115,6 +115,43 @@ class GasPrep(unittest.TestCase):
         src = "\t.rdata\n\t.align 2\nx:\t.word 1\n"
         self.assertEqual(gasprep.prepare(src), src)
 
+
+    def test_legacy_div_scope(self):
+        import gasprep
+        src = "div $2,$4,$5\n"
+        other = ("div $0,$2,$3\ndiv $4,$5,10\ndivu $1,$4,$5\n"
+                 "div $3,$4,$0\ndiv $2,$3\n#APP\nrem $4,$5,$6\n#NO_APP\n")
+        flags = ["--binutils-2.8-div"]
+        self.assertEqual(gasprep.prepare(src), src)
+        self.assertEqual(gasprep.prepare(other, flags), other)
+        result = gasprep.prepare(other + src, flags)
+        self.assertIn("div $0,$4,$5", result)
+        self.assertIn("mflo $2", result)
+
+    @unittest.skipUnless(all(shutil.which("mipsel-linux-gnu-" + t)
+                             for t in ("as", "objcopy")), "needs MIPS binutils")
+    def test_binutils_28_division(self):
+        import gasprep
+        import struct
+        src = ("lw $4,0($6)\ndiv $16,$4,$5\ndivu $8,$4,$5\n"
+               "rem $9,$4,$5\nremu $2,$4,$5\naddu $3,$4,$5\naddu $4,$3,$5\n")
+        # GNU as 2.8.1 -EL -mips1 -O2 -G0. Includes the load delay,
+        # HI/LO hazard gaps and both signed overflow tests.
+        signed = [0x0085001a, 0x14a00002, 0, 0x0007000d, 0x2401ffff,
+                  0x14a10004, 0x3c018000, 0x14810002, 0, 0x0006000d]
+        unsigned = [0x0085001b, 0x14a00002, 0, 0x0007000d]
+        words = ([0x8cc40000, 0] + signed + [0x8012, 0, 0] + unsigned +
+                 [0x4012, 0, 0] + signed + [0x4810, 0, 0] + unsigned +
+                 [0x1010, 0x00851821, 0x00652021])
+        with tempfile.TemporaryDirectory() as root:
+            subprocess.run(["mipsel-linux-gnu-as", "-EL", "-march=r3000", "-O2",
+                            "-G0", "-no-pad-sections", "-o", "test.o"],
+                           input=gasprep.prepare(src, ["--binutils-2.8-div"]),
+                           text=True, cwd=root, check=True)
+            subprocess.run(["mipsel-linux-gnu-objcopy", "-j", ".text", "-O",
+                            "binary", "test.o", "text"], cwd=root, check=True)
+            with open(os.path.join(root, "text"), "rb") as f:
+                self.assertEqual(f.read(), struct.pack("<%dI" % len(words), *words))
 
 class GasFlags(unittest.TestCase):
     """What gas gets on a unit the Makefile assembles with gas itself: the
