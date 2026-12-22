@@ -471,3 +471,17 @@ with zeros to a whole sector, as the original has it.
 
 The final executable is assembled by wrapping the linked image in a PS-EXE
 header, which is reproduced from its fields rather than copied.
+
+### Division in SDK objects assembled by gas
+
+GNU as 2.8.1 executes a register divide before checking the divisor.
+Later versions put it in the branch delay slot. Where the former order
+is visible in the target, set `GASPREPFLAGS := --binutils-2.8-div` and
+invoke `tools/gasprep.py $(GASPREPFLAGS)` in the gas rule. Standalone
+trycc probes read this same global Makefile variable. The default leaves
+the assembler's choice intact.
+
+This expands three-register div, divu, rem and remu from GCC with numeric
+registers 2 through 31. Keep the normal reorder setting so gas handles
+load delays and HI/LO hazards. Inline assembly delimited by GCC's APP
+markers keeps its own division instructions.
