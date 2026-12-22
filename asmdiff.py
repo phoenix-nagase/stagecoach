@@ -118,7 +118,8 @@ with tempfile.TemporaryDirectory() as tmp:
     j=lambda n: os.path.join(tmp,n)
     trycc.run([os.path.join(toolchain,"cpp")]+list(trycc.project.cpp_flags(compiler))+list(trycc.project.implied_defines(compiler))+[trycc.region_def(region),"-I"+os.path.join(REPO,trycc.P.include_root),src,j("t.i")])
     trycc.run(trycc.cc1_cmd(os.path.join(toolchain,"cc1"),G,extra=trycc.default_cc1_flags(prog, addr, region))+[j("t.i"),"-o",j("t.s")])
-    trycc.assemble(j("t.s"), j("t.o"), G, assembler, bool(os.environ.get("EXPAND_DIV")))
+    trycc.assemble(j("t.s"), j("t.o"), G, assembler, bool(os.environ.get("EXPAND_DIV")),
+                   gas_settings=trycc.probe_settings(prog, addr, region, assembler))
     trycc.run([CROSS+"objcopy","-O","binary","--only-section=.text",j("t.o"),j("t.bin")])
     got=open(j("t.bin"),"rb").read()
     elf=trycc.linked_symbols(prog,region)

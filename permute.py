@@ -81,6 +81,7 @@ tools/decomp-permuter is cloned by tools/get_toolchain.sh.
 """
 import argparse
 import glob
+import json
 import os
 import re
 import shlex
@@ -123,7 +124,7 @@ def with_gte_macros(asm):
 
 
 def compile_c(src, obj, g, expand_div, compiler=None, assembler="maspsx", cc1_extra=(),
-              quiet=False):
+              quiet=False, gas_settings=None):
     """Preprocessed C -> object, the way the Makefile builds the unit:
     its compiler (default the project's), cc1 options and assembler. The
     return value is the status; quiet leaves the tools' messages out."""
@@ -142,7 +143,7 @@ def compile_c(src, obj, g, expand_div, compiler=None, assembler="maspsx", cc1_ex
         with open(s, "w") as f:
             f.write(with_gte_macros(asm))
         try:
-            trycc.assemble(s, obj, g, assembler, expand_div)
+            trycc.assemble(s, obj, g, assembler, expand_div, gas_settings=gas_settings)
         except SystemExit as e:      # trycc's tools exit with the failing tool's message
             err(f"{e.code}\n" if isinstance(e.code, str) else "")
             return 1
@@ -270,12 +271,14 @@ def prepare(program, func, draft, region=REF):
     import trycc
     run(trycc.AS_CMD + ["-o", os.path.join(d, "target.o"), tgt], cwd=REPO)
 
+    settings = trycc.gas_settings(program, unit, region) if assembler == "gas" else None
     sh = os.path.join(d, "compile.sh")
     with open(sh, "w") as f:
         f.write("#!/bin/sh\n"
                 f'exec "{sys.executable}" "{os.path.abspath(__file__)}" --cc "$1" "$3" '
                 f'-G {g}{" --expand-div" if expand_div else ""} --gcc {compiler} '
                 f'--as {assembler}'
+                + (" --gas-settings " + shlex.quote(json.dumps(settings)) if settings else "")
                 + "".join(f" --cc1-flag={shlex.quote(f)}" for f in cc1_extra) + "\n")
     os.chmod(sh, 0o755)
     with open(os.path.join(d, "settings.toml"), "w") as f:
@@ -568,6 +571,9 @@ class Reorder:
         self.unit = os.path.basename(os.path.dirname(hits[0]))
         self.g, self.expand_div = unit_flags(program, self.unit)
         self.compiler, self.assembler, self.cc1_extra = unit_build(program, self.unit)
+        import trycc
+        self.gas_settings = (trycc.gas_settings(program, self.unit, region)
+                             if self.assembler == "gas" else None)
         self.want = function_words(os.path.join(d, "target.o"))
         self.work = os.path.join(d, "reorder")
         shutil.rmtree(self.work, ignore_errors=True)
@@ -586,7 +592,8 @@ class Reorder:
                               self.compiler, quiet=True)
             obj = os.path.join(tmp, "cand.o")
             if base is None or compile_c(base, obj, self.g, self.expand_div, self.compiler,
-                                         self.assembler, self.cc1_extra, quiet=True):
+                                         self.assembler, self.cc1_extra, quiet=True,
+                                         gas_settings=self.gas_settings):
                 return None
             got = function_words(obj, self.func)
             return None if got is None else score_words(self.want, got)
@@ -737,12 +744,13 @@ def main():
     ap.add_argument("--expand-div", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--gcc", help=argparse.SUPPRESS)
     ap.add_argument("--as", dest="assembler", default="maspsx", help=argparse.SUPPRESS)
+    ap.add_argument("--gas-settings", type=json.loads, help=argparse.SUPPRESS)
     ap.add_argument("--cc1-flag", action="append", default=[], help=argparse.SUPPRESS)
     args = ap.parse_args()
 
     if args.cc:
         sys.exit(compile_c(args.cc[0], args.cc[1], args.G, args.expand_div, args.gcc,
-                           args.assembler, args.cc1_flag))
+                           args.assembler, args.cc1_flag, gas_settings=args.gas_settings))
     if not (args.program and args.func):
         ap.error("program and function are required")
     if not os.path.isdir(PERMUTER):
