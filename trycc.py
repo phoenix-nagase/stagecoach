@@ -256,7 +256,7 @@ def gas_settings(program, unit, region=REF):
             ".PHONY: _stagecoach_probe $(_stagecoach_obj)\n"
             "_stagecoach_probe: $(_stagecoach_obj)\n"
             "$(_stagecoach_obj): ; @echo stagecoach-gas $(GAS_CFLAGS) "
-            "__stagecoach_prep__ $(GASPREPFLAGS)\n")
+            "__stagecoach_prep__ $(GASPREPFLAGS) __stagecoach_align__ $(GAS_TEXT_ALIGN)\n")
     proc = subprocess.run(["make", "-n", "--no-print-directory", "-f", "Makefile",
                            "-f", "-", "_stagecoach_probe", "REGION=" + region],
                           input=rule, cwd=REPO, capture_output=True, text=True)
@@ -265,7 +265,11 @@ def gas_settings(program, unit, region=REF):
     if proc.returncode or len(rows) != 1 or "__stagecoach_prep__" not in rows[0]:
         sys.exit(f"Could not read assembler settings for {src}: {proc.stderr.strip()}")
     flags, opts = rows[0].split("__stagecoach_prep__", 1)
-    return shlex.split(flags), shlex.split(opts)
+    prep, separator, align = opts.partition("__stagecoach_align__")
+    align = align.strip()
+    if not separator or (align and not align.isdecimal()):
+        sys.exit(f"Invalid GAS_TEXT_ALIGN for {src}")
+    return shlex.split(flags), shlex.split(prep), align
 
 
 def probe_settings(program, addr, region, assembler):
@@ -299,6 +303,8 @@ def assemble(asm, obj, g, assembler="maspsx", expand_div=False, aspsx_version=No
             opts = (gas_settings[1] if gas_settings is not None else
                     project.make_var("GASPREPFLAGS", REF, REPO) or [])
             out.write(gasprep.prepare(f.read(), opts))
+            if gas_settings and gas_settings[2]:
+                out.write(f"\n.text\n.balign {int(gas_settings[2])}\n")
         run(gas_cmd(gas_settings) + ["-o", os.path.abspath(obj), os.path.abspath(mid)], cwd=REPO)
         return
     mid = obj + ".masm"

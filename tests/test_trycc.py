@@ -167,10 +167,11 @@ GASPREPFLAGS := --base
 $(BUILD)/src/dat00/div.c.o: GAS_CFLAGS := $(filter-out -O2,$(GAS_CFLAGS)) -O1
 $(BUILD)/src/dat00/div.c.o: GAS_CFLAGS += -no-pad-sections
 $(BUILD)/src/dat00/div.c.o: GASPREPFLAGS += --$(REGION)
+$(BUILD)/src/dat00/div.c.o: GAS_TEXT_ALIGN := 16
 """)
             flags = trycc.gas_settings("dat00", "div", "test")
             self.assertEqual(flags, (["-EL", "-G0", "-O1", "-no-pad-sections"],
-                                     ["--base", "--test"]))
+                                     ["--base", "--test"], "16"))
             self.assertEqual(trycc.gas_cmd(flags)[1:], flags[0])
             self.assertEqual(trycc.gas_settings("main", "div")[0], ["-EL", "-O2", "-G0"])
             self.assertIsNone(trycc.probe_settings("main", 0, "test", "maspsx"))

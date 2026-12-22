@@ -478,7 +478,7 @@ GNU as 2.8.1 executes a register divide before checking the divisor.
 Later versions put it in the branch delay slot. Where the former order
 is visible in the target, set `GASPREPFLAGS := --binutils-2.8-div` and
 invoke `tools/gasprep.py $(GASPREPFLAGS)` in the gas rule. Standalone
-trycc and asmdiff probes resolve GAS_CFLAGS and GASPREPFLAGS through
+trycc and asmdiff probes resolve GAS_CFLAGS, GASPREPFLAGS and GAS_TEXT_ALIGN through
 a Make dry run for the selected program, object and region. This preserves
 per-object delay slot optimization and section padding. The permuter records
 the expanded options in compile.sh when preparing its directory. Prepare a
