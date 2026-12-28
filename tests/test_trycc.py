@@ -73,7 +73,7 @@ class DefaultG(unittest.TestCase):
         settings = {"COMPILER": {"dat00/libgpu": "gcc-2.6.3-psx"},
                     "ASSEMBLER": {"dat00/libgpu": "gas"}}
         with mock.patch.object(batch, "unit_at", side_effect=at), \
-                mock.patch.object(batch, "unit_settings", side_effect=settings.get):
+                mock.patch.object(batch, "unit_settings", side_effect=lambda k, **kw: settings.get(k)):
             self.assertEqual(trycc.default_compiler("dat00", 0x80030000), "gcc-2.6.3-psx")
             self.assertEqual(trycc.default_assembler("dat00", 0x80030000), "gas")
             # no unit holds it: the project's compiler, through maspsx

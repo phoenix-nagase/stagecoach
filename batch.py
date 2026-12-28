@@ -41,7 +41,6 @@ which is what tools/showfn.sh and tools/trycc.py take. Left out:
   whose name contains MODEL has tried.
 """
 import argparse
-import glob
 import os
 import re
 import sys
@@ -57,7 +56,23 @@ REF = P.reference
 RODATA = {p.name: p.rodata for p in P.programs.values()}
 
 
-def gp_units():
+def _targets(line, region):
+    """Map literal Make object paths to the selected program and unit."""
+    rel = P.releases.get(region)
+    selected = rel.sources if rel else {}
+    for path in re.findall(r"\bsrc/(?:[\w-]+/)*[\w-]+\.c(?=\.o)", line):
+        stem = os.path.basename(path)[:-2]
+        for name, paths in selected.items():
+            if path in paths:
+                yield f"{name}/{stem}"
+        parts = path.split("/")
+        if len(parts) <= 3:
+            name = parts[1] if len(parts) == 3 else P.boot.name
+            if name not in selected:
+                yield f"{name}/{stem}"
+
+
+def gp_units(region=REF):
     """{program/unit: -G} for the C files the Makefile builds with a non-zero -G.
 
     Either named one by one on a `...: SDATA_G := <n>` line, or, for a program
@@ -69,16 +84,18 @@ def gp_units():
     for line in text.splitlines():
         g = re.search(r"SDATA_G\s*:=\s*(\d+)", line)
         if g and int(g.group(1)) and not line.startswith("#"):
-            for o in re.findall(r"src/(?:(\w+)/)?(\w+)\.c\.o", line):
-                units[f"{o[0] or P.boot.name}/{o[1]}"] = int(g.group(1))
+            for key in _targets(line, region):
+                units[key] = int(g.group(1))
         m = re.match(r"(\w+)_G0\s*:=\s*(.*)", line)
         if m:
             program, g0 = m.group(1).lower(), set(m.group(2).split())
             if program not in P.programs:
                 continue
+            if P.program(program).only and region not in P.program(program).only:
+                continue
             rest = re.search(r"filter-out \$\(%s_G0\b.*SDATA_G\s*:=\s*(\d+)" % m.group(1), text)
             n = int(rest.group(1)) if rest else P.programs[program].sdata_g
-            for path in glob.glob(os.path.join(REPO, P.programs[program].source_glob)):
+            for path in project.source_paths(REPO, P.region_sources(program, region)):
                 unit = os.path.basename(path)[:-2]
                 if unit not in g0 and n:
                     units[f"{program}/{unit}"] = n
@@ -106,7 +123,7 @@ def _expand_lists(text, lists):
     return re.sub(r"\$\((\w+)\)", lambda m: lists.get(m.group(1), m.group(0)), text)
 
 
-def unit_settings(name, append=False):
+def unit_settings(name, append=False, region=REF):
     """{program/unit: value} for the C units the Makefile gives their own
     value of a variable, on `<objects>: NAME := <value>` lines (with append,
     on `<objects>: NAME += <rest of the line>` lines, the values of a unit's
@@ -125,32 +142,31 @@ def unit_settings(name, append=False):
     for line in text.splitlines():
         m = re.match(r"([^#:=+]+):\s*%s\s*%s" % (re.escape(name), op), line)
         if m:
-            for o in re.findall(r"src/(?:(\w+)/)?(\w+)\.c\.o", _expand_lists(m.group(1), lists)):
-                key = f"{o[0] or P.boot.name}/{o[1]}"
+            for key in _targets(_expand_lists(m.group(1), lists), region):
                 units[key] = (units[key] + " " + m.group(2)) if append and key in units else m.group(2)
     return units
 
 
-def unit_compiler(program, unit):
+def unit_compiler(program, unit, region=REF):
     """The compiler build the Makefile builds a unit with (`...: COMPILER :=
     gcc-<version>` on its object), else the project's ([build] compiler)."""
-    return unit_settings("COMPILER").get(f"{program}/{unit}", P.compiler)
+    return unit_settings("COMPILER", region=region).get(f"{program}/{unit}", P.compiler)
 
 
-def unit_cc1_flags(program, unit):
+def unit_cc1_flags(program, unit, region=REF):
     """The cc1 options the Makefile adds for a unit beyond the project's
     ([build] cc1_flags): `...: CC1FLAGS += -fno-common` on its object. Words
     that name a make variable are left out."""
     import shlex
-    return [w for w in shlex.split(unit_settings("CC1FLAGS", append=True)
+    return [w for w in shlex.split(unit_settings("CC1FLAGS", append=True, region=region)
                                    .get(f"{program}/{unit}", "")) if "$" not in w]
 
 
-def unit_assembler(program, unit):
+def unit_assembler(program, unit, region=REF):
     """What assembles a unit's compiled code: "gas" where the Makefile says
     `...: ASSEMBLER := gas` for its object (gas itself, filling delay slots:
     tools/gasprep.py), else "maspsx"."""
-    return unit_settings("ASSEMBLER").get(f"{program}/{unit}", "maspsx")
+    return unit_settings("ASSEMBLER", region=region).get(f"{program}/{unit}", "maspsx")
 
 
 def subsegments(program, region=REF):
@@ -160,7 +176,7 @@ def subsegments(program, region=REF):
     path = os.path.join(REPO, "config", region, P.program(program).yaml)
     if not os.path.exists(path):
         return []
-    lo = RODATA[program][0]
+    lo = P.region_program(program, region).load
     return [(lo + int(o, 16), kind, name or None) for o, kind, name in re.findall(
         r"^\s*- \[0x([0-9A-Fa-f]+),\s*([.\w]+)(?:,\s*(\w+))?\]", open(path).read(), re.M)]
 
@@ -168,7 +184,7 @@ def subsegments(program, region=REF):
 def unit_at(program, addr, region=REF):
     """The unit (C or assembly) whose code holds addr, by the split config;
     None outside the program's code or where the config names none."""
-    text = P.program(program).text
+    text = P.region_program(program, region).text
     if not text[0] <= addr < text[1]:
         return None
     unit = None
@@ -179,17 +195,17 @@ def unit_at(program, addr, region=REF):
     return unit
 
 
-def unit_g(program, unit):
+def unit_g(program, unit, region=REF):
     """The -G the Makefile builds a unit with (gp_units; 0 if it names none)."""
-    return gp_units().get(f"{program}/{unit}", 0)
+    return gp_units(region).get(f"{program}/{unit}", 0)
 
 
-def owned_slices(program):
+def owned_slices(program, region=REF):
     """unit -> [(lo, hi)]: the read-only data the split config marks as each
     C file's own (`[offset, .rodata, <unit>]`), as addresses. A slice runs to
     the next subsegment."""
-    lo, hi = RODATA[program]
-    text = open(os.path.join(REPO, "config", REF, P.program(program).yaml)).read()
+    lo, hi = P.region_program(program, region).rodata
+    text = open(os.path.join(REPO, "config", region, P.program(program).yaml)).read()
     subs = [(int(o, 16), kind, name) for o, kind, name in re.findall(
         r"^\s*- \[0x([0-9A-Fa-f]+),\s*([.\w]+)(?:,\s*(\w+))?\]", text, re.M)]
     out = {}
@@ -287,6 +303,7 @@ def tried():
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("program", choices=list(RODATA))
+    ap.add_argument("--region", default=REF, choices=P.release_tags())
     ap.add_argument("--units", help="comma-separated units (default: all)")
     ap.add_argument("--exclude-units", default="", help="comma-separated units to skip")
     ap.add_argument("--min-size", type=lambda s: int(s, 0), default=0)
@@ -307,19 +324,21 @@ def main():
                          "(Bellissima's dat00/flt_main)")
     args = ap.parse_args()
 
-    srcdir = os.path.join(REPO, P.program(args.program).sources)
+    if args.program not in {p.name for p in P.region_programs(args.region)}:
+        ap.error(f"{args.program} is not available in {args.region}")
+    sources = P.region_sources(args.program, args.region)
     want = set(args.units.split(",")) if args.units else None
     skip = set(filter(None, args.exclude_units.split(",")))
-    lo, hi = RODATA[args.program]
-    gp = gp_units()
-    slices = owned_slices(args.program)
+    lo, hi = P.region_program(args.program, args.region).rodata
+    gp = gp_units(args.region)
+    slices = owned_slices(args.program, args.region)
     held = parked()
     seen = tried()
     by_doc = handwritten()
     skipped = {"splat": 0, "docs": 0, "jtbl": 0}
 
     rows = []
-    for path in sorted(glob.glob(os.path.join(srcdir, "*.c"))):
+    for path in project.source_paths(REPO, sources):
         unit = os.path.basename(path)[:-2]
         if (want and unit not in want) or unit in skip:
             continue
@@ -332,7 +351,7 @@ def main():
                 continue
             if args.not_by and any(args.not_by in m for m in seen.get(key, ())):
                 continue
-            asm = os.path.join(REPO, "asm", REF, args.program, "nonmatchings", unit, fn + ".s")
+            asm = os.path.join(REPO, "asm", args.region, args.program, "nonmatchings", unit, fn + ".s")
             if not os.path.exists(asm):
                 continue
             text = open(asm).read()

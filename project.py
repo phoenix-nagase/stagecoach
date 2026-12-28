@@ -29,6 +29,7 @@ Usage:  tools/project.py [programs|releases|regions|compiler|cpp|show]
 The file's keys are in tools/README.md ("Starting a new game").
 """
 import dataclasses
+import glob
 import importlib.util
 import os
 import re
@@ -168,6 +169,7 @@ class Program:
     description: str          # its row in README.md's Status table
     category: str             # its category in an objdiff report
     boot: bool                # the boot executable (built first, always present)
+    only: tuple = ()          # available on these releases, or all when empty
     decl_headers: tuple = ()  # ((prefix or name, header), ...): where a shared
                               # declaration goes when no header is named for its prefix
 
@@ -218,7 +220,9 @@ class Release:
     pieces: int               # pieces that need a regional variant (progress), or 0
     volume_id: str            # defaults to [disc]
     files: tuple
-    text: dict                # progress range overrides by program
+    text: dict                # code range overrides by program
+    loads: dict               # load address overrides
+    sources: dict             # optional exact C input lists by program
 
 
 @dataclasses.dataclass(frozen=True)
@@ -267,9 +271,12 @@ class Project:
         self.programs = {}
         for i, (name, p) in enumerate((data.get("programs") or {}).items()):
             where = f"{path}: programs.{name}"
+            only = p.get("only", [])
+            if not isinstance(only, list) or not all(isinstance(t, str) for t in only) or (not i and only):
+                raise ProjectError(f"{where}: only must list release tags for a non-boot program")
             try:
                 self.programs[name] = Program(
-                    name=name, load=p["load"], gp=p.get("gp", 0), end=p.get("end", 0),
+                    name=name, only=tuple(only), load=p["load"], gp=p.get("gp", 0), end=p.get("end", 0),
                     text=_range(p["text"], where + ".text"),
                     sources=p.get("sources", "src" if i == 0 else f"src/{name}"),
                     include=p.get("include", self.include_root if i == 0
@@ -290,6 +297,21 @@ class Project:
             text = r.get("text", {})
             if not isinstance(text, dict) or text.keys() - self.programs.keys():
                 raise ProjectError(f"{path}: releases.text must map known program names to ranges")
+            loads = r.get("loads", {})
+            sources = r.get("sources", {})
+            if not isinstance(loads, dict) or not all(type(v) is int and v >= 0 for v in loads.values()):
+                raise ProjectError(f"{path}: releases.loads must map programs to addresses")
+            if not isinstance(sources, dict):
+                raise ProjectError(f"{path}: releases.sources must map programs to C file lists")
+            for key in text.keys() | loads.keys() | sources.keys():
+                prog = self.programs.get(key)
+                if prog is None or (prog.only and r.get("tag") not in prog.only):
+                    raise ProjectError(f"{path}: unavailable program {key} in release {r.get('tag')}")
+            for key, paths in sources.items():
+                if (not isinstance(paths, list) or not all(isinstance(f, str) and
+                        re.fullmatch(r"(?:[\w-]+/)*[\w-]+\.c", f) for f in paths)
+                        or len({os.path.basename(f) for f in paths}) != len(paths)):
+                    raise ProjectError(f"{path}: {key} needs relative C paths with unique unit names")
             files = r.get("files", self.disc_files)
             volume = r.get("volume_id", self.volume_id)
             if not isinstance(volume, str) or not isinstance(files, (tuple, list)) or not all(
@@ -299,13 +321,17 @@ class Project:
                 rel = Release(tag=r["tag"], boot=r["boot"], date=str(r.get("date", "")),
                               version=r.get("version", r["boot"]),
                               macros=tuple(r.get("macros", [])), pieces=r.get("pieces", 0),
-                              volume_id=volume, files=tuple(files),
+                              volume_id=volume, files=tuple(files), loads=loads,
+                              sources={k: tuple(v) for k, v in sources.items()},
                               text={k: _range(v, f"{path}: releases.text.{k}") for k, v in text.items()})
             except KeyError as e:
                 raise ProjectError(f"{path}: a [[releases]] has no {e.args[0]}") from None
             if rel.tag in self.releases:
                 raise ProjectError(f"{path}: duplicate release {rel.tag!r}")
             self.releases[rel.tag] = rel
+        for prog in self.programs.values():
+            if set(prog.only) - self.releases.keys():
+                raise ProjectError(f"{path}: unknown release for {prog.name}")
         self.reference = game.get("reference") or next(iter(self.releases), "")
         if self.reference and self.releases and self.reference not in self.releases:
             raise ProjectError(f"{path}: reference {self.reference!r} is not one of the releases")
@@ -423,11 +449,40 @@ class Project:
             raise SystemExit(f"no release {tag!r} in {self.path} "
                              f"(have {', '.join(self.releases)})") from None
 
+    def region_programs(self, tag):
+        """Use the selected memory layout without modifying the reference."""
+        rel = self.releases.get(tag)
+        for p in self.programs.values():
+            if p.only and tag not in p.only:
+                continue
+            if rel:
+                p = dataclasses.replace(p, load=rel.loads.get(p.name, p.load),
+                                        text=rel.text.get(p.name, p.text))
+            yield p
+
+    def region_program(self, name, tag):
+        for p in self.region_programs(tag):
+            if p.name == name:
+                return p
+        raise ProjectError(f"{name} is not available for {tag}")
+
+    def region_sources(self, name, tag):
+        """An explicit tuple (including empty for assembly) or the default glob."""
+        rel = self.releases.get(tag)
+        p = self.region_program(name, tag)
+        return rel.sources.get(name, p.source_glob) if rel else p.source_glob
+
+    def unit_source(self, name, unit, tag):
+        selection = self.region_sources(name, tag)
+        if isinstance(selection, str):
+            return os.path.join(self.program(name).sources, unit + ".c")
+        return next((f for f in selection if os.path.basename(f) == unit + ".c"), None)
+
     def program_ranges(self, tag):
-        """Return the report inputs for this build, leaving the reference untouched."""
-        overrides = self.release(tag).text if self.releases else {}
-        return [(p.name, overrides.get(p.name, p.text), p.source_glob)
-                for p in self.programs.values()]
+        """Return the selected report inputs, rejecting unknown builds."""
+        if self.releases:
+            self.release(tag)
+        return [(p.name, p.text, self.region_sources(p.name, tag)) for p in self.region_programs(tag)]
 
     def release_tags(self):
         """Every release, the reference first, then in the file's order."""
@@ -503,6 +558,13 @@ def path():
     return os.environ.get(ENV) or os.path.join(ROOT, FILENAME)
 
 
+def source_paths(root, selection):
+    """Expand legacy globs. Exact paths are mandatory, even when missing."""
+    if isinstance(selection, str):
+        return sorted(glob.glob(os.path.join(root, selection)))
+    return sorted(os.path.join(root, f) for f in selection)
+
+
 def load(file=None):
     """The project (read once per file)."""
     file = os.path.abspath(file or path())
@@ -521,10 +583,15 @@ def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("what", nargs="?", default="show",
-                    choices=("programs", "releases", "regions", "compiler", "cpp", "show"))
+                    choices=("programs", "releases", "regions", "compiler", "cpp", "sources", "show"))
+    ap.add_argument("--region", help="release for sources (default: reference)")
     args = ap.parse_args(argv)
     P = load()
-    if args.what == "programs":
+    if args.what == "sources":
+        for name, _, selection in P.program_ranges(args.region or P.reference):
+            print(name + ":", *[name + ":" + os.path.relpath(f, P.root)
+                               for f in source_paths(P.root, selection)])
+    elif args.what == "programs":
         print("\n".join(P.programs))
     elif args.what == "releases":
         print("\n".join(P.release_tags()))
