@@ -49,6 +49,28 @@ def small(root="/game"):
     return project.Project(tomllib.loads(SMALL), "/game/stagecoach.toml", root)
 
 
+class RegionalLayout(unittest.TestCase):
+    def test_overrides_and_defaults(self):
+        data = tomllib.loads(SMALL)
+        data["releases"][1].update(volume_id="OTHER", files=["NEW.BIN"],
+                                   text={"ov1": [0x80101000, 0x80106000]})
+        game = project.Project(data, "example")
+        us, jp = game.release("us"), game.release("jp")
+        self.assertEqual((us.volume_id, us.files), ("EXAMPLE", ("DATA.BIN",)))
+        self.assertEqual((jp.volume_id, jp.files), ("OTHER", ("NEW.BIN",)))
+        self.assertEqual(game.program_ranges("us")[0], game.program_ranges("jp")[0])
+        self.assertEqual(game.program_ranges("jp")[1][1], (0x80101000, 0x80106000))
+        self.assertEqual(game.program_ranges("us")[1][1], (0x80100000, 0x80104000))
+
+    def test_invalid_overrides(self):
+        for overrides in ({"files": "BOOT"}, {"volume_id": []}, {"text": []},
+                          {"text": {"missing": [1, 2]}}, {"text": {"boot": [3, 2]}}):
+            data = tomllib.loads(SMALL)
+            data["releases"][1].update(overrides)
+            with self.subTest(overrides=overrides), self.assertRaises(project.ProjectError):
+                project.Project(data, "example")
+
+
 class Fixture(unittest.TestCase):
     def test_programs_in_order(self):
         P = project.load()
