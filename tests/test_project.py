@@ -62,8 +62,33 @@ class RegionalLayout(unittest.TestCase):
         self.assertEqual(game.program_ranges("jp")[1][1], (0x80101000, 0x80106000))
         self.assertEqual(game.program_ranges("us")[1][1], (0x80100000, 0x80104000))
 
+    def test_loads_files_and_optional_program(self):
+        data = tomllib.loads(SMALL)
+        data["programs"]["ov1"]["only"] = ["jp"]
+        data["releases"][1].update(loads={"boot": 0x80120000},
+            text={"boot": [0x80120100, 0x80120500]},
+            sources={"boot": ["src/shared.c", "src/other/boot.c"], "ov1": []})
+        game = project.Project(data, "example")
+        self.assertEqual([p.name for p in game.region_programs("us")], ["boot"])
+        self.assertEqual(game.region_program("boot", "jp").rodata, (0x80120000, 0x80120100))
+        self.assertEqual(game.unit_source("boot", "boot", "jp"), "src/other/boot.c")
+        self.assertIsNone(game.unit_source("boot", "missing", "jp"))
+        self.assertEqual(game.unit_source("boot", "boot", "us"), "src/boot.c")
+        self.assertEqual(game.program_ranges("jp")[1][2], ())
+        self.assertEqual(game.boot.load, 0x80010000)
+        with self.assertRaises(project.ProjectError):
+            game.region_program("ov1", "us")
+
+    def test_invalid_selection(self):
+        for paths in ("x.c", ["src/a.c", "src/b/a.c"], ["../x.c"], ["src/*.c"], ["x.o"]):
+            data = tomllib.loads(SMALL)
+            data["releases"][1]["sources"] = {"boot": paths}
+            with self.subTest(paths=paths), self.assertRaises(project.ProjectError):
+                project.Project(data, "example")
+
     def test_invalid_overrides(self):
-        for overrides in ({"files": "BOOT"}, {"volume_id": []}, {"text": []},
+        for overrides in ({"loads": {"boot": "bad"}}, {"sources": {"bad": []}},
+                          {"files": "BOOT"}, {"volume_id": []}, {"text": []},
                           {"text": {"missing": [1, 2]}}, {"text": {"boot": [3, 2]}}):
             data = tomllib.loads(SMALL)
             data["releases"][1].update(overrides)

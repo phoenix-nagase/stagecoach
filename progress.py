@@ -39,7 +39,6 @@ form) come the other measures of the work, each per program:
   counting hand-written assembly, marked `HASM`).
 """
 import argparse
-import glob
 import os
 import re
 import subprocess
@@ -128,7 +127,7 @@ def parked_asm():
 
 def raw_offsets(sources):
     n = 0
-    for path in glob.glob(os.path.join(REPO, sources)):
+    for path in project.source_paths(REPO, sources):
         n += len(RAW_OFFSET.findall(open(path, errors="replace").read()))
     return n
 
@@ -177,7 +176,7 @@ def release_verifies(rel):
     """Whether every program image built for release rel equals the disc's
     (what tools/verify.py checks, without the executables' headers)."""
     disc = os.path.join(REPO, "disc", rel)
-    wants = [os.path.join(disc, p.name + ".text") for p in P.programs.values()
+    wants = [os.path.join(disc, p.name + ".text") for p in P.region_programs(rel)
              if p.boot or os.path.exists(os.path.join(disc, p.name + ".text"))]
     for want in wants:
         got = os.path.join(REPO, "build", rel, os.path.basename(want))
@@ -213,8 +212,8 @@ def region_asm_left(rel):
         return bool(eval(expr))
 
     n = 0
-    for path in sorted({f for p in P.programs.values()
-                        for f in glob.glob(os.path.join(REPO, p.source_glob))}):
+    for path in sorted({f for _, _, selection in P.program_ranges(rel)
+                        for f in project.source_paths(REPO, selection)}):
         stack = []          # (this branch active, some branch taken) per level
         for line in open(path, encoding="utf-8", errors="replace"):
             t = line.strip()
@@ -250,7 +249,7 @@ OLD_STYLE = r"(?:[A-Za-z_][\w \*,]*;\s*)*"
 
 def converted(sources):
     names = set()
-    for path in glob.glob(os.path.join(REPO, sources)):
+    for path in project.source_paths(REPO, sources):
         text = open(path).read()
         stubs = set(re.findall(r'INCLUDE_ASM\("[^"]+",\s*(\w+)\)', text))
         # a function returning a pointer to a function is declared

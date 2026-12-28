@@ -69,7 +69,7 @@ def main():
          os.path.join(build, P.boot.name + ".text"), vram, 0),
         ("executable", os.path.join(disc, boot), os.path.join(build, boot), vram, HEADER_SIZE),
     ]
-    for name in (p.name for p in P.programs.values() if not p.boot):
+    for name in (p.name for p in P.region_programs(args.region) if not p.boot):
         want = os.path.join(disc, name + ".text")
         exe = os.path.join(disc, name + ".exe")
         if not os.path.exists(want) and not os.path.exists(exe) and name not in manifest.get("programs", {}):

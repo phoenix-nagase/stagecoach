@@ -144,9 +144,9 @@ def owned_data(sections, raw):
             yield section + " (assembly)", included, False
 
 
-def assembler_input(base, prog, stem):
+def assembler_input(base, prog, stem, region=P.reference):
     """Follow the active unit rule even if both intermediates are on disk."""
-    return base + (".gas.s" if batch.unit_assembler(prog, stem) == "gas" else ".masm")
+    return base + (".gas.s" if batch.unit_assembler(prog, stem, region) == "gas" else ".masm")
 
 
 def data_sections(path):
@@ -174,12 +174,12 @@ def unit_files(build, sources, prog=None):
     (by default the one whose files `sources` matches)."""
     prog = prog or P.program_of_path(os.path.join(os.path.dirname(sources), "x.c"))
     out = []
-    for src in sorted(glob.glob(os.path.join(REPO, sources))):
+    for src in project.source_paths(REPO, sources):
         rel = os.path.relpath(src, REPO)
         stem = os.path.basename(rel)[:-len(".c")]
         name = f"{prog}/{stem}"
         base = os.path.join(build, os.path.dirname(rel), stem)
-        out.append((name, rel, base + ".c.o", assembler_input(base, prog, stem)))
+        out.append((name, rel, base + ".c.o", assembler_input(base, prog, stem, os.path.basename(build))))
     return out
 
 

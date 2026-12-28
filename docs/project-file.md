@@ -58,3 +58,26 @@ Hooks are Python files in the game repository that the project file names;
 
 The tests read `tests/fixtures/stagecoach.toml`, so they run without a game
 checkout.
+
+### Selecting regional code
+
+In a program table, optional `only = ["us", "eu"]` limits a non-boot
+program to the named releases. In a release table, `loads` and `text`
+override the program load addresses and half-open code ranges. Use
+`sources` to list exact C paths for a program whose input set differs.
+Omitting a program from this table keeps its usual source glob. An empty
+list selects assembly only. Unit basenames must be unique within a program.
+
+```toml
+[releases.loads]
+main = 0x80160000
+[releases.text]
+main = [0x80161000, 0x80170000]
+[releases.sources]
+main = ["src/shared.c", "src/other/boot.c"]
+overlay = []
+```
+
+`project.py sources --region us` prints the program name with a trailing
+colon followed by space-separated `program:path` entries for Make.
+Use the same region with `batch.py`, `trycc.py`, and progress tools.

@@ -192,10 +192,8 @@ def default_g(program, addr, region=REF):
     config's unit, at the -G the Makefile gives it), or the program's
     sdata_g where no unit holds it."""
     import batch
-    unit = batch.unit_at(program, addr, region)
-    if unit is None and region != REF:
-        unit = batch.unit_at(program, addr, REF)
-    return batch.unit_g(program, unit) if unit else P.program(program).sdata_g
+    unit = unit_of(program, addr, region)
+    return batch.unit_g(program, unit, region) if unit else P.program(program).sdata_g
 
 
 def unit_of(program, addr, region=REF):
@@ -203,7 +201,9 @@ def unit_of(program, addr, region=REF):
     release's where the release has no split config), or None."""
     import batch
     unit = batch.unit_at(program, addr, region)
-    if unit is None and region != REF:
+    if (unit is None and region != REF and
+            not os.path.isfile(os.path.join(REPO, "config", region, P.program(program).yaml)) and
+            not P.program(program).only):
         unit = batch.unit_at(program, addr, REF)
     return unit
 
@@ -213,7 +213,7 @@ def default_compiler(program, addr, region=REF):
     with (tools/batch.py unit_compiler), else the project's."""
     import batch
     unit = unit_of(program, addr, region)
-    return batch.unit_compiler(program, unit) if unit else P.compiler
+    return batch.unit_compiler(program, unit, region) if unit else P.compiler
 
 
 def default_cc1_flags(program, addr, region=REF):
@@ -221,7 +221,7 @@ def default_cc1_flags(program, addr, region=REF):
     (tools/batch.py unit_cc1_flags), else none."""
     import batch
     unit = unit_of(program, addr, region)
-    return batch.unit_cc1_flags(program, unit) if unit else []
+    return batch.unit_cc1_flags(program, unit, region) if unit else []
 
 
 def default_assembler(program, addr, region=REF):
@@ -229,7 +229,7 @@ def default_assembler(program, addr, region=REF):
     (tools/batch.py unit_assembler)."""
     import batch
     unit = unit_of(program, addr, region)
-    return batch.unit_assembler(program, unit) if unit else "maspsx"
+    return batch.unit_assembler(program, unit, region) if unit else "maspsx"
 
 
 _GAS_FLAGS = {}
@@ -247,7 +247,10 @@ def gas_settings(program, unit, region=REF):
     """Read the expanded flags in the object's Make context, without building it."""
     if not unit or not os.path.isfile(os.path.join(REPO, "Makefile")):
         return None
-    src = os.path.join(P.program(program).sources, unit + ".c.o")
+    source = P.unit_source(program, unit, region)
+    if source is None:
+        raise ValueError(f"{program}/{unit} is not a selected C source in {region}")
+    src = source + ".o"
     if not re.fullmatch(r"[A-Za-z0-9_./-]+", src) or not re.fullmatch(r"[\w.-]+", region):
         raise ValueError("Invalid object name or region")
     # Override the implicit build recipe only for this dry run. Make applies
@@ -321,7 +324,7 @@ def program_at(addr, programs=None):
     it, else whose read-only data (before the code) does, else the project
     file's default_program. Overlays that load at one address can all hold
     it: then ValueError, which names them, and -p decides."""
-    progs = list(P.programs.values()) if programs is None else programs
+    progs = list(P.region_programs(REF)) if programs is None else programs
     hold = ([p for p in progs if p.text[0] <= addr < p.text[1]]
             or [p for p in progs if p.load <= addr < p.text[0]])
     if len(hold) > 1:
@@ -486,7 +489,7 @@ def gp_value(program, region=REF):
 
 def retail_bytes(program, region, addr, size):
     """Read exactly the requested instructions. Never slice from the end."""
-    off = addr - PROGRAMS[program]
+    off = addr - P.region_program(program, region).load
     if off < 0 or addr % 4 or size <= 0 or size % 4:
         sys.exit(f"invalid instruction range 0x{addr:08X}+{size} for {program}")
     target = os.path.join(REPO, "disc", region, program + ".text")
@@ -670,9 +673,12 @@ def main():
     SHOW_WARNINGS = args.warnings
 
     addr = int(args.addr, 0)
+    programs = list(P.region_programs(args.region))
+    if args.program is not None and args.program not in {p.name for p in programs}:
+        ap.error(f"{args.program} is not available in {args.region}")
     if args.program is None:
         try:
-            args.program = program_at(addr)
+            args.program = program_at(addr, programs)
         except ValueError as e:
             sys.exit(str(e))
     if args.gcc is None:
