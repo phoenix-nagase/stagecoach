@@ -2,6 +2,8 @@
 import os
 import sys
 import unittest
+import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 os.environ["STAGECOACH_PROJECT"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "stagecoach.toml")
@@ -43,6 +45,40 @@ class Data(unittest.TestCase):
         s = od.add(od.measures([("a", 0, 8, True)], [(".rodata", 30, True)]), m)
         self.assertEqual((s["total_data"], s["matched_data"], s["complete_data"]), (40, 30, 30))
         self.assertEqual(s["complete_data_percent"], 75.0)
+
+
+class StandaloneAssembly(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "hasm.boot.tsv"
+        self.rest = [(16, "handler", 8), (24, "next", 12)]
+        self.header = "address\tname\tsize\tevidence\n"
+        self.row = "0x10\thandler\t8\tregister transfer\n"
+
+    def test_default_and_partial(self):
+        self.assertEqual(od.measures(od.standalone_asm(self.path, self.rest))["matched_code"], 0)
+        self.path.write_text(self.header + self.row)
+        m = od.measures(od.standalone_asm(self.path, self.rest))
+        self.assertEqual((m["matched_code"], m["total_code"], m["complete_units"]), (8, 20, 0))
+
+    def test_stale_or_malformed(self):
+        for row in [self.row * 2, self.row.replace("handler", "next"),
+                    self.row.replace("0x10", "0x14"), self.row.replace("8", "4"),
+                    self.row.replace("register transfer", " "), "*\n"]:
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                self.path.write_text(self.header + row)
+                od.standalone_asm(self.path, self.rest)
+        self.path.write_text(self.row)
+        with self.assertRaises(ValueError):
+            od.standalone_asm(self.path, self.rest)
+
+    def test_ownership_change(self):
+        # Once C owns this name the standalone record must fail, even when
+        # the source still includes nonmatching assembly.
+        self.path.write_text(self.header + self.row)
+        with self.assertRaises(ValueError):
+            od.standalone_asm(self.path, [])
 
 
 class Parsing(unittest.TestCase):

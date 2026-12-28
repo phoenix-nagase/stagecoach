@@ -285,7 +285,7 @@ def main():
                     help="rewrite the Status table in README.md")
     args = ap.parse_args()
 
-    print(f"{BOLD}{P.name} [{args.region}]{RESET}")
+    print(f"{BOLD}{P.name} [{args.region}] C coverage{RESET}")
     done, stats, extra = {}, {}, {}
     asm = None if args.brief else parked_asm()
     for prog, text, sources in PROGRAMS:
@@ -316,7 +316,13 @@ def main():
         stats[prog] = (done_fn, total_fn, done_by, total_by, named_fn)
         if args.brief:
             continue
-        stubs = [n for n in sizes if n not in names]
+        stubs = set(sizes) - names
+        if os.path.isfile(os.path.join(REPO, "config", args.region, f"hasm.{prog}.tsv")):
+            # Use the same ownership and release checks as the tracker. The C
+            # figures above deliberately exclude both kinds of retained assembly.
+            from objdiff_report import program_units
+            for _, _, funcs, _ in program_units(os.path.dirname(elf), prog, text, sources):
+                stubs.difference_update(name for name, _, _, ok in funcs if ok)
         extra[prog] = {
             "left": None if asm is None else sum(1 for n in stubs if (prog, n) not in asm),
             "data": data_symbols(elf, text, lines),

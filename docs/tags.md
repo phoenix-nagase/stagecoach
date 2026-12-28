@@ -62,6 +62,20 @@ data with `[asm:data]` on its row in `drafts/parked.txt`. Ghidra uses that
 row to exclude the function alias. The HASM comment alone has no effect
 on the analysis ELF.
 
+### Standalone assembly
+
+When a split assembly object has no C owner, list only reviewed entries in
+`config/<region>/hasm.<program>.tsv`. Its tab-separated header is
+`address`, `name`, `size`, `evidence`. Use the linked address (hex with
+`0x` or decimal), ELF symbol, decimal byte length and a reason or reference
+to the project's assembly inventory. Check each span against the original
+image. Include embedded records only when their non-code role is established.
+
+The tracker rejects duplicate or stale entries, including a symbol that
+moves into a C object. Unlisted spans stay unmatched. A manifest never
+credits an entire object or a C stub. Local C coverage excludes assembly,
+even when the tracker credits it.
+
 ## Data that is not C, or not in every release: `HASM(data)`, `REGION(data)`
 
 Moving the data into C ([workflow.md](workflow.md#moving-data-into-c)) leaves
