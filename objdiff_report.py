@@ -12,7 +12,8 @@ that use objdiff count when they compare the matching build with itself
 
 - a unit for each C file, named `<program>/<file>`, with the
   functions its object defines; functions of the code region that no C file
-  defines go into a unit `<program>/asm`;
+  defines go into a unit `<program>/asm`. Only individually reviewed
+  spans listed in config/<region>/hasm.<program>.tsv receive credit;
 - a function is matched (fuzzy match 100) when it is written in C, and
   unmatched (0) while the file includes it as assembly (`INCLUDE_ASM`, read
   from the file's selected assembler input, so a release's own assembly under
@@ -35,7 +36,7 @@ that use objdiff count when they compare the matching build with itself
 - one category per program (its `category` in stagecoach.toml).
 
 Needs a build of the release (`make REGION=<region>`); readelf from the
-MIPS binutils must be in PATH. The numbers agree with tools/progress.py.
+MIPS binutils must be in PATH. tools/progress.py reports C coverage separately.
 """
 from collections import Counter
 import argparse
@@ -218,6 +219,26 @@ def add(a, b):
                     {k: 0.0 for k in a if k.endswith("percent")})
 
 
+def standalone_asm(path, rest):
+    """Credit exact standalone ELF identities. Never cover an entire object by default."""
+    spans = set()
+    if os.path.isfile(path):
+        available = set(rest)
+        with open(path, encoding="utf-8") as stream:
+            if stream.readline().rstrip("\n") != "address\tname\tsize\tevidence":
+                raise ValueError(f"{path}: invalid assembly review header")
+            for line, row in enumerate(stream, 2):
+                fields = row.rstrip("\n").split("\t")
+                if len(fields) != 4 or not fields[3].strip():
+                    raise ValueError(f"{path}:{line}: expected a reviewed span with evidence")
+                address, name, size, _ = fields
+                span = (int(address, 0), name, int(size))
+                if span not in available or span in spans:
+                    raise ValueError(f"{path}:{line}: duplicate or stale standalone span {span}")
+                spans.add(span)
+    return [(name, addr, size, (addr, name, size) in spans) for addr, name, size in rest]
+
+
 def program_units(build, prog, text, sources):
     """[(unit name, source path or None, funcs, data)]: funcs
     [(name, address, size, matched)], data [(section, size, matched)]."""
@@ -249,9 +270,11 @@ def program_units(build, prog, text, sources):
         if funcs or data:
             units.append((unit, src, sorted(funcs, key=lambda f: f[1]), data))
     rest = sorted((addr, name, size) for addr, (name, size) in linked.items() if addr not in seen)
-    if rest:
-        units.append((prog + "/asm", None, [(n, a, s, False) for a, n, s in rest], []))
     region = os.path.basename(build)
+    path = os.path.join(REPO, "config", region, f"hasm.{prog}.tsv")
+    standalone = standalone_asm(path, rest)
+    if standalone:
+        units.append((prog + "/asm", None, standalone, []))
     # Only the splits this link uses: a split that a C file has since taken
     # over, or that was cut differently, leaves a stale object in build/.
     script = os.path.join(REPO, "config", region, P.program(prog).ld)
