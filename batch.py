@@ -177,8 +177,13 @@ def subsegments(program, region=REF):
     if not os.path.exists(path):
         return []
     lo = P.region_program(program, region).load
-    return [(lo + int(o, 16), kind, name or None) for o, kind, name in re.findall(
-        r"^\s*- \[0x([0-9A-Fa-f]+),\s*([.\w]+)(?:,\s*(\w+))?\]", open(path).read(), re.M)]
+    # Splat paths are relative to src_path. Project unit keys are the
+    # unique basenames of the selected files, even with a nested path.
+    with open(path) as stream:
+        rows = re.findall(
+            r"^\s*- \[0x([0-9A-Fa-f]+),\s*([.\w]+)(?:,\s*(?:[\w-]+/)*([\w-]+))?\]",
+            stream.read(), re.M)
+    return [(lo + int(o, 16), kind, name or None) for o, kind, name in rows]
 
 
 def unit_at(program, addr, region=REF):
@@ -204,15 +209,21 @@ def owned_slices(program, region=REF):
     """unit -> [(lo, hi)]: the read-only data the split config marks as each
     C file's own (`[offset, .rodata, <unit>]`), as addresses. A slice runs to
     the next subsegment."""
-    lo, hi = P.region_program(program, region).rodata
-    text = open(os.path.join(REPO, "config", region, P.program(program).yaml)).read()
-    subs = [(int(o, 16), kind, name) for o, kind, name in re.findall(
-        r"^\s*- \[0x([0-9A-Fa-f]+),\s*([.\w]+)(?:,\s*(\w+))?\]", text, re.M)]
+    _, hi = P.region_program(program, region).rodata
+    subs = subsegments(program, region)
     out = {}
-    for (off, kind, name), nxt in zip(subs, subs[1:] + [(hi - lo, None, None)]):
+    for (addr, kind, name), nxt in zip(subs, subs[1:] + [(hi, None, None)]):
         if kind == ".rodata" and name:
-            out.setdefault(name, []).append((lo + off, min(lo + nxt[0], hi)))
+            out.setdefault(name, []).append((addr, min(nxt[0], hi)))
     return out
+
+
+def stub_folder(folder, unit):
+    """Preserve a nested stub path while substituting the selected release."""
+    sub = folder.partition("/nonmatchings/")[2]
+    if os.path.basename(sub) == unit and re.fullmatch(r"(?:[\w-]+/)*[\w-]+", sub):
+        return sub
+    return unit
 
 
 def parked_row(line):
@@ -343,7 +354,7 @@ def main():
         if (want and unit not in want) or unit in skip:
             continue
         G = gp.get(f"{args.program}/{unit}", 0)
-        for fn in re.findall(r'INCLUDE_ASM\("[^"]+", (\w+)\)', open(path).read()):
+        for folder, fn in re.findall(r'INCLUDE_ASM\("([^"]+)", (\w+)\)', open(path).read()):
             key = (args.program, fn)
             if key in held and not args.parked:
                 continue
@@ -351,7 +362,8 @@ def main():
                 continue
             if args.not_by and any(args.not_by in m for m in seen.get(key, ())):
                 continue
-            asm = os.path.join(REPO, "asm", args.region, args.program, "nonmatchings", unit, fn + ".s")
+            asm = os.path.join(REPO, "asm", args.region, args.program, "nonmatchings",
+                               stub_folder(folder, unit), fn + ".s")
             if not os.path.exists(asm):
                 continue
             text = open(asm).read()

@@ -36,6 +36,11 @@ class WorkflowDoc(unittest.TestCase):
 
 
 class ReleaseInputs(unittest.TestCase):
+    def test_nested_stubs(self):
+        self.assertEqual(batch.stub_folder("asm/ref/boot/nonmatchings/family/title", "title"),
+                         "family/title")
+        self.assertEqual(batch.stub_folder("asm/alt/boot/nonmatchings/../title", "title"), "title")
+
     def test_alternate_source_and_load(self):
         from pathlib import Path
         from unittest.mock import patch
@@ -47,7 +52,8 @@ class ReleaseInputs(unittest.TestCase):
                     "sources": {"boot": ["src/family/title.c"]}}]}, "example", root)
             folder = Path(root) / "config/alt"
             folder.mkdir(parents=True)
-            (folder / "boot.yaml").write_text("  - [0x10, c, title]\n")
+            (folder / "boot.yaml").write_text("  - [0x0, .rodata, family/title]\n"
+                                               "  - [0x10, c, family/title]\n")
             (Path(root) / "Makefile").write_text(
                 "$(BUILD)/src/title.c.o: ASSEMBLER := gas\n"
                 "$(BUILD)/src/family/title.c.o: SDATA_G := 8\n")
@@ -56,6 +62,7 @@ class ReleaseInputs(unittest.TestCase):
             (disc / "boot.text").write_bytes(bytes(range(32)))
             with patch.multiple(batch, P=game, REPO=root), patch.multiple(trycc, P=game, REPO=root), \
                     patch.multiple(objdiff_report, P=game, REPO=root):
+                self.assertEqual(batch.owned_slices("boot", "alt"), {"title": [(0x200, 0x210)]})
                 self.assertEqual(batch.unit_at("boot", 0x210, "alt"), "title")
                 self.assertEqual(trycc.default_g("boot", 0x210, "alt"), 8)
                 self.assertEqual(trycc.retail_bytes("boot", "alt", 0x210, 4), bytes(range(16, 20)))
