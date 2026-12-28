@@ -49,7 +49,7 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from progress import CROSS, PROGRAMS  # noqa: E402
+from progress import CROSS  # noqa: E402
 
 import batch  # noqa: E402
 import project  # noqa: E402
@@ -295,7 +295,7 @@ def report(region):
     build = os.path.join(REPO, "build", region)
     units, cats = [], []
     total = None
-    for prog, text, sources in PROGRAMS:
+    for prog, text, sources in P.program_ranges(region):
         if not P.program(prog).boot and not os.path.exists(os.path.join(build, prog + ".elf")):
             continue
         m_prog = None

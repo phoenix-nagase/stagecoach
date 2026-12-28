@@ -62,8 +62,6 @@ def main():
 
     disc = psxdisc.Disc(args.image)
     info = disc.volume_info()
-    if P.volume_id and info["volume_id"] != P.volume_id:
-        sys.exit(f"not a {P.name} disc (volume id {info['volume_id']!r})")
 
     files = {p.lstrip("/"): (l, s) for p, l, s in disc.files() if not p.endswith("/")}
     boot = None
@@ -75,13 +73,20 @@ def main():
     if not region:
         sys.exit(f"could not identify region; disc holds {sorted(files)}")
 
+    release = P.release(region)
+    if release.volume_id and info["volume_id"] != release.volume_id:
+        sys.exit(f"not a {P.name} disc (volume id {info['volume_id']!r})")
+    selected = (boot, "SYSTEM.CNF") + release.files
+    for name in selected:
+        if name not in files:
+            sys.exit(f"missing {name} on {region} disc")
     out = os.path.join(REPO, "disc", region)
     os.makedirs(out, exist_ok=True)
     print(f"{P.name} [{region}]  {info['publisher']}  built {info['created'][:8]}")
 
     manifest = {"region": region, "boot": boot, "volume": info, "files": {}}
 
-    for name in (boot, "SYSTEM.CNF") + P.disc_files:
+    for name in selected:
         lba, size = files[name]
         dest = os.path.join(out, name)
         disc.extract(lba, size, dest)

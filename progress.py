@@ -288,7 +288,7 @@ def main():
     print(f"{BOLD}{P.name} [{args.region}] C coverage{RESET}")
     done, stats, extra = {}, {}, {}
     asm = None if args.brief else parked_asm()
-    for prog, text, sources in PROGRAMS:
+    for prog, text, sources in P.program_ranges(args.region):
         elf = os.path.join(REPO, "build", args.region, f"{prog}.elf")
         if not os.path.exists(elf):
             if P.program(prog).boot:

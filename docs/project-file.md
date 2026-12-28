@@ -32,7 +32,9 @@ prints what the tools read. Addresses are the reference release's; a range is
 | `[[releases]]` | one per release with a unique tag, in build order |
 | `tag`, `boot` | its short name (`config/<tag>/`, `disc/<tag>/`) and the boot file `SYSTEM.CNF` names |
 | `date` | the volume's creation date, `YYYYMMDD`, for a release that keeps another's boot file name |
-| `version` | the version name a progress tracker shows (default: the boot file) |
+| `version` | the version name a progress tracker shows (defaults to the boot file) |
+| `volume_id`, `files` | Optional replacements for the corresponding `[disc]` fields. Extraction identifies the release before checking the volume and copying files. |
+| `text` | Optional overrides for progress and objdiff ranges, e.g. `text = { main = [0x80011000, 0x80020000] }`. Unlisted programs use their reference ranges. |
 | `macros`, `pieces` | C macros its build defines besides `REGION_<TAG>` (`datac.py` writes `#if defined(<macro>)` for the releases that share one); the pieces that need a regional variant (`progress.py`) |
 | `[[region_values]]` | `macro`, `groups`: a macro of the game's headers that picks its n-th argument in the releases of `groups[n]`, such as `USA_EUR(u, e)`; `datac.py` writes the first that fits a value the releases differ in |
 

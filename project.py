@@ -216,6 +216,9 @@ class Release:
     version: str              # the version name a progress tracker shows
     macros: tuple             # C macros besides REGION_<TAG> that its build defines
     pieces: int               # pieces that need a regional variant (progress), or 0
+    volume_id: str            # defaults to [disc]
+    files: tuple
+    text: dict                # progress range overrides by program
 
 
 @dataclasses.dataclass(frozen=True)
@@ -284,10 +287,20 @@ class Project:
             raise ProjectError(f"{path}: no [programs.<name>]")
         self.releases = {}
         for r in data.get("releases", []):
+            text = r.get("text", {})
+            if not isinstance(text, dict) or text.keys() - self.programs.keys():
+                raise ProjectError(f"{path}: releases.text must map known program names to ranges")
+            files = r.get("files", self.disc_files)
+            volume = r.get("volume_id", self.volume_id)
+            if not isinstance(volume, str) or not isinstance(files, (tuple, list)) or not all(
+                    isinstance(name, str) and name for name in files):
+                raise ProjectError(f"{path}: release needs a volume string and a list of file names")
             try:
                 rel = Release(tag=r["tag"], boot=r["boot"], date=str(r.get("date", "")),
                               version=r.get("version", r["boot"]),
-                              macros=tuple(r.get("macros", [])), pieces=r.get("pieces", 0))
+                              macros=tuple(r.get("macros", [])), pieces=r.get("pieces", 0),
+                              volume_id=volume, files=tuple(files),
+                              text={k: _range(v, f"{path}: releases.text.{k}") for k, v in text.items()})
             except KeyError as e:
                 raise ProjectError(f"{path}: a [[releases]] has no {e.args[0]}") from None
             if rel.tag in self.releases:
@@ -409,6 +422,12 @@ class Project:
         except KeyError:
             raise SystemExit(f"no release {tag!r} in {self.path} "
                              f"(have {', '.join(self.releases)})") from None
+
+    def program_ranges(self, tag):
+        """Return the report inputs for this build, leaving the reference untouched."""
+        overrides = self.release(tag).text if self.releases else {}
+        return [(p.name, overrides.get(p.name, p.text), p.source_glob)
+                for p in self.programs.values()]
 
     def release_tags(self):
         """Every release, the reference first, then in the file's order."""
