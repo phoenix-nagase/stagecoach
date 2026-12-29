@@ -286,6 +286,8 @@ def probe_settings(program, addr, region, assembler):
 
 
 def add_probe_flags(parser):
+    parser.add_argument("--gp-extern", action="append", default=[], metavar="SYMBOL",
+                        help="use GP accesses for a sized .extern within -G (maspsx, repeatable)")
     parser.add_argument("--march", metavar="ARCH", help="override only the assembler architecture")
     parser.add_argument("--cc1-flag", action="append", default=[], metavar="FLAG",
                         help="append a cc1 option, e.g. --cc1-flag=-fschedule-insns2 (repeatable)")
@@ -312,11 +314,13 @@ def gas_cmd(settings=None):
 
 
 def assemble(asm, obj, g, assembler="maspsx", expand_div=False, aspsx_version=None,
-             gas_settings=None, march=None):
+             gas_settings=None, march=None, gp_extern=()):
     """Assemble cc1's output file `asm` into `obj` as the Makefile does for a
     unit of that assembler: through maspsx and gas -O0, or ("gas") through
     tools/gasprep.py and gas -O2. The intermediate file is written beside
     obj. Exits with the tool's message on failure."""
+    if gp_extern and assembler != "maspsx":
+        sys.exit("--gp-extern requires maspsx")
     if assembler == "gas":
         import gasprep
         mid = obj + ".gas.s"
@@ -334,6 +338,16 @@ def assemble(asm, obj, g, assembler="maspsx", expand_div=False, aspsx_version=No
                            stdin=open(asm), stdout=out, stderr=subprocess.PIPE, text=True)
         if r.returncode != 0:
             sys.exit(r.stderr)
+    if gp_extern:
+        import gpextern
+        with open(mid) as source:
+            try:
+                prepared = gpextern.prepare(source.read(), gp_extern, int(g))
+            except ValueError as error:
+                sys.exit(str(error))
+        mid = obj + ".gp.s"
+        with open(mid, "w") as out:
+            out.write(prepared)
     run(assembler_cmd(AS_CMD, march) + ["-o", obj, mid])
 
 
@@ -756,7 +770,7 @@ def main():
             + [j("t.i"), "-o", j("t.s")])
         assemble(j("t.s"), j("t.o"), args.G, args.assembler, args.expand_div,
                  args.aspsx_version, probe_settings(args.program, addr, args.region, args.assembler),
-                 march=args.march)
+                 march=args.march, gp_extern=args.gp_extern)
         run([CROSS + "objcopy", "-O", "binary", "--only-section=.text",
              j("t.o"), j("t.bin")])
         got = open(j("t.bin"), "rb").read()

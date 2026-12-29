@@ -260,6 +260,10 @@ void func_80010100(Unit *u, s32 dx, s32 dy)
 ```sh
 # In trycc and asmdiff, --march mips2 changes only the assembler.
 # Repeat --cc1-flag=-fschedule-insns2 or other --cc1-flag= options as needed.
+# With maspsx, -G8 --gp-extern gBuffer enables direct GP loads and stores
+# for that sized extern without allocating a second definition. Repeat
+# --gp-extern for other symbols. Use the same filter after maspsx in make
+# with python3 tools/gpextern.py -G8 gBuffer < input.s > ready.s.
 # Direct gas probes of unsplit assembly use project-wide gas settings.
 tools/trycc.py drafts/func_80010100.c 0x80010100 0x44   # MATCH  68 bytes
 tools/integrate.py drafts/func_80010100.c               # the stub replaced, the typedef placed
