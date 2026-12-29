@@ -257,10 +257,15 @@ void func_80010100(Unit *u, s32 dx, s32 dy)
 }
 ```
 
+For GP-relative globals, check [small globals shared across objects](agents.md#small-globals-shared-across-objects)
+first. Try a tentative definition with maspsx `--use-comm-section` when
+the linker should merge a common with split data. Verify the final
+address in every linked program before choosing an extern override.
+
 ```sh
 # In trycc and asmdiff, --march mips2 changes only the assembler.
 # Repeat --cc1-flag=-fschedule-insns2 or other --cc1-flag= options as needed.
-# With maspsx, -G8 --gp-extern gBuffer enables direct GP loads and stores
+# For a required extern, -G8 --gp-extern gBuffer enables GP loads and stores
 # for that sized extern without allocating a second definition. Repeat
 # --gp-extern for other symbols. Use the same filter after maspsx in make
 # with python3 tools/gpextern.py -G8 gBuffer < input.s > ready.s.

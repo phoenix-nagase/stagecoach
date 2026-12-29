@@ -46,6 +46,36 @@ tools/trycc.py candidate.c "${args[@]}"
   [coverage and regional settings](workflow.md#a-second-reading-ghidra-and-other-projects-library-code)
   before relying on a prototype. Confirm it against callers and assembly.
 
+## Small globals shared across objects
+
+If retail uses one load or store through `$gp` where the candidate builds
+an absolute address, check how the original object owned the symbol.
+Check the project's Makefile, `[build].maspsx_flags` and existing small
+globals before adding a new assembly filter.
+
+1. Check the unit's `-G` threshold, symbol size and linked address relative
+   to the program's GP. Keep gas at `-G0` when maspsx selects GP accesses.
+2. For a shared common, try the period compiler's tentative definition
+   (`int counter;` at file scope in the C unit). Check that cc1 emits
+   `.comm`. An `extern int counter;` declaration alone can produce an
+   absolute access. An initializer or `static` changes storage ownership.
+3. Pass `--use-comm-section` to maspsx in the build and mirror it in
+   `maspsx_flags` for probes using that configuration. This keeps the
+   symbol available for the linker to resolve against the split data.
+   Without it, a private `.sbss` copy can produce the right instruction
+   shape but the wrong address. Check alignment against the original
+   data layout before applying `--max-comm-alignment=4`.
+4. Inspect the map for a single address at the original location. Check
+   for new storage, alignment changes and unresolved relocations. Rebuild
+   and compare every program sharing the object. A probe with unchecked
+   relocations is provisional.
+
+For a symbol that must remain external, use `--gp-extern` only after
+checking the common approach. The filter requires a sized extern within
+the threshold. List the same symbols in the build after maspsx. Check
+both offsets for unaligned word pairs. Keep these exceptions local to
+the affected units.
+
 ## Before reporting a match
 
 Check that the intended stub was replaced. Run the game's verifying
