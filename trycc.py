@@ -545,6 +545,24 @@ def section_base(value):
     return name, address
 
 
+def section_size(value):
+    name, _, number = value.partition("=")
+    if not name.startswith(".") or name == ".text" or not number:
+        raise argparse.ArgumentTypeError("expected a data section and size, e.g. .rodata=16")
+    size = int(number, 0)
+    if not 0 <= size <= 0xFFFFFFFF:
+        raise argparse.ArgumentTypeError("section size must fit in 32 bits")
+    return name, size
+
+
+def check_sizes(sections, expected):
+    """Compare object sections before linker padding. Missing sections occupy zero bytes."""
+    for name, size in expected.items():
+        actual = sum(s["size"] for s in sections if s["name"] == name)
+        if actual != size:
+            raise ValueError(f"{name} size differs: expected {size} bytes, built {actual}")
+
+
 def check_relocs(obj, want, got, addr, program, table, resolved=None, region=REF,
                  section_bases=None):
     """Resolve each .text relocation of the candidate as the linker would and
@@ -720,11 +738,17 @@ def main():
     ap.add_argument("--section-base", metavar="SECTION=ADDR", type=section_base,
                     action="append", default=[],
                     help="input section address for this object from the link map (repeatable)")
+    ap.add_argument("--section-size", metavar="SECTION=BYTES", type=section_size,
+                    action="append", default=[],
+                    help="require an exact object section length before padding (repeatable)")
     ap.add_argument("--warnings", action="store_true",
                     help="show cpp/cc1's header warnings (hidden by default)")
     ap.add_argument("-v", "--verbose", action="store_true",
                     help="print every word, not just the ones that differ")
     args = ap.parse_args()
+    sizes = dict(args.section_size)
+    if len(sizes) != len(args.section_size):
+        ap.error("supply only one size per section")
     bases = dict(args.section_base)
     if len(bases) != len(args.section_base):
         ap.error("supply only one base per section")
@@ -771,6 +795,11 @@ def main():
         assemble(j("t.s"), j("t.o"), args.G, args.assembler, args.expand_div,
                  args.aspsx_version, probe_settings(args.program, addr, args.region, args.assembler),
                  march=args.march, gp_extern=args.gp_extern)
+        if sizes:
+            try:
+                check_sizes(read_elf(j("t.o"))[0], sizes)
+            except ValueError as error:
+                sys.exit(str(error))
         run([CROSS + "objcopy", "-O", "binary", "--only-section=.text",
              j("t.o"), j("t.bin")])
         got = open(j("t.bin"), "rb").read()

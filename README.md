@@ -72,7 +72,7 @@ Run executable tools with `--help` from the configured game root.
 |  | `bininc.py` | a binary object's bytes as a generated initialiser list |
 |  | `ldalign.py` | the alignment of each C object's `.bss`, and of the cleared data's start and end, in a generated linker script |
 |  | `gasprep.py` | cc1's output prepared for gas itself (`move` as `addu`, `.rdata` preserved, optional binutils 2.8.1 division checks), for a unit the Makefile assembles without maspsx (`ASSEMBLER := gas`) |
-| Comparing | `trycc.py` | compiles one function as the Makefile compiles its unit (the unit's compiler, `-G` and assembler, else the project file's) and diffs it against retail, relocations resolved; use `--section-base .sbss=ADDR` for a known input section address from the link map |
+| Comparing | `trycc.py` | compiles one function as the Makefile compiles its unit (the unit's compiler, `-G` and assembler, else the project file's) and diffs it against retail, relocations resolved; use `--section-base .sbss=ADDR` for a known input section address from the link map and `--section-size .rodata=16` to check an object section before padding |
 |  | `asmdiff.py` | retail and a candidate side by side, aligned (trycc's compiler and flags) |
 |  | `showfn.py`, `showfn.sh` | a function's assembly, one instruction per line, from the split or the built ELF |
 |  | `ccasm.sh` | what a candidate compiles to, with the project file's compiler |

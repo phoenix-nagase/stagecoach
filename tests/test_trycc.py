@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Checks of the shared helpers in tools/trycc.py that need no build."""
+import argparse
 import io
 import os
 import shutil
@@ -15,6 +16,21 @@ import trycc  # noqa: E402
 
 
 class Helpers(unittest.TestCase):
+    def test_section_sizes(self):
+        expected = dict(map(trycc.section_size, [".rodata=0x10", ".bss=32", ".data=0"]))
+        sections = [dict(name=".rodata", size=16), dict(name=".bss", size=32)]
+        trycc.check_sizes(sections, expected)
+        sections[0]["size"] += 1
+        with self.assertRaisesRegex(ValueError, r"expected 16 bytes, built 17"):
+            trycc.check_sizes(sections, expected)
+        with self.assertRaisesRegex(ValueError, r"built 0"):
+            trycc.check_sizes([], {".rodata": 16})
+
+    def test_invalid_section_sizes(self):
+        for value in [".text=20", "data=4", ".bss", ".sdata=-1", ".data=0x100000000"]:
+            with self.subTest(value=value), self.assertRaises(argparse.ArgumentTypeError):
+                trycc.section_size(value)
+
     def test_context_lines(self):
         lines = [f"{k:4x}  same" for k in range(12)]
         lines[2] = "   2* a b"
