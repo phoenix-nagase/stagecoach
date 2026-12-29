@@ -258,6 +258,9 @@ void func_80010100(Unit *u, s32 dx, s32 dy)
 ```
 
 ```sh
+# In trycc and asmdiff, --march mips2 changes only the assembler.
+# Repeat --cc1-flag=-fschedule-insns2 or other --cc1-flag= options as needed.
+# Direct gas probes of unsplit assembly use project-wide gas settings.
 tools/trycc.py drafts/func_80010100.c 0x80010100 0x44   # MATCH  68 bytes
 tools/integrate.py drafts/func_80010100.c               # the stub replaced, the typedef placed
 tools/rename.py main func_80010100 unit_move --split

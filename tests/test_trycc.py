@@ -157,6 +157,28 @@ class GasFlags(unittest.TestCase):
     """What gas gets on a unit the Makefile assembles with gas itself: the
     Makefile's own GAS_CFLAGS, so no -no-pad-sections where it has none."""
 
+    def test_probe_flags(self):
+        import argparse
+        parser = argparse.ArgumentParser()
+        trycc.add_probe_flags(parser)
+        args = parser.parse_args(["--march", "mips2", "--cc1-flag=-fschedule-insns2",
+                                  "--cc1-flag=-fno-common"])
+        self.assertEqual(trycc.cc1_cmd("cc1", 0, extra=args.cc1_flag)[-2:],
+                         ["-fschedule-insns2", "-fno-common"])
+        for command in (trycc.AS_CMD, ["as", "-G0"], ["as", "-march=mips1", "-O2"]):
+            original = command.copy()
+            result = trycc.assembler_cmd(command, args.march)
+            self.assertEqual([x for x in result if x.startswith("-march=")], ["-march=mips2"])
+            self.assertEqual(trycc.assembler_cmd(command, None), original)
+
+    def test_unsplit_gas_probe(self):
+        from unittest import mock
+        with mock.patch.object(trycc, "unit_of", return_value="unsplit"), \
+                mock.patch.object(type(trycc.P), "unit_source", return_value=None), \
+                mock.patch.object(trycc, "gas_settings") as query:
+            self.assertIsNone(trycc.probe_settings("main", 0, "test", "gas"))
+            query.assert_not_called()
+
     def test_object_gas_settings(self):
         from unittest import mock
         with tempfile.TemporaryDirectory() as root, mock.patch.object(trycc, "REPO", root):

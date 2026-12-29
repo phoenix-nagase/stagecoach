@@ -279,7 +279,23 @@ def gas_settings(program, unit, region=REF):
 
 def probe_settings(program, addr, region, assembler):
     if assembler == "gas":
-        return gas_settings(program, unit_of(program, addr, region), region)
+        unit = unit_of(program, addr, region)
+        # An unsplit assembly range has no C object to query in Make.
+        if unit and P.unit_source(program, unit, region) is not None:
+            return gas_settings(program, unit, region)
+
+
+def add_probe_flags(parser):
+    parser.add_argument("--march", metavar="ARCH", help="override only the assembler architecture")
+    parser.add_argument("--cc1-flag", action="append", default=[], metavar="FLAG",
+                        help="append a cc1 option, e.g. --cc1-flag=-fschedule-insns2 (repeatable)")
+
+
+def assembler_cmd(command, march):
+    """Keep per-probe overrides local, including for repeated calls in one process."""
+    if march is None:
+        return command
+    return [arg for arg in command if not arg.startswith("-march=")] + ["-march=" + march]
 
 
 def gas_cmd(settings=None):
@@ -296,7 +312,7 @@ def gas_cmd(settings=None):
 
 
 def assemble(asm, obj, g, assembler="maspsx", expand_div=False, aspsx_version=None,
-             gas_settings=None):
+             gas_settings=None, march=None):
     """Assemble cc1's output file `asm` into `obj` as the Makefile does for a
     unit of that assembler: through maspsx and gas -O0, or ("gas") through
     tools/gasprep.py and gas -O2. The intermediate file is written beside
@@ -310,7 +326,7 @@ def assemble(asm, obj, g, assembler="maspsx", expand_div=False, aspsx_version=No
             out.write(gasprep.prepare(f.read(), opts))
             if gas_settings and gas_settings[2]:
                 out.write(f"\n.text\n.balign {int(gas_settings[2])}\n")
-        run(gas_cmd(gas_settings) + ["-o", os.path.abspath(obj), os.path.abspath(mid)], cwd=REPO)
+        run(assembler_cmd(gas_cmd(gas_settings), march) + ["-o", os.path.abspath(obj), os.path.abspath(mid)], cwd=REPO)
         return
     mid = obj + ".masm"
     with open(mid, "w") as out:
@@ -318,7 +334,7 @@ def assemble(asm, obj, g, assembler="maspsx", expand_div=False, aspsx_version=No
                            stdin=open(asm), stdout=out, stderr=subprocess.PIPE, text=True)
         if r.returncode != 0:
             sys.exit(r.stderr)
-    run(AS_CMD + ["-o", obj, mid])
+    run(assembler_cmd(AS_CMD, march) + ["-o", obj, mid])
 
 
 def program_at(addr, programs=None):
@@ -673,6 +689,7 @@ def main():
     ap.add_argument("-O", help="optimisation level (default: the project's cc1_flags)")
     ap.add_argument("-G", help="small-data threshold (default: the -G the Makefile "
                     "builds the address's unit with)")
+    add_probe_flags(ap)
     ap.add_argument("--aspsx-version", help="default: the project's maspsx_flags")
     ap.add_argument("--gcc", metavar="VERSION",
                     help=f"compiler build under tools/toolchain (default: the one the "
@@ -735,10 +752,11 @@ def main():
         run([os.path.join(toolchain, "cpp")] + list(project.cpp_flags(compiler)) + list(defines) + [
              region_def(args.region), "-I" + os.path.join(REPO, P.include_root), args.source, j("t.i")])
         run(cc1_cmd(os.path.join(toolchain, "cc1"), args.G, args.O,
-                    default_cc1_flags(args.program, addr, args.region))
+                    default_cc1_flags(args.program, addr, args.region) + args.cc1_flag)
             + [j("t.i"), "-o", j("t.s")])
         assemble(j("t.s"), j("t.o"), args.G, args.assembler, args.expand_div,
-                 args.aspsx_version, probe_settings(args.program, addr, args.region, args.assembler))
+                 args.aspsx_version, probe_settings(args.program, addr, args.region, args.assembler),
+                 march=args.march)
         run([CROSS + "objcopy", "-O", "binary", "--only-section=.text",
              j("t.o"), j("t.bin")])
         got = open(j("t.bin"), "rb").read()

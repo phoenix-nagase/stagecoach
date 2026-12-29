@@ -6,6 +6,8 @@
                      [-p program]     (the program, as trycc's -p, instead of the 5th word)
     tools/asmdiff.py cand.c $(tools/showfn.sh --args <function>)      (address, size and -p)
 
+--march ARCH overrides the assembler architecture. Repeat --cc1-flag=-f...
+to append individual compiler options.
 --warnings shows cpp/cc1's header warnings, which are left out by default.
 --diff prints only the lines marked * with two lines of context around each
 (`...` between stretches), then the summary line.
@@ -35,6 +37,7 @@ maspsx_flags) unless the Makefile gives the unit that holds the address its own
 (delay slots filled) would be marked "reloc: wrong address" for sitting at
 another offset than retail's, though `make` matches it.
 """
+import argparse
 import sys, os, struct, subprocess, tempfile, difflib, re
 REPO=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO+"/tools")
@@ -44,7 +47,9 @@ import trycc
 if "--help" in sys.argv or "-h" in sys.argv:
     print(__doc__)
     sys.exit(0)
-argv = sys.argv[:]
+probe = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+trycc.add_probe_flags(probe)
+options, argv = probe.parse_known_args(sys.argv[:])
 diff_only = "--diff" in argv
 if diff_only:
     argv.remove("--diff")
@@ -117,9 +122,9 @@ trycc.host_check(src, region)
 with tempfile.TemporaryDirectory() as tmp:
     j=lambda n: os.path.join(tmp,n)
     trycc.run([os.path.join(toolchain,"cpp")]+list(trycc.project.cpp_flags(compiler))+list(trycc.project.implied_defines(compiler))+[trycc.region_def(region),"-I"+os.path.join(REPO,trycc.P.include_root),src,j("t.i")])
-    trycc.run(trycc.cc1_cmd(os.path.join(toolchain,"cc1"),G,extra=trycc.default_cc1_flags(prog, addr, region))+[j("t.i"),"-o",j("t.s")])
+    trycc.run(trycc.cc1_cmd(os.path.join(toolchain,"cc1"),G,extra=trycc.default_cc1_flags(prog, addr, region) + options.cc1_flag)+[j("t.i"),"-o",j("t.s")])
     trycc.assemble(j("t.s"), j("t.o"), G, assembler, bool(os.environ.get("EXPAND_DIV")),
-                   gas_settings=trycc.probe_settings(prog, addr, region, assembler))
+                   gas_settings=trycc.probe_settings(prog, addr, region, assembler), march=options.march)
     trycc.run([CROSS+"objcopy","-O","binary","--only-section=.text",j("t.o"),j("t.bin")])
     got=open(j("t.bin"),"rb").read()
     elf=trycc.linked_symbols(prog,region)
