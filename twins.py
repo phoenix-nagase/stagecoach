@@ -50,7 +50,6 @@ boundaries, so run `make` first.
 import argparse
 import collections
 import difflib
-import glob
 import os
 import re
 import struct
@@ -84,7 +83,8 @@ def sext16(x):
 class Program:
     def __init__(self, name, region):
         self.name = name
-        self.load, self.gp, self.end, self.symfile, self.srcglob = PROGRAMS[name]
+        self.load, self.gp, self.end, self.symfile, _ = PROGRAMS[name]
+        self.srcglob = P.region_sources(name, region)
         path = os.path.join(REPO, "disc", region, f"{name}.text")
         if not os.path.exists(path):
             sys.exit(f"no extracted image {os.path.relpath(path, REPO)}; run make setup")
@@ -125,7 +125,7 @@ class Program:
 
     def _c_definitions(self):
         out = {}
-        for path in sorted(glob.glob(os.path.join(REPO, self.srcglob))):
+        for path in project.source_paths(REPO, self.srcglob):
             text = open(path).read()
             stubs = set(re.findall(r'INCLUDE_ASM\("[^"]+",\s*(\w+)\)', text))
             for name in re.findall(r"^[A-Za-z_][\w \*]*?\b(\w+)\s*\([^;{]*\)\s*" + OLD_STYLE + r"\{",
@@ -696,7 +696,7 @@ def call_arities(prog, name, texts=None):
     C files; `texts` gives the text of a file not yet written. A name inside a
     comment or a string is not a call."""
     out = []
-    for path in sorted(glob.glob(os.path.join(REPO, prog.srcglob))):
+    for path in project.source_paths(REPO, prog.srcglob):
         orig = (texts or {}).get(path) or open(path).read()
         text = blank_noncode(orig)
         for m in re.finditer(rf"\b{name}\s*\(", text):
@@ -958,7 +958,7 @@ def callers(prog, name):
     """file:line of every call of `name` in the program's C files, and of
     any other use that is not a definition or prototype."""
     out = []
-    for path in sorted(glob.glob(os.path.join(REPO, prog.srcglob))):
+    for path in project.source_paths(REPO, prog.srcglob):
         for n, line in enumerate(open(path).read().split("\n"), 1):
             if re.search(rf"\b{name}\b", line) and not line.startswith(("INCLUDE_", "/*", " *")) \
                     and not re.match(rf"^[A-Za-z_][\w \*]*\b{name}\s*\(", line):

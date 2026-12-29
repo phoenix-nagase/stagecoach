@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ["STAGECOACH_PROJECT"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "stagecoach.toml")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -45,6 +46,22 @@ class Globals(unittest.TestCase):
         twins.REPO = decls.REPO = d
         decls.HEADERS = dict(decls.HEADERS, dat00=(HEADERS, "src/dat00"))
         self.hdrs = twins.program_headers(Prog())
+
+    def test_release_sources_include_shared_units_and_exclude_other_units(self):
+        shared = "src/shared.c"
+        with open(self.path(shared), "w") as f:
+            f.write("void shared(void) {\n    b(1);\n}\n")
+        with patch.object(twins.P, "region_sources", return_value=(shared,)) as sources, \
+                patch.object(twins.Program, "_functions", return_value={}), \
+                patch.object(twins.Program, "_names", return_value={}):
+            for rel in ("disc/usa/dat00.text", "build/usa/dat00.elf"):
+                os.makedirs(os.path.dirname(self.path(rel)), exist_ok=True)
+                open(self.path(rel), "wb").close()
+            prog = twins.Program("dat00", "usa")
+        sources.assert_called_once_with("dat00", "usa")
+        self.assertEqual(prog.c_defs, {"shared": shared})
+        self.assertEqual(twins.callers(prog, "b"), ["src/shared.c:2"])
+        self.assertEqual(twins.call_arities(prog, "b"), [("src/shared.c:2", 1)])
 
     def tearDown(self):
         twins.REPO, decls.REPO, decls.HEADERS = self.saved
