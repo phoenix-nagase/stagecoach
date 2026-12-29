@@ -9,7 +9,7 @@ import sys
 
 EXTERN = re.compile(r"(?m)^[ \t]*\.extern[ \t]+(\w+),[ \t]*(\d+)[ \t]*$")
 ACCESS = re.compile(
-    r"(?m)^([ \t]*(?:l[bh]u?|lw|s[bhw])[ \t]+\$\w+,[ \t]*)"
+    r"(?m)^([ \t]*(?:l[bh]u?|[ls]w[lr]?|s[bh])[ \t]+\$\w+,[ \t]*)"
     r"(\w+)([+-]\d+)?(?=[ \t]*(?:#.*)?$)"
 )
 
