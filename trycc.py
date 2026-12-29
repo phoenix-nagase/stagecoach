@@ -19,7 +19,9 @@ A symbol with no known address (a reference to the candidate's own .rodata,
 such as a jump table or a string, or to a static) stays masked: only the
 opcode and registers of that word are compared, and the verdict says how many
 were left unchecked. Both MATCH and MATCH except unchecked relocations
-exit zero. Only a verified build confirms the integrated result.
+exit zero. For a known placement, pass --section-base .sbss=0x80020000
+using this unit's input section address from the link map. A different unit
+or layout can change that address. Only a verified build confirms the result.
 
 The candidate is compiled as the Makefile compiles the unit that holds the
 address (the unit the split config places there; tools/batch.py reads the
@@ -503,7 +505,18 @@ def retail_bytes(program, region, addr, size):
     return want
 
 
-def check_relocs(obj, want, got, addr, program, table, resolved=None, region=REF):
+def section_base(value):
+    name, _, number = value.partition("=")
+    if not name.startswith(".") or name == ".text" or not number:
+        raise argparse.ArgumentTypeError("expected a data section and address, e.g. .sbss=0x80020000")
+    address = int(number, 0)
+    if not 0 <= address <= 0xFFFFFFFF:
+        raise argparse.ArgumentTypeError("section address must fit in 32 bits")
+    return name, address
+
+
+def check_relocs(obj, want, got, addr, program, table, resolved=None, region=REF,
+                 section_bases=None):
     """Resolve each .text relocation of the candidate as the linker would and
     compare the result with the retail word.
 
@@ -518,12 +531,19 @@ def check_relocs(obj, want, got, addr, program, table, resolved=None, region=REF
     gp = gp_value(program, region)
     text = next(i for i, s in enumerate(secs) if s["name"] == ".text")
 
+    bases = section_bases or {}
+    for name in bases:
+        if sum(s["name"] == name for s in secs) != 1:
+            sys.exit(f"expected exactly one input section named {name}")
+
     def sym_addr(si):
         name, v, bind, typ, shndx = syms[si]
         if shndx == text:                 # the candidate's own code, placed at addr
             return addr + v
         if typ == STT_SECTION or bind == STB_LOCAL:
-            return None                   # its own data: placed by the link, unknown here
+            if 0 < shndx < len(secs) and secs[shndx]["name"] in bases:
+                return bases[secs[shndx]["name"]] + v
+            return None
         if name in table:
             return table[name]
         m = ADDR_NAME.match(name)
@@ -583,7 +603,9 @@ def check_relocs(obj, want, got, addr, program, table, resolved=None, region=REF
             A = gw
             target = new = (S + A) & 0xFFFFFFFF
             retail_at = rw
-        if new == rw:
+        # A GPREL16 displacement outside signed 16 bits can truncate to
+        # the expected instruction even though it addresses another object.
+        if new == rw and (rtype != 7 or target == retail_at):
             out[off] = (kind, "ok", "")
             continue
         if resolved is not None:
@@ -664,11 +686,17 @@ def main():
     ap.add_argument("--expand-div", action="store_true",
                     help="assemble div/rem with the divide-by-zero check, as the "
                          "units listed in the Makefile's EXPAND_DIV are")
+    ap.add_argument("--section-base", metavar="SECTION=ADDR", type=section_base,
+                    action="append", default=[],
+                    help="input section address for this object from the link map (repeatable)")
     ap.add_argument("--warnings", action="store_true",
                     help="show cpp/cc1's header warnings (hidden by default)")
     ap.add_argument("-v", "--verbose", action="store_true",
                     help="print every word, not just the ones that differ")
     args = ap.parse_args()
+    bases = dict(args.section_base)
+    if len(bases) != len(args.section_base):
+        ap.error("supply only one base per section")
     global SHOW_WARNINGS
     SHOW_WARNINGS = args.warnings
 
@@ -716,7 +744,8 @@ def main():
         got = open(j("t.bin"), "rb").read()
         elf_syms = linked_symbols(args.program, args.region)
         table = program_symbols(args.program, args.region, elf_syms)
-        relocs = check_relocs(j("t.o"), want, got, addr, args.program, table, region=args.region)
+        relocs = check_relocs(j("t.o"), want, got, addr, args.program, table,
+                              region=args.region, section_bases=bases)
         inline_asm = in_function_asm(open(j("t.s")).read())
 
     # Bytes retail has between this function's end and the next function's

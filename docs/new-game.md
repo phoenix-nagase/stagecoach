@@ -171,6 +171,16 @@ Bellissima's (three) and change them.
 Then `make split` and `make`: the first goal is a byte-identical build of
 pure assembly (`verify.py` compares every image with the extracted one).
 
+For an executable that declares cleared memory, pass `--bss-addr` and
+`--bss-size` together to `mkexe.py`. Use the address and byte count from
+the executable header. The range may start inside the final sector's padding.
+Omitting both fields keeps the original zero defaults.
+
+Use `verify.py <release> --require-all` to require the extracted image and
+executable of every program selected for that release. Without this option,
+a secondary program absent from the manifest and the extraction directory
+is skipped. A partial pair always fails verification.
+
 ## 5. Converting
 
 From there the [workflow](workflow.md) applies as written: `batch.py

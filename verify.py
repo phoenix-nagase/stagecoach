@@ -3,7 +3,8 @@
 
 The boot program always, image and executable; each other program of the
 project file that `make setup` has extracted (disc/<release>/<name>.text and
-.exe), as both its image and its PS-X EXE.
+.exe), as both its image and its PS-X EXE. With --require-all, every
+program selected for the release must have been extracted.
 """
 import argparse
 import hashlib
@@ -52,6 +53,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("region", nargs="?", default=P.reference)
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--require-all", action="store_true",
+                    help="fail if any program of this release is missing from the extraction")
     args = ap.parse_args()
 
     man_path = os.path.join(REPO, "disc", args.region, "manifest.json")
@@ -72,7 +75,8 @@ def main():
     for name in (p.name for p in P.region_programs(args.region) if not p.boot):
         want = os.path.join(disc, name + ".text")
         exe = os.path.join(disc, name + ".exe")
-        if not os.path.exists(want) and not os.path.exists(exe) and name not in manifest.get("programs", {}):
+        if (not args.require_all and name not in manifest.get("programs", {})
+                and not os.path.exists(want) and not os.path.exists(exe)):
             continue
         if not os.path.isfile(want) or not os.path.isfile(exe):
             sys.exit(f"incomplete extraction for {name}: need both .text and .exe")

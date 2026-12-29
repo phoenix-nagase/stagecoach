@@ -64,15 +64,15 @@ Run executable tools with `--help` from the configured game root.
 |  | `psxdisc.py` | reads a disc image: the volume id, date, files and boot header a new `stagecoach.toml` takes (`--mkiso` writes one) |
 |  | `extract.py` | the files the build needs from a disc image, into `disc/<release>/` |
 |  | `psxexe.py` | parses and rebuilds the PS-X EXE header |
-|  | `mkexe.py` | a linked image wrapped in a PS-X EXE header |
+|  | `mkexe.py` | wraps a linked image in a PS-X EXE header with optional `--bss-addr` and `--bss-size` |
 |  | `padimage.py` | zeros to a whole sector after the linked image |
-|  | `verify.py` | compares each rebuilt image and executable with the extracted one |
+|  | `verify.py` | compares rebuilt images and executables with the originals. Use `--require-all` to require every program of a release |
 |  | `stale.py` | removes what make 3.81's one-second timestamps could keep, before a verified build |
 |  | `ungpopt.py` | puts back the function bodies cc1 defers to the end of its output under a non-zero `-G` |
 |  | `bininc.py` | a binary object's bytes as a generated initialiser list |
 |  | `ldalign.py` | the alignment of each C object's `.bss`, and of the cleared data's start and end, in a generated linker script |
 |  | `gasprep.py` | cc1's output prepared for gas itself (`move` as `addu`, `.rdata` preserved, optional binutils 2.8.1 division checks), for a unit the Makefile assembles without maspsx (`ASSEMBLER := gas`) |
-| Comparing | `trycc.py` | compiles one function as the Makefile compiles its unit (the unit's compiler, `-G` and assembler, else the project file's) and diffs it against retail, relocations resolved; the program is the one whose image holds the address |
+| Comparing | `trycc.py` | compiles one function as the Makefile compiles its unit (the unit's compiler, `-G` and assembler, else the project file's) and diffs it against retail, relocations resolved; use `--section-base .sbss=ADDR` for a known input section address from the link map |
 |  | `asmdiff.py` | retail and a candidate side by side, aligned (trycc's compiler and flags) |
 |  | `showfn.py`, `showfn.sh` | a function's assembly, one instruction per line, from the split or the built ELF |
 |  | `ccasm.sh` | what a candidate compiles to, with the project file's compiler |

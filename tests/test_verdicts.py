@@ -17,6 +17,8 @@ PROJECT = TOOLS / "tests/fixtures/stagecoach.toml"
 sys.path.insert(0, str(TOOLS))
 with patch.dict(os.environ, STAGECOACH_PROJECT=str(PROJECT)):
     import autodraft
+    import mkexe
+    import psxexe
     import progress
     import stale
     import trycc
@@ -46,6 +48,63 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(out.getvalue().count("3 differing in 1 cluster"), 2)
         self.assertEqual(out.getvalue().count("vram 0x80010001"), 2)
         self.assertEqual(verify.clusters(b"a", b"abc"), ([(1, 2)], 2))
+
+    def test_verify_requires_all_programs_only_when_requested(self):
+        (self.disc / "manifest.json").write_text(json.dumps({
+            "boot": "boot", "exe": {"text_addr": 0x80010000}}))
+        for folder in (self.disc, self.build):
+            for name in ("boot", "main.text"):
+                (folder / name).write_bytes(bytes(2048))
+        with patch.object(verify, "REPO", str(self.root)), contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(sys, "argv", ["verify.py", "usa"]):
+                self.assertEqual(verify.main(), 0)
+            with patch.object(sys, "argv", ["verify.py", "usa", "--require-all"]):
+                with self.assertRaisesRegex(SystemExit, "incomplete extraction for dat00"):
+                    verify.main()
+            (self.disc / "dat00.text").touch()
+            with patch.object(sys, "argv", ["verify.py", "usa"]):
+                with self.assertRaisesRegex(SystemExit, "incomplete extraction for dat00"):
+                    verify.main()
+
+    def test_executable_bss_is_independent_of_sector_padding(self):
+        image, exe = self.build / "image", self.build / "out.exe"
+        image.write_bytes(b"abc")
+        args = [str(image), str(exe), "--entry", "0x80010000", "--addr", "0x80010000",
+                "--region", "SLUS"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            mkexe.main(args)
+            original = exe.read_bytes()
+            mkexe.main(args + ["--bss-addr", "0x80010004", "--bss-size", "4096"])
+        data = exe.read_bytes()
+        self.assertEqual(original[0x28:0x30], bytes(8))
+        self.assertEqual(data[0x28:0x30], bytes.fromhex("04000180 00100000"))
+        self.assertEqual(original[:0x28] + original[0x30:], data[:0x28] + data[0x30:])
+        self.assertEqual(len(data), 2 * psxexe.HEADER_SIZE)
+        for bad in (["--bss-size", "8"], ["--bss-addr", "0"],
+                    ["--bss-addr", "0", "--bss-size", "-1"],
+                    ["--bss-addr", "0xffffffff", "--bss-size", "2"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                mkexe.main(args + bad)
+
+    def test_probe_local_section_relocations(self):
+        sections = [{"name": name} for name in ("", ".text", ".sbss")]
+        symbols = [(".sbss", 0, trycc.STB_LOCAL, trycc.STT_SECTION, 2),
+                   ("local", 4, trycc.STB_LOCAL, 1, 2)]
+        obj = (sections, symbols, [(0, 7, 0), (4, 7, 1)])
+        want = bytes.fromhex("10000000 14000000")
+
+        def probe(bases=None):
+            return trycc.check_relocs("test.o", want, bytes(8), 0x80010000, "main", {},
+                                      section_bases=bases)
+
+        with patch.object(trycc, "read_elf", return_value=obj), patch.object(trycc, "gp_value", return_value=0x80020000):
+            self.assertEqual(probe()[0][1], "unchecked")
+            bases = dict([trycc.section_base(".sbss=0x80020010")])
+            self.assertEqual([v[1] for v in probe(bases).values()], ["ok", "ok"])
+            self.assertEqual(probe({".sbss": 0x80020020})[0][1], "wrong")
+            self.assertEqual(probe({".sbss": 0x80030010})[0][1], "wrong")
+            with self.assertRaisesRegex(SystemExit, "exactly one"):
+                probe({".missing": 0})
 
     def test_retail_range(self):
         (self.disc / "main.text").write_bytes(b"AAAABBBBCCCC")
