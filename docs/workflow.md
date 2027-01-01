@@ -1166,6 +1166,30 @@ More that the units after it showed:
 6991C was done this way first: its three objects turned out equal in all
 six releases once the captions after them went to menu_select.
 
+### Functions that move within a regional object
+
+When a regional edit changes an earlier function's size, probe each
+later function independently. From Python with the tools directory on
+the import path, use `trycc.read_elf` for the object's text relocations
+and `nm -S` for symbol offsets and lengths. Slice the compiled text to
+the function and subtract its offset from each relocation inside it.
+
+```python
+fields = {offset - start: trycc.RELOC_NAMES[kind]
+          for offset, kind, symbol in relocs if start <= offset < start + size}
+for offset in regionmap.function_offsets(image, text[start:start + size], fields):
+    print(hex(load + offset), hex(load + offset - start))
+```
+
+The second address is the candidate object base for this function alone.
+Search a word-aligned image. The probe requires a fixed instruction and
+returns every candidate. Link and compare the full function before
+counting it. For direct call evidence use
+`unique, conflicts = regionmap.call_targets(mapping.calls)`. The second
+result preserves weighted votes for competing targets and shared
+destinations, including cases where one vote leads. Check those against
+the called bodies before assigning names. Neither API changes `--write`.
+
 ### What `tools/regionmap.py` does with data, and its traps
 
 It carries each subsegment's start to the other release through the mapping

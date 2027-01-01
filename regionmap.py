@@ -63,6 +63,7 @@ sys.path.insert(0, os.path.join(HERE, "analysis"))
 sys.path.insert(0, HERE)
 import regions  # noqa: E402
 import twins  # noqa: E402
+import trycc  # noqa: E402
 
 CROSS = "mipsel-linux-gnu-"
 SYMFILE = {p.name: p.symbols for p in twins.P.programs.values()}
@@ -121,6 +122,59 @@ def static_names(readelf_symbols):
     return out
 
 
+def function_offsets(image, text, relocations):
+    """Yield aligned candidate byte offsets for one compiled function.
+
+    Pass only the function's bytes and its {byte offset: R_MIPS_* name}
+    relative to the start of those bytes. Only linker-owned bits may vary.
+    All placements, including duplicates, need a final link and comparison.
+    """
+    if not text or len(text) % 4:
+        raise ValueError("expected a nonempty sequence of MIPS words")
+    # Search for the longest run of fixed words before checking each field.
+    fixed = []
+    start = 0
+    for off, kind in sorted(relocations.items()):
+        if off % 4 or not 0 <= off < len(text) or kind not in trycc.RELOC_FIELD:
+            raise ValueError(f"unsupported relocation {kind} at {off}")
+        fixed.append((start, text[start:off]))
+        start = off + 4
+    fixed.append((start, text[start:]))
+    delta, anchor = max(fixed, key=lambda pair: len(pair[1]))
+    if not anchor:
+        raise ValueError("no fixed instruction to anchor the search")
+    pos = image.find(anchor, delta)
+    while pos >= 0:
+        base = pos - delta
+        if base + len(text) > len(image):
+            break
+        if (base % 4 == 0
+                and all(image.startswith(chunk, base + off) for off, chunk in fixed if chunk)
+                and all(trycc.reloc_only(image[base+i:base+i+4], text[i:i+4], kind)
+                        for i, kind in relocations.items())):
+            yield base
+        pos = image.find(anchor, pos + 1)
+
+
+def call_targets(votes):
+    """Return unambiguous callees and contested evidence, keyed by source PC.
+
+    A source with several candidates or a target claimed by multiple
+    sources needs review even if one pairing has higher weight.
+    """
+    owners = collections.defaultdict(set)
+    for src, targets in votes.items():
+        for dest in targets:
+            owners[dest].add(src)
+    unique, conflicts = {}, {}
+    for src, targets in votes.items():
+        if len(targets) == 1 and len(owners[next(iter(targets))]) == 1:
+            unique[src] = next(iter(targets))
+        elif targets:
+            conflicts[src] = targets
+    return unique, conflicts
+
+
 class Mapping:
     """USA -> release addresses for one program."""
 
@@ -151,6 +205,7 @@ class Mapping:
         self.ustarts = [a for a, _ in self.usa.pieces]
         self._shapes = {}
         self.pairs = collections.defaultdict(collections.Counter)
+        self.calls = collections.defaultdict(collections.Counter)
         self._collect()
         self._data_keys = sorted(a for a in self.pairs if not self.in_code(a))
 
@@ -211,7 +266,11 @@ class Mapping:
             # those.
             weight = 1 if kind == "changed" else 1000
             for k, j in m.items():
-                if urel[k] is not None and orel[j] is not None and urel[k][0] != "func":
+                if not urel[k] or not orel[j]:
+                    continue
+                if urel[k][0] == orel[j][0] == "func":
+                    self.calls[urel[k][1]][orel[j][1]] += weight
+                elif urel[k][0] != "func":
                     self.pairs[urel[k][1]][orel[j][1]] += weight
 
     def direct(self, a):

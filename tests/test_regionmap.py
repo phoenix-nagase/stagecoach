@@ -9,6 +9,33 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import regionmap  # noqa: E402
 
 
+class RegionalProbeTest(unittest.TestCase):
+    def test_moved_function_and_duplicate(self):
+        text = b"abcd" + bytes(2) + b"efghij"
+        target = b"abcd12efghij"
+        image = b"xxxx" + target + target + b"abcd12ef"
+        fields = {4: "R_MIPS_LO16"}
+        self.assertEqual(list(regionmap.function_offsets(image, text, fields)), [4, 16])
+        self.assertEqual(list(regionmap.function_offsets(b"x" + target, text, fields)), [])
+        self.assertEqual(list(regionmap.function_offsets(target.replace(b"ef", b"zz"), text, fields)), [])
+
+    def test_jump_keeps_opcode(self):
+        text = b"abcd" + bytes(4)
+        image = b"abcd" + bytes([1, 2, 3, 3]) + b"abcd" + bytes([1, 2, 3, 4])
+        self.assertEqual(list(regionmap.function_offsets(image, text, {4: "R_MIPS_26"})), [0])
+
+    def test_invalid_fields(self):
+        for fields in ({1: "R_MIPS_LO16"}, {4: "R_MIPS_26"}, {0: "unknown"}, {0: "R_MIPS_32"}):
+            with self.assertRaises(ValueError):
+                list(regionmap.function_offsets(bytes(8), bytes(4), fields))
+
+    def test_ambiguous_calls_both_directions(self):
+        votes = {1: {5: 10}, 2: {6: 1, 7: 99}, 3: {6: 5}, 4: {8: 2}, 9: {8: 1}}
+        unique, conflicts = regionmap.call_targets(votes)
+        self.assertEqual(unique, {1: 5})
+        self.assertEqual(set(conflicts), {2, 3, 4, 9})
+
+
 class PreparedBuildTest(unittest.TestCase):
     def test_cross_program_alignment(self):
         from types import SimpleNamespace
