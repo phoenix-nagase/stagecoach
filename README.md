@@ -110,6 +110,7 @@ Run executable tools with `--help` from the configured game root.
 | Language models | `llmloop.py` | a model converts functions in [resumable runs](docs/loop-runs.md), with compiler feedback each round; a match must also pass the build's own syntax check (else its error is the next round's feedback) |
 |  | `llmname.py` | names and struct fields from a model, by batch |
 |  | `llmcost.py` | prices, keys and an optional spending ledger |
+| Emulator | `redux.py` | find PCSX-Redux and [check execution to a breakpoint](docs/console-traces.md) |
 | Porting | `hostlint.py` | in a native port's 64-bit build, C that reaches into records by the console's offsets, strides or sizes |
 |  | `dtcheck.py` | a port with delta time against the console's logic, from the two runs' logs: the same at every game step (`--each`: where each thing first went apart), or within bounds; frame-to-frame moves against the step's share; the display's frame times as logic steps ([`docs/delta-time.md`](docs/delta-time.md)); a port against an emulator's trace of the console's game ([`docs/console-traces.md`](docs/console-traces.md)) |
 | Publishing | `audit.py` | a repository's tracked files hold no disassembly, game data, keys or private names, and its unpushed commits only no-reply identities (with a local list of private terms, `~/.config/stagecoach/private-terms.txt`); run before every push and in CI |

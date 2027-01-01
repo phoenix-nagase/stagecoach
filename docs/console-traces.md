@@ -93,3 +93,20 @@ collector when nothing keeps a reference to them. Have the script print a
 status line every so often, so a trace that stopped is noticed. Record each reference once, in
 the background, and compare as often as needed. The port's side takes
 seconds.
+
+## PCSX-Redux smoke test
+
+Run `python tools/redux.py` before assuming the emulator is missing.
+It checks PATH, macOS application folders and a local tools bundle.
+Set `PCSX_REDUX` to the executable inside a custom installation to
+override discovery. The discovery command prints a local path, so keep
+its output out of published logs.
+
+Run `python tools/redux.py PROGRAM` to load a local PS-X EXE directly
+with the debugger and stop at its entry point. Add `--until ADDRESS`
+for a later instruction, and `--timeout 60` for a longer deadline in
+seconds. The probe uses a temporary working directory, HOME and XDG
+configuration directory. It requires a Lua breakpoint confirmation
+and a clean exit. Direct loading skips disc boot and does not mount
+a disc. Pick a point before any required CD reads. Use the trace
+procedure above for comparisons beyond startup.

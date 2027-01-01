@@ -338,7 +338,8 @@ def present(regions):
 
 def cmd_ident(args):
     regions = present(REGIONS)
-    names = (["SYSTEM.CNF", "boot"] + list(P.disc_files)
+    files = dict.fromkeys(f for r in regions for f in P.release(r).files)
+    names = (["SYSTEM.CNF", "boot"] + list(files)
              + [f"{p}.exe" for p in PROGRAMS if p != P.boot.name])
     groups = {}
     for name in names:
@@ -346,6 +347,9 @@ def cmd_ident(args):
         seen = {}
         for r in regions:
             fname = manifest(r)["boot"] if name == "boot" else name
+            if name in ("SYSTEM.CNF", *files) and fname not in manifest(r)["files"]:
+                print(f"  {r:<5} absent")
+                continue
             data = open(os.path.join(disc_dir(r), fname), "rb").read()
             h = sha1(data)
             seen.setdefault(h, []).append(r)
@@ -356,6 +360,8 @@ def cmd_ident(args):
         print(f"{prog} image without the header, same bytes: "
               + "; ".join("=".join(g) for g in distinct(prog, regions)))
     for r in regions:
+        if "SYSTEM.CNF" not in manifest(r)["files"]:
+            continue
         cnf = open(os.path.join(disc_dir(r), "SYSTEM.CNF"), "rb").read()
         print(f"{r:<5} SYSTEM.CNF: " + " | ".join(l.strip() for l in cnf.decode("ascii").splitlines() if l.strip()))
 

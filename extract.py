@@ -8,7 +8,7 @@ the project file's [[releases]]; a release that keeps another's boot file
 name is told apart by the volume's creation date (its `date`). --region
 overrides either.
 
-Writes disc/<release>/ with the boot executable, SYSTEM.CNF and the files the
+Writes disc/<release>/ with the boot executable, SYSTEM.CNF (if present) and the files the
 project file lists under [disc] `files`, and the boot executable's image
 without its header as <boot program>.text, what splat targets. A game whose
 other programs are packed inside a file names a hook under [disc]
@@ -76,7 +76,11 @@ def main():
     release = P.release(region)
     if release.volume_id and info["volume_id"] != release.volume_id:
         sys.exit(f"not a {P.name} disc (volume id {info['volume_id']!r})")
-    selected = (boot, "SYSTEM.CNF") + release.files
+    # Early discs can rely on the BIOS default instead of a boot directive.
+    if boot == "PSX.EXE" and "SYSTEM.CNF" not in files:
+        selected = (boot,) + release.files
+    else:
+        selected = (boot, "SYSTEM.CNF") + release.files
     for name in selected:
         if name not in files:
             sys.exit(f"missing {name} on {region} disc")

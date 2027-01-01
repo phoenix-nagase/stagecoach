@@ -30,6 +30,14 @@ class RegionalDisc(unittest.TestCase):
             image.volume_info.return_value = {"volume_id": "OTHER"}
             with self.assertRaisesRegex(SystemExit, "missing ALT.BIN"):
                 extract.main()
+            image.files.return_value = [("BOOT.EXE", 2, 2048)]
+            with self.assertRaisesRegex(SystemExit, "missing SYSTEM.CNF"):
+                extract.main()
+            image.files.return_value = [("PSX.EXE", 2, 2048)]
+            with patch.object(extract, "P", extract.project.Project(
+                    {**data, "releases": [{**data["releases"][0], "boot": "PSX.EXE"}]}, "example")):
+                with self.assertRaisesRegex(SystemExit, "missing ALT.BIN"):
+                    extract.main()
             mkdir.assert_not_called()
 
 

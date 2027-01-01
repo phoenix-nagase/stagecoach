@@ -3,6 +3,8 @@
 Run commands from the **game root**. Stagecoach lives in `tools/`. Names
 such as `main`, `usa` and `dat00` in the examples belong to particular
 games. Discover the local names before choosing a target.
+For emulator work, check `python tools/redux.py` first. See the
+[PCSX-Redux smoke test](console-traces.md) for overrides and limits.
 
 ```sh
 source .venv/bin/activate
