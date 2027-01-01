@@ -108,5 +108,9 @@ for a later instruction, and `--timeout 60` for a longer deadline in
 seconds. The probe uses a temporary working directory, HOME and XDG
 configuration directory. It requires a Lua breakpoint confirmation
 and a clean exit. Direct loading skips disc boot and does not mount
-a disc. Pick a point before any required CD reads. Use the trace
+a disc. Pick a point before any required CD reads. For an actual disc
+boot use `python tools/redux.py --disc IMAGE --until ADDRESS` instead.
+The interpreter keeps execution breakpoints active inside compiled
+blocks. A hit alone cannot distinguish programs that reuse an address.
+Use the trace
 procedure above for comparisons beyond startup.

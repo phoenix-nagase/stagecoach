@@ -105,7 +105,9 @@ def crt0(words, load, entry):
                 gp = value
             else:
                 pairs.append(value)
-    bss = pairs[:2] if len(pairs) >= 2 else [None, None]
+    # Some entry points are ordinary functions. Constants in their first
+    # basic blocks need not describe a cleared range.
+    bss = pairs[:2] if len(pairs) >= 2 and load <= pairs[0] < pairs[1] else [None, None]
     return gp, bss[0], bss[1]
 
 
@@ -174,6 +176,9 @@ class Build:
         self.entry = self.header["pc"]
         self.words = list(struct.unpack_from(f"<{len(self.image) // 4}I", self.image))
         self.gp, self.bss_start, self.bss_end = crt0(self.words, self.load, self.entry)
+        if self.header["bss_size"]:
+            self.bss_start = self.header["bss_addr"]
+            self.bss_end = self.bss_start + self.header["bss_size"]
         self.end = self.bss_end or (self.load + len(self.image))
         self.code_start, self.code_end = code_range(self.words, self.load, self.entry)
         lo = (self.code_start - self.load) // 4

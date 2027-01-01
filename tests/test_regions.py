@@ -48,6 +48,18 @@ class Split(unittest.TestCase):
 
 
 class Crt0(unittest.TestCase):
+    def test_header_precedes_code_guess(self):
+        from unittest.mock import patch
+        header = regions.psxexe.build(dict(text_addr=0x80010000, pc=0x80010000,
+                                          bss_addr=0x80020000, bss_size=32), b"")
+        with patch.object(regions, "exe_bytes", return_value=header + bytes(32)):
+            build = regions.Build("test", "main")
+        self.assertEqual((build.bss_start, build.end), (0x80020000, 0x80020020))
+
+    def test_reversed_constants_are_not_bss(self):
+        w = [lui(2, 0x800B), addiu(2, 2, 40), lui(3, 0x800B), addiu(3, 3, 8)]
+        self.assertEqual(regions.crt0(w, 0x80010000, 0x80010000)[1:], (None, None))
+
     def test_gp_and_cleared_range(self):
         load = 0x80010000
         w = [JR_RA, NOP,

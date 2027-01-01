@@ -26,6 +26,11 @@ class ReduxTests(unittest.TestCase):
         opts = run.call_args.kwargs
         self.assertEqual(opts["cwd"], opts["env"]["HOME"])
         self.assertEqual(opts["timeout"], 5)
+        self.assertIn("-interpreter", run.call_args.args[0])
+        self.assertIn("-loadexe", run.call_args.args[0])
+        redux.probe("redux", Path("disc.bin"), 0x80012000, 5, disc=True)
+        self.assertIn("-iso", run.call_args.args[0])
+        self.assertNotIn("-loadexe", run.call_args.args[0])
         result.returncode = 1
         with self.assertRaises(SystemExit):
             redux.probe("redux", Path("program"), 0x80012000, 5)
