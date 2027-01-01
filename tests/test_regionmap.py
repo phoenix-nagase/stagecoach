@@ -9,6 +9,23 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import regionmap  # noqa: E402
 
 
+class PreparedBuildTest(unittest.TestCase):
+    def test_cross_program_alignment(self):
+        from types import SimpleNamespace
+
+        def build(name, region, load):
+            return SimpleNamespace(prog=name, region=region, load=load, gp=0,
+                                   code_start=load, code_end=load + 8, pieces=[(load, 8)],
+                                   words=[0x03E00008, 0], words_at=lambda a, n: [0x03E00008, 0],
+                                   inside=lambda addr: load <= addr < load + 8)
+
+        src = build("game", "usa", 0x80012000)
+        dst = build("launcher", "eur", 0x80023000)
+        mapping = regionmap.Mapping.from_builds(src, dst)
+        self.assertEqual(mapping.addr(src.load), (dst.load, "code"))
+        self.assertEqual(mapping.addr(src.load + 4), (dst.load + 4, "code"))
+
+
 class SubsegmentTest(unittest.TestCase):
     def moved(self, line, offset, raw=False):
         m = regionmap.SUBSEG.match(line)

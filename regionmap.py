@@ -125,9 +125,22 @@ class Mapping:
     """USA -> release addresses for one program."""
 
     def __init__(self, region, prog, base=REF):
-        self.region, self.prog = region, prog
-        self.usa = regions.Build(base, prog)
-        self.other = regions.Build(region, prog)
+        self._init_builds(regions.Build(base, prog), regions.Build(region, prog))
+
+    @classmethod
+    def from_builds(cls, reference, target):
+        """Align prepared Build objects, e.g. a shared library in a new launcher.
+
+        Use for address lookups only. Configuration generation expects the same
+        program in both releases.
+        """
+        mapping = cls.__new__(cls)
+        mapping._init_builds(reference, target)
+        return mapping
+
+    def _init_builds(self, reference, target):
+        self.region, self.prog = target.region, reference.prog
+        self.usa, self.other = reference, target
         self.rows = regions.compare(self.usa, self.other)
         # The same image (Japan's dat01 is USA's): every address maps to itself.
         self.identical = self.usa.load == self.other.load and self.usa.words == self.other.words
